@@ -231,8 +231,8 @@ Until then, the shell entry points are intentionally boring and reviewable.
 ## Roadmap
 
 The [build-input provenance and consumer rebuild proposal](design/toolchain-rebuilds.md)
-describes consumer tracking for embedded code, compiler fixes and generated
-outputs. It is a design for review, not an implemented pipeline feature.
+extends the existing RPM transaction and provenance checks. It describes how
+to identify consumers of embedded code, compilers and generated files.
 
 1. Add `eternal-keys` once a signing key exists (see `docs/signing.md`).
 2. Replace the bootstrap shell, coreutils and filesystem packages with in-tree
