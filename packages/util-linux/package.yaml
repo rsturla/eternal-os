@@ -27,7 +27,9 @@ sources:
     digest: "sha512:3aea9ebd835b353e0c73356f0e4543ba4c3ad448e4f50a386c35cfaac81cbf45425b1a6c7552ed5673580acf2b58f8af2792f5b3019ffe478edd77c7ebf444dc"
     locators:
       - kind: https
-        url: https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz
+        url: https://cdn.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz
+      - kind: https
+        url: https://www.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz
     extract:
       format: tar.xz
       strip-components: 1
@@ -209,6 +211,16 @@ outputs:
         - libmount-devel = ${package.version}-${package.release}
         - libsmartcols-devel = ${package.version}-${package.release}
         - libuuid-devel = ${package.version}-${package.release}
+    tests:
+      - name: library-consumer
+        files: tests
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          set -eu
+          gcc -Wall -Wextra -Werror "$TEST_FILES/libraries.c" \
+            $(pkg-config --cflags --libs blkid fdisk mount smartcols uuid) \
+            -o /tmp/util-linux-consumer
+          /tmp/util-linux-consumer
 
   - name: util-linux-doc
     summary: Documentation for util-linux
