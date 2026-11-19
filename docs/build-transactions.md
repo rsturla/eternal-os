@@ -377,15 +377,13 @@ A changed group tree requires refreshed PR CI; it cannot pass with stale artifac
 GitHub merge queues currently require an organisation-owned repository, so this
 personally owned repository uses strict branch protection instead.
 
-## OpenSSL bootstrap follow-up
+## OpenSSL target headers
 
-OpenSSL retains its upstream `COMP_*` entry points for consumers built against
-Fedora headers. Its zlib, zstd and Brotli compression backends stay disabled.
-Removing those entry points with `no-comp` is a separate bootstrap transition.
-Build Python and other consumers against Eternal's `no-comp` headers, replace
-seed tools that still require the APIs, and accept the complete candidate
-repository before publication. Rebuilding against the compatibility headers
-continues to permit references to those APIs.
+The native profile supplies Eternal's OpenSSL headers and runtime. OpenSSL 3
+disables compression APIs and the zlib, zstd and Brotli backends. The planner
+checks consumers for imports of removed symbols such as `COMP_zlib`. The
+installed tests check that the headers define `OPENSSL_NO_COMP` and that the
+shared library no longer exports those functions.
 
 ## Tests
 
