@@ -1,0 +1,122 @@
+schema: 2
+
+package:
+  name: libx11
+  version: "1.8.14"
+  release: 1
+  summary: X11 core client library
+  # The bundled COPYING notices also carry vendor-specific X permission grants.
+  license: MIT AND X11 AND BSD-1-Clause AND LicenseRef-LibX11-Legacy
+  upstream: https://gitlab.freedesktop.org/xorg/lib/libx11
+
+sources:
+  # Upstream tag libX11-1.8.14
+  - name: libX11-1.8.14
+    kind: git
+    digest: sha512:3a5a8d30eb18d034e6c95a966594765a1afe9f1324746068ad714b007e9395f2e25c68c2bf96735bc42ed344e944c0746fc7b0469ab430804dac24f548fe7944
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/lib/libx11.git
+        commit: b8d5a7046a98a244ee8ca3c9c07fd617c800dde2
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [pkgconf-devel, autoconf, automake, m4, libtool, perl, gcc, make, bash, coreutils, pkgconf, xorg-macros-devel]
+  sysroot: [xorgproto-devel, xtrans-devel, libxcb-devel]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args:
+          - --enable-static
+          - --disable-specs
+          - --disable-loadable-i18n
+          - --disable-loadable-xcursor
+          - --disable-xf86bigfont
+          - --disable-composecache
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+        # The legacy protocol set supplies the server and client declarations.
+        rm -f "$STAGE/usr/include/X11/extensions/XKBgeom.h"
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [libx11, libx11-devel, libx11-doc, libx11-static]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep]
+      argv: [make, check]
+
+outputs:
+  - name: libx11
+    summary: X11 core client library
+    files:
+      license: [/usr/share/licenses/libx11/COPYING]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libX11.so.6")'
+
+  - name: libx11-devel
+    summary: X11 core client library development files
+    files:
+      include: ['@dev', /usr/share/licenses/libx11-devel/COPYING]
+      license: [/usr/share/licenses/libx11-devel/COPYING]
+    dependencies:
+      run:
+        - libx11 = ${package.version}-${package.release}
+        - xorgproto-devel
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <X11/Xlib.h>
+          int main(void) {
+              return XStringToKeysym("Return") != 0xff0d;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs x11) -o /tmp/test
+          /tmp/test
+
+  - name: libx11-doc
+    summary: X11 core client library documentation
+    files:
+      include: ['@man', '@doc', /usr/share/licenses/libx11-doc/COPYING]
+      license: [/usr/share/licenses/libx11-doc/COPYING]
+
+  - name: libx11-static
+    summary: Static archives for libx11
+    files:
+      include: ['@static', /usr/share/licenses/libx11-static/**]
+      license: [/usr/share/licenses/libx11-static/**]
+    dependencies:
+      run: ['libx11-devel = ${package.version}-${package.release}']
+    tests:
+      - name: archives
+        packages: [binutils]
+        script: |
+          for lib in libX11 libX11-xcb; do
+            ar t /usr/lib*/"$lib".a > /tmp/members
+            test -s /tmp/members
+          done
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
+        with:
+          # The XCB bridge only exposes a connection getter and a queue setter.
+          paths: [/usr/lib64/libX11-xcb.so.1.0.0, /usr/lib/libX11-xcb.so.1.0.0]
+          skip: [fortify, stack-protector]
+      - uses: test/hardening-check
+        with:
+          paths: [/usr/lib64/libX11.so.6.4.0, /usr/lib/libX11.so.6.4.0]
