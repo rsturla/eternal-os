@@ -259,6 +259,7 @@ outputs:
         - libgomp = ${package.version}-${package.release}
         - libitm = ${package.version}-${package.release}
       provides:
+        - rpmx(toolchain:gcc:16) = ${package.version}
         - gcc-16 = ${package.version}-${package.release}
 
     tests:
@@ -517,6 +518,7 @@ outputs:
         - libstdc++ = ${package.version}-${package.release}
         - glibc-devel
       provides:
+        - rpmx(component:libstdcxx-headers:16) = ${package.version}
         - libstdc++-devel = ${package.version}-${package.release}
 
     tests:
@@ -545,6 +547,7 @@ outputs:
       run:
         - libstdc++-16-devel = ${package.version}-${package.release}
       provides:
+        - rpmx(component:libstdcxx-static:16) = ${package.version}
         - libstdc++-static = ${package.version}-${package.release}
 
     tests:

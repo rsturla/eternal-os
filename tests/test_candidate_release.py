@@ -80,6 +80,15 @@ class AcceptedCandidate(unittest.TestCase):
         manifest['files'][path.relative_to(self.candidate).as_posix()] = ARTIFACTS.digest(path)
         ARTIFACTS.write_json(self.candidate / 'candidate.json', manifest)
 
+    def test_release_rejects_changed_repair_policy(self):
+        from unittest.mock import patch
+        self.rewrite(self.candidate / 'state.json', lambda state: state.update(requirements=[{'minimum': '2'}]))
+        args = argparse.Namespace(candidate=self.candidate, source_sha=SHA, output=self.root / 'release')
+        with patch.object(EXPORT.subprocess, 'check_output', return_value=TREE):
+            with self.assertRaisesRegex(ValueError, 'repair requirements changed'):
+                EXPORT.prepare_release(args)
+        self.assertFalse(args.output.exists())
+
     def test_exact_accepted_candidate_passes(self):
         state = EXPORT.verify_candidate(self.candidate, TREE, SHA)
         self.assertEqual(state['pending'], [])

@@ -285,6 +285,7 @@ outputs:
         - libitm >= ${package.version}
         - libstdc++-13-devel = ${package.version}-${package.release}
       provides:
+        - rpmx(toolchain:gcc:13) = ${package.version}
         - gcc-13 = ${package.version}-${package.release}
 
     tests:
@@ -472,6 +473,8 @@ outputs:
       run:
         - libstdc++-13 = ${package.version}-${package.release}
         - glibc-devel
+      provides:
+        - rpmx(component:libstdcxx-headers:13) = ${package.version}
 
     tests:
       - name: containers-exceptions-and-threads
@@ -496,6 +499,8 @@ outputs:
     dependencies:
       run:
         - libstdc++-13-devel = ${package.version}-${package.release}
+      provides:
+        - rpmx(component:libstdcxx-static:13) = ${package.version}
 
     tests:
       - name: static-cxx-runtime
