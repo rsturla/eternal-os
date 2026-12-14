@@ -304,6 +304,22 @@ elif [[ -n $archive_release ]]; then
   assemble_repo "$archive_packages" "$archive_release"
 fi
 
+# Merge the archive against the delta first. Retained rolling RPMs already
+# exist in the bucket and must never be staged as new archive objects.
+if [[ -d "$packages/.rolling" ]]; then
+  [[ -n $archive_metadata ]] || {
+    echo "incremental releases require prior archive metadata" >&2
+    exit 1
+  }
+  PYTHONPATH="$root/scripts" python3 - "$packages" "$output/$release" "$output/$archive_release" "$signing_key" <<'PYTHON'
+from pathlib import Path
+import sys
+from eternal_build.services.rolling import assemble
+
+assemble(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]) if sys.argv[4] else None)
+PYTHON
+fi
+
 # Keep the marker so a local mirror can also be served by GitHub Pages or any
 # other static host.
 touch "$output/.nojekyll"

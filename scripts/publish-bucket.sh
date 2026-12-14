@@ -184,6 +184,45 @@ repo_args=(
 
 "$root/scripts/publish-repo.sh" "${repo_args[@]}"
 
+# Compare with the authenticated bucket, bypassing any stale public CDN.
+# Finish every check before the first write to either channel.
+if [[ -d "$packages/.rolling" ]]; then
+  for arch in "${arches[@]}" SRPMS; do
+    "${aws_cmd[@]}" s3 cp "$bucket_uri/$release/$arch/repodata/repomd.xml" \
+      "$work/$arch.xml" --only-show-errors
+    cmp "$work/$arch.xml" "$packages/.rolling/$arch/repodata/repomd.xml" || {
+      echo "rolling $arch moved during publication" >&2
+      exit 1
+    }
+    "${aws_cmd[@]}" s3 cp "$bucket_uri/$archive/$arch/repodata/repomd.xml" \
+      "$work/archive-$arch.xml" --only-show-errors
+    cmp "$work/archive-$arch.xml" "$archive_metadata/$arch/repodata/repomd.xml" || {
+      echo "archive $arch moved during publication" >&2
+      exit 1
+    }
+    # Use paginated listings, never one network request per retained RPM.
+    for channel in "$release" "$archive"; do
+      "${aws_cmd[@]}" s3api list-objects-v2 --bucket "$bucket" --prefix "$channel/$arch/" \
+        --output json >"$work/objects.json"
+      PYTHONPATH="$root/scripts" python3 - "$output/$channel/$arch" "$output/$release/$arch" \
+        "$channel/$arch/" "$work/objects.json" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+from eternal_build.services.rolling import inventory
+
+directory, staged, prefix, listing = sys.argv[1:]
+keys = {item['Key'] for item in json.loads(Path(listing).read_bytes()).get('Contents', [])}
+uploads = {rpm.name for rpm in Path(staged).glob('*.rpm')}
+for _, _, name in inventory(Path(directory)).values():
+    if name not in uploads and prefix + name not in keys:
+        raise SystemExit(f'missing retained object: {prefix}{name}')
+PYTHON
+    done
+  done
+fi
+
 upload_file() {
   local source=$1 destination=$2 cache_control=$3
   "${aws_cmd[@]}" s3 cp "$source" "$bucket_uri/$destination" \
