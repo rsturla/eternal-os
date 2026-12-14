@@ -13,8 +13,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures/planner'
-sys.path.insert(0, str(ROOT / 'scripts'))
-from eternal_build.services import transaction as TX
+with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
+    from eternal_build.services import transaction as TX
 
 
 def replay(state, waiting, results):

@@ -8,8 +8,8 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-from eternal_build.services import execution as WAVES
+with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
+    from eternal_build.services import execution as WAVES
 
 
 class WaveExecutor(unittest.TestCase):
