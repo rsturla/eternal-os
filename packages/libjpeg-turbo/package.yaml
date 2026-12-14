@@ -1,0 +1,237 @@
+schema: 2
+
+package:
+  name: libjpeg-turbo
+  version: "3.2.1"
+  release: 1
+  summary: JPEG image codec library
+  license: IJG AND BSD-3-Clause
+  cpe:
+    vendor: libjpeg-turbo
+    product: libjpeg-turbo
+  upstream: https://libjpeg-turbo.org/
+
+sources:
+  # Upstream tag 3.2.1
+  - name: libjpeg-turbo-3.2.1
+    kind: git
+    digest: sha512:bd3c87bad3a479153d5ab873e1f58668e7dae96c6c100792b307be7267332597d58eec5a7c7f0dae70933f3049da5d58cec051e86f83537a58c67f343b49b0fa
+    locators:
+      - kind: git
+        url: https://github.com/libjpeg-turbo/libjpeg-turbo.git
+        commit: 7b4993786d856cbccabfc0ed2f923ba000e326cc
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+patches:
+  - file: patches/split-static-targets.patch
+    strip: 1
+    reason: Allow CMake consumers to install headers without the optional static archives
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, pkgconf, cmake, nasm]
+  sysroot: [zlib-devel]
+  pipeline:
+    - uses: cmake/configure
+      with:
+        args:
+          # Keep upstream's v6b ABI for existing Linux binaries. JPEG 8
+          # emulation changes the SONAME and public structure layouts.
+          - -DWITH_JPEG7=OFF
+          - -DWITH_JPEG8=OFF
+          - -DENABLE_STATIC=ON
+          - -DWITH_SYSTEM_ZLIB=ON
+          - -DWITH_TOOLS=ON
+          - -DWITH_TURBOJPEG=ON
+          - -DWITH_SIMD=ON
+          - -DREQUIRE_SIMD=ON
+    - uses: cmake/build
+    - uses: cmake/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+        rm -f "$STAGE/usr/share/info/dir"
+    - uses: license/copy
+      with:
+        files: [LICENSE.md, README.ijg]
+        outputs: [libjpeg-turbo, libjpeg-turbo-devel, libjpeg-turbo-doc, libjpeg-turbo-libs, libjpeg-turbo-static]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep]
+      argv: [ctest, --test-dir, build, --output-on-failure, --no-tests=error]
+
+outputs:
+  - name: libjpeg-turbo
+    files:
+      license: [/usr/share/licenses/libjpeg-turbo/**]
+    dependencies:
+      run: ['libjpeg-turbo-libs = ${package.version}-${package.release}']
+    tests:
+      - name: process-image
+        packages: [coreutils]
+        script: |
+          printf 'P6\n1 1\n255\n\377\000\000' > /tmp/red.ppm
+          cjpeg /tmp/red.ppm > /tmp/red.jpg
+          jpegtran -rotate 180 /tmp/red.jpg > /tmp/rotated.jpg
+          djpeg /tmp/rotated.jpg > /tmp/result.ppm
+          test "$(head -n1 /tmp/result.ppm)" = P6
+
+  - name: libjpeg-turbo-libs
+    files:
+      include: ['/usr/lib*/lib*.so.*', /usr/share/licenses/libjpeg-turbo-libs/**]
+      license: [/usr/share/licenses/libjpeg-turbo-libs/**]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libjpeg.so.62"); ctypes.CDLL("libturbojpeg.so.0")'
+
+  - name: libjpeg-turbo-devel
+    files:
+      include: ['@dev', /usr/share/licenses/libjpeg-turbo-devel/**]
+      license: [/usr/share/licenses/libjpeg-turbo-devel/**]
+    dependencies:
+      run:
+        - libjpeg-turbo-libs = ${package.version}-${package.release}
+        - zlib-devel
+    tests:
+      - name: cmake-shared
+        packages: [cmake, make, gcc, glibc-devel]
+        script: |
+          cat > /tmp/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.15)
+          project(consumer C)
+          find_package(libjpeg-turbo CONFIG REQUIRED)
+          if(TARGET libjpeg-turbo::jpeg-static OR TARGET libjpeg-turbo::turbojpeg-static)
+            message(FATAL_ERROR "Static JPEG targets require the static package")
+          endif()
+          add_executable(consumer main.c)
+          target_link_libraries(consumer PRIVATE libjpeg-turbo::jpeg libjpeg-turbo::turbojpeg)
+          EOF
+          cat > /tmp/main.c <<'EOF'
+          #include <stdio.h>
+          #include <jpeglib.h>
+          #include <turbojpeg.h>
+          int main(void) {
+              tjhandle handle = tj3Init(TJINIT_COMPRESS);
+              if (!handle) return 1;
+              tj3Destroy(handle);
+              struct jpeg_error_mgr err;
+              return jpeg_std_error(&err) != &err;
+          }
+          EOF
+          cmake -S /tmp -B /tmp/build
+          cmake --build /tmp/build
+          /tmp/build/consumer
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <jpeglib.h>
+          #include <turbojpeg.h>
+          _Static_assert(JPEG_LIB_VERSION == 62, "unexpected JPEG ABI");
+          int main(void) {
+              tjhandle handle = tj3Init(TJINIT_COMPRESS);
+              if (!handle) return 6;
+              tj3Destroy(handle);
+              struct jpeg_error_mgr err;
+              struct jpeg_compress_struct c;
+              unsigned char *data = NULL;
+              unsigned long size = 0;
+              JSAMPLE pixel[] = {220, 30, 10};
+              JSAMPROW row = pixel;
+              c.err = jpeg_std_error(&err);
+              jpeg_create_compress(&c);
+              jpeg_mem_dest(&c, &data, &size);
+              c.image_width = c.image_height = 1;
+              c.input_components = 3;
+              c.in_color_space = JCS_RGB;
+              jpeg_set_defaults(&c);
+              jpeg_start_compress(&c, TRUE);
+              if (jpeg_write_scanlines(&c, &row, 1) != 1) return 1;
+              jpeg_finish_compress(&c);
+              jpeg_destroy_compress(&c);
+
+              struct jpeg_decompress_struct d;
+              d.err = jpeg_std_error(&err);
+              jpeg_create_decompress(&d);
+              jpeg_mem_src(&d, data, size);
+              if (jpeg_read_header(&d, TRUE) != JPEG_HEADER_OK) return 2;
+              if (!jpeg_start_decompress(&d) || d.output_width != 1 ||
+                  d.output_height != 1 || d.output_components != 3) return 3;
+              if (jpeg_read_scanlines(&d, &row, 1) != 1) return 4;
+              if (!jpeg_finish_decompress(&d)) return 5;
+              jpeg_destroy_decompress(&d);
+              free(data);
+              return abs(pixel[0]-220) > 8 || abs(pixel[1]-30) > 8 || abs(pixel[2]-10) > 8;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs libjpeg libturbojpeg) -o /tmp/test
+          /tmp/test
+
+  - name: libjpeg-turbo-doc
+    files:
+      include: ['@doc', '@man', '@info', /usr/share/licenses/libjpeg-turbo-doc/**]
+      license: [/usr/share/licenses/libjpeg-turbo-doc/**]
+
+  - name: libjpeg-turbo-static
+    files:
+      include: ['@static', /usr/share/licenses/libjpeg-turbo-static/**]
+      license: [/usr/share/licenses/libjpeg-turbo-static/**]
+    dependencies:
+      run: ['libjpeg-turbo-devel = ${package.version}-${package.release}']
+    tests:
+      - name: cmake-static
+        packages: [gcc, glibc-devel, cmake, make]
+        script: |
+          cat > /tmp/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.15)
+          project(consumer C)
+          find_package(libjpeg-turbo CONFIG REQUIRED)
+          add_executable(consumer main.c)
+          target_link_libraries(consumer PRIVATE libjpeg-turbo::jpeg-static libjpeg-turbo::turbojpeg-static)
+          EOF
+          cat > /tmp/main.c <<'EOF'
+          #include <stdio.h>
+          #include <jpeglib.h>
+          #include <turbojpeg.h>
+          int main(void) {
+              tjhandle handle = tj3Init(TJINIT_COMPRESS);
+              if (!handle) return 1;
+              tj3Destroy(handle);
+              struct jpeg_error_mgr err;
+              return jpeg_std_error(&err) != &err;
+          }
+          EOF
+          cmake -S /tmp -B /tmp/build
+          cmake --build /tmp/build
+          /tmp/build/consumer
+      - name: archives
+        packages: [binutils]
+        script: |
+          for lib in libjpeg libturbojpeg; do
+            ar t /usr/lib*/"$lib".a > /tmp/members
+            test -s /tmp/members
+          done
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
+        with:
+          # The two JPEG comment tools have no eligible stack objects.
+          skip: [stack-protector]
+      - uses: test/hardening-check
+        with:
+          paths:
+            - /usr/lib64
+            - /usr/lib
+            - /usr/bin/cjpeg
+            - /usr/bin/djpeg
+            - /usr/bin/jpegtran
+            - /usr/bin/tjbench
