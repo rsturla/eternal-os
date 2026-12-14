@@ -3,8 +3,6 @@
 # The Eternal filesystem layout. This package replaces the distribution-owned
 # FHS package: it owns the top-level directories and the merged-/usr symlinks.
 # Subdirectories that belong to a specific component stay with that component.
-#
-# The bootstrap variant lives in bootstrap/recipes/filesystem/package.yaml.
 schema: 2
 
 package:
