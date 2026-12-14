@@ -87,6 +87,28 @@ Explicit policy and portable providers include those files too. Receipts,
 SBOMs and local release changes on self-provides and exact sibling pins are
 excluded from comparison. Version floors still participate.
 
+### Tool changes for future builds
+
+A tool update can change the output of a future build while leaving already
+published packages valid. For example, deterministic archive timestamps can
+take effect the next time each package builds. A compiler correctness fix can
+require rebuilding existing packages immediately. Neither a matching SONAME
+nor an installed tool alone distinguishes those cases.
+
+The default is to rebuild consumers of a changed tool. To apply a reviewed
+change only to future builds, add a `$future-tools` list to
+`rebuild-policy.yaml`. Each entry names a source `provider`, binary `rpm`,
+`arch`, the exact `before` and `after` SHA-256 digests of its tool files and a
+`reason` explaining why existing packages remain valid. The transaction
+records the decision and its evidence. Use one direction per binary and
+architecture. Remove obsolete entries after rollout.
+
+The rule suppresses only the tool-content reason for that transition. It
+cannot bypass missing locks, changed RPM contracts, ABI or incorporated code,
+explicit rebuild policy, portable provider repairs or final acceptance.
+A rollback or any other tool update uses the default. Changed policy requires
+a fresh transaction.
+
 A continuation dispatch starts the next wave. Each run has its own job time
 limits; there is no long-running job waiting for the entire transaction.
 The transaction fails if its closure has not settled after 32 waves.

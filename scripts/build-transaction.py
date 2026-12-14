@@ -24,7 +24,7 @@ from planner.repository import (
     read_remote, run, snapshot_key, verify_repairs, view, write,
 )
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
-from planner.impact import remember
+from planner.impact import remember, tool_transitions
 from planner.inputs import tree_inputs
 from planner.readiness import bootstrap_wave, resolve_targets
 from planner.graph import (
@@ -139,6 +139,7 @@ def initialise(args: argparse.Namespace) -> None:
                     reasons.setdefault(name, ['missing published input history'])
         selected = sorted(reasons)
     policy = yaml.safe_load((ROOT / 'rebuild-policy.yaml').read_text()) or {}
+    transitions = tool_transitions(policy.pop('$future-tools', []), recipes, ARCHES)
     for provider, consumers in policy.items():
         if provider not in recipes or not isinstance(consumers, list) or set(consumers) - recipes.keys() - {'*'}:
             raise ValueError(f'invalid rebuild policy: {provider}')
@@ -146,7 +147,7 @@ def initialise(args: argparse.Namespace) -> None:
                        'published': previous, 'requirements': requirements, 'policy': policy, 'pending': selected, 'wave': 0,
                        'build_release': args.build_release, 'builds': {}, 'interfaces': {},
                        'baseline_interfaces': {}, 'requested': selected,
-                       'repairs': sorted(repair_reasons), 'reasons': reasons}
+                       'repairs': sorted(repair_reasons), 'reasons': reasons, 'future_tools': transitions}
     state['pending'] = select_wave(state, args, set(selected))
     write(args.state, state)
     emit(state)

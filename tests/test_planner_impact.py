@@ -126,3 +126,45 @@ class SelectionTests(unittest.TestCase):
         self.state['policy'].clear()
         del self.state['published']['locked']
         self.assertTrue(self.change([old], [new]))
+
+    def test_future_build_rule_is_directional_and_scoped_to_tool_bytes(self):
+        old, new = [rpm('x', '/usr/bin/ar', v) for v in ('v1', 'v2')]
+        tool = lambda record: surfaces([record])['x']['tools']
+        rule = dict(provider='x', rpm='x', arch=self.arch, before=tool(old), after=tool(new),
+                    reason='Enable deterministic archive timestamps on future builds.')
+        self.state['future_tools'] = TX.tool_transitions([rule], self.state['catalog'], TX.ARCHES)
+        self.assertEqual(self.change([old], [new]), [])
+        self.assertIn('build tool', self.change([new], [old])[0])
+        for field, other in [('arch', 'aarch64'), ('provider', 'other'), ('rpm', 'sibling')]:
+            self.state['future_tools'] = [{**rule, field: other}]
+            self.assertIn('build tool', self.change([old], [new])[0])
+        self.state['future_tools'] = [rule]
+        self.assertIn('build tool', self.change([old], [rpm('x', '/usr/bin/ar', 'v3')])[0])
+        self.state['policy']['x'] = ['y']
+        self.assertTrue(self.change([old], [new]))
+        self.state['policy'].clear()
+        del self.consumer['locked']
+        self.assertTrue(self.change([old], [new]))
+
+    def test_tool_transition_keeps_abi_contract_archive_and_portable_repairs(self):
+        old, new = [rpm('x', '/usr/bin/ar', v) for v in ('v1', 'v2')]
+        self.state['future_tools'] = [dict(provider='x', rpm='x', arch=self.arch, reason='timestamps',
+                                           before=surfaces([old])['x']['tools'], after=surfaces([new])['x']['tools'])]
+        for path, reason in [('/usr/include/x.h', 'incorporated'), ('/usr/lib64/libx.a', 'incorporated'),
+                             ('/usr/lib64/libx.so.1', 'ABI')]:
+            extra = rpm('x', path, 'changed')['payload']
+            self.assertIn(reason, self.change([old], [dict(new, payload=new['payload'] + extra)])[0])
+        self.assertIn('contract', self.change([old], [dict(new, contract=[])])[0])
+        for record in (old, new):
+            record['provides'].append('rpmx(tool:x)')
+        self.assertIn('explicit build input', self.change([old], [new])[0])
+
+    def test_transition_policy_requires_exact_evidence(self):
+        rule = dict(provider='x', rpm='x', arch=self.arch, before='0' * 64, after='1' * 64, reason='timestamps')
+        for changes in [dict(reason=' '), dict(arch='*'), dict(provider='missing'), dict(rpm='*'),
+                        dict(before='*'), dict(after=rule['before']), dict(unexpected=True)]:
+            with self.assertRaisesRegex(ValueError, 'tool transition'):
+                TX.tool_transitions([{**rule, **changes}], self.state['catalog'], TX.ARCHES)
+        for invalid in [None, {}, [rule, rule], [None], [{}]]:
+            with self.assertRaisesRegex(ValueError, 'tool transition'):
+                TX.tool_transitions(invalid, self.state['catalog'], TX.ARCHES)

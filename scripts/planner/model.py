@@ -18,6 +18,15 @@ class Provider(Output):
     requires: list[str]
 
 
+class ToolTransition(TypedDict):
+    provider: str
+    rpm: str
+    arch: str
+    before: str
+    after: str
+    reason: str
+
+
 class Surface(TypedDict):
     provides: list[str]
     contract: str
@@ -117,6 +126,7 @@ class Transaction(TypedDict):
     baseline: dict[str, list[Provider]]
     published: Published
     policy: dict[str, list[str]]
+    future_tools: NotRequired[list[ToolTransition]]
     builds: dict[str, Build]
     baseline_interfaces: Interfaces
     surfaces: NotRequired[dict[str, dict[str, Surface]]]

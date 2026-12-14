@@ -6,7 +6,7 @@ import json
 import re
 
 from .fingerprints import DOCUMENTATION, fingerprint
-from .model import Candidate, Surface, Transaction
+from .model import Candidate, Package, Surface, ToolTransition, Transaction
 
 
 def digest(value: object) -> str:
@@ -84,8 +84,32 @@ def remember(state: Transaction, provider: str, records: list[Candidate]) -> str
     return key
 
 
+def tool_transitions(entries: object, catalog: dict[str, Package], arches: Iterable[str]) -> list[ToolTransition]:
+    """A reviewed, directional change to one binary's tool content, never a wildcard."""
+    if not isinstance(entries, list):
+        raise ValueError('expected a list of tool transitions')
+    result: list[ToolTransition] = []
+    keys = set()
+    for entry in entries:
+        if (not isinstance(entry, dict) or set(entry) != ToolTransition.__required_keys__
+                or not all(isinstance(v, str) and v.strip() for v in entry.values())
+                or entry['provider'] not in catalog or entry['arch'] not in arches
+                or any(not re.fullmatch('[0-9a-f]{64}', entry[k]) for k in ('before', 'after'))
+                or entry['before'] == entry['after']):
+            raise ValueError(f'invalid tool transition: {entry}')
+        key = entry['provider'], entry['rpm'], entry['arch']
+        target = catalog[key[0]]['targets'].get(key[2])
+        if key in keys or (target and not any(o['name'] == key[1] for o in target['outputs'])):
+            raise ValueError(f'duplicate or unknown tool transition: {key}')
+        keys.add(key)
+        result.append(ToolTransition(provider=key[0], rpm=key[1], arch=key[2], before=entry['before'],
+                                     after=entry['after'], reason=entry['reason']))
+    return result
+
+
 def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
-                    locked: set[str], runtime: set[str]) -> set[str]:
+                    locked: set[str], runtime: set[str],
+                    future_tools: Iterable[ToolTransition] = ()) -> set[str]:
     """Classify changes for this consumer. A source can ship several unrelated RPMs."""
     changes = set()
     for name in before.keys() | after.keys() | locked:
@@ -106,6 +130,8 @@ def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
         if name in locked:
             if old['incorporated'] != new['incorporated']:
                 changes.add(f'incorporated input ({name})')
-            if old['tools'] != new['tools']:
+            if old['tools'] != new['tools'] and not any(
+                    rule['rpm'] == name and rule['before'] == old['tools'] and rule['after'] == new['tools']
+                    for rule in future_tools):
                 changes.add(f'build tool or data ({name})')
     return changes
