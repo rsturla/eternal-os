@@ -111,8 +111,9 @@ packages.
 
 ## Incremental builds
 
-Every package has a content hash over its tracked recipe, context, profiles,
-RPM production helpers, repository defaults and the pinned rpmx revision. `scripts/build-all.sh` records the hash in `out/.stamps/` and
+The package hash covers the recipe and its local files, including patches,
+tests and build context. It excludes the package's top-level README.md.
+`scripts/build-all.sh` records the hash in `out/.stamps/` and
 skips a package when the stamp matches and its RPMs are present.
 
 `package.lock.json` files are local build metadata while the build root
@@ -130,10 +131,10 @@ make build-all       # force a full rebuild
 
 `scripts/eternal_build/planner/inputs.py` defines the rules shared by PR selection, package
 hashes and candidate reuse. Recipe and context changes affect their owner.
-Profiles, compiler policy, defaults, RPM production helpers and unknown scripts
-affect every package. Scheduling, transport and publication changes leave RPM
-inputs unchanged. A builder revision alone selects the `eternal-release` canary
-on PRs and invalidates all package hashes and reusable candidates.
+Shared defaults, profiles, compiler options and infrastructure changes apply
+to future builds. A change to the compiler options package selects that package.
+A builder revision alone selects the `eternal-release` canary on PRs. Use
+`rebuild-policy.yaml` to require consumers to rebuild on a provider change.
 
 ## Local and hosted transactions
 

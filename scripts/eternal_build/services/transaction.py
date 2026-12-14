@@ -23,7 +23,7 @@ from eternal_build.adapters.repository import (
 )
 from eternal_build.evidence.fingerprints import archive_fingerprint, dependency_contract, fingerprint
 from eternal_build.planner.impact import remember, verify_capabilities, verify_linkage
-from eternal_build.planner.inputs import tree_inputs
+from eternal_build.planner.inputs import CHECKPOINT_INPUTS, tree_inputs
 from eternal_build.planner.report import report
 from eternal_build.planner.readiness import bootstrap_wave, resolve_targets
 from eternal_build.planner.graph import (
@@ -175,10 +175,8 @@ def reuse(args: Resume) -> None:
     if old_tree != state['tree']:
         raise ValueError('reused source tree differs from its commit')
     tree = capture('git', '-C', ROOT, 'rev-parse', args.commit + '^{tree}').strip()
-    for path in ('rebuild-policy.yaml', 'rebuild-requirements.yaml'):
-        if capture('git', '-C', ROOT, 'rev-parse', f'{old_tree}:{path}') != capture(
-                'git', '-C', ROOT, 'rev-parse', f'{tree}:{path}'):
-            raise ValueError('rebuild policy changed; start a fresh transaction')
+    if capture('git', '-C', ROOT, 'diff', '--name-only', old_tree, tree, '--', *CHECKPOINT_INPUTS):
+        raise ValueError('checkpoint inputs changed; start a fresh transaction')
     recipes = catalog(architectures(state))
     if set(state['catalog']) - recipes.keys():
         raise ValueError('recipes were removed; start a fresh transaction')

@@ -245,9 +245,28 @@ class SnapshotReuse(unittest.TestCase):
                 return self.api(path, **kwargs)
             with patch.object(ACTIONS, 'api', side_effect=api), \
                  patch.object(ACTIONS, 'download', side_effect=self.download), \
-                 patch.object(ACTIONS.subprocess, 'run'), patch.object(ACTIONS, 'outputs') as outputs:
+                 patch.object(ACTIONS.subprocess, 'run'), patch.object(ACTIONS.subprocess, 'check_output', return_value=b''), \
+                 patch.object(ACTIONS, 'outputs') as outputs:
                 ACTIONS.restore(args)
             outputs.assert_called_once_with({'restored': True})
+
+    def test_changed_checkpoint_inputs_start_fresh_before_pool_download(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            args = self.args(Path(temporary))
+            args.run, args.previous_sha = None, SHA
+            def api(path, **kwargs):
+                if path.startswith('actions/runs?'):
+                    return {'workflow_runs': [self.api('actions/runs/13')]}
+                return self.api(path, **kwargs)
+            with (patch.object(ACTIONS, 'api', side_effect=api),
+                  patch.object(ACTIONS, 'download', side_effect=self.download) as download,
+                  patch.object(ACTIONS.subprocess, 'run'),
+                  patch.object(ACTIONS.subprocess, 'check_output', return_value=b'.rpmx-revision'),
+                  patch.object(ACTIONS, 'outputs') as outputs):
+                ACTIONS.restore(args)
+            outputs.assert_called_once_with({'restored': False})
+            self.assertEqual(download.call_count, 1)
+            self.assertFalse(args.output.exists())
 
     def test_new_pr_can_reuse_the_exact_merged_main_tree(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -271,7 +290,7 @@ class SnapshotReuse(unittest.TestCase):
 
             with patch.object(ACTIONS, 'api', side_effect=api), \
                     patch.object(ACTIONS, 'download', side_effect=download), \
-                    patch.object(ACTIONS.subprocess, 'check_output', return_value='c' * 40), \
+                    patch.object(ACTIONS.subprocess, 'check_output', side_effect=['c' * 40, 'c' * 40, b'']), \
                     patch.object(ACTIONS.subprocess, 'run'), patch.object(ACTIONS, 'outputs') as outputs:
                 ACTIONS.restore(args)
             outputs.assert_called_once_with({'restored': True})

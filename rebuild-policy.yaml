@@ -1,3 +1,4 @@
-# Rebuild relationships for tools and generated inputs that public library,
-# header and static archive comparisons cannot detect. A star means all recipes.
-openssf-compiler-options: ['*']
+# Explicit repairs when a provider changes. Use a list of consumers or ["*"].
+# Example for a mandatory hardening transition:
+# openssf-compiler-options: ["*"]
+{}

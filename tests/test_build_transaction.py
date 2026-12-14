@@ -668,7 +668,7 @@ class TransactionReuse(unittest.TestCase):
                                          artifacts=root / 'artifacts', commit='new', build_release=200)
 
     def capture(self, *args):
-        if 'status' in args:
+        if 'status' in args or 'diff' in args:
             return ''
         return {'HEAD': 'new', 'old^{tree}': 'old-tree', 'new^{tree}': 'new-tree'}.get(args[-1], 'policy-blob')
 
@@ -750,7 +750,9 @@ class TransactionReuse(unittest.TestCase):
                     path = root / filename
                     path.write_text('changed')
                     changed = commit()
-                    self.assertNotEqual(original, TX.build_inputs(changed, 'x'), filename)
+                    self.assertEqual(original != TX.build_inputs(changed, 'x'), filename.startswith('packages/'), filename)
+                    self.assertEqual(bool(git('diff', '--name-only', old, changed, '--', *TX.CHECKPOINT_INPUTS)),
+                                     not filename.startswith(('packages/', 'scripts/package-artifacts')), filename)
                     path.write_text('original')
                     commit()
 
