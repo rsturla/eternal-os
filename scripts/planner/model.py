@@ -28,6 +28,7 @@ class ToolTransition(TypedDict):
 
 
 class Surface(TypedDict):
+    arch: str
     provides: list[str]
     contract: str
     abi: str

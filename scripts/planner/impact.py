@@ -61,12 +61,13 @@ def surfaces(records: Iterable[Candidate], all_files: bool = False) -> dict[str,
                 # Fall back to the full file for unrecognised objects, including linker scripts.
                 abi = rpm.get('exports', {}).get(path)
                 linked.append([path, abi, *entry[2:]] if abi else entry)
-            elif path.endswith(('.a', '.o', '.lo', '.so', '.ld', '.lds')) or '/include/' in path:
+            elif path.endswith(('.a', '.o', '.lo', '.so', '.ld', '.lds', '.h', '.hh', '.hpp', '.hxx')) or '/include/' in path:
                 incorporated.append(entry)
             else:
                 # Generators may live anywhere, including /usr/share.
                 tools.append(entry)
         result[rpm['name']] = {
+            'arch': rpm['arch'],
             'provides': sorted(rpm['provides']),
             'contract': digest(rpm['contract']),
             'abi': digest(linked),
@@ -93,13 +94,16 @@ def tool_transitions(entries: object, catalog: dict[str, Package], arches: Itera
     for entry in entries:
         if (not isinstance(entry, dict) or set(entry) != ToolTransition.__required_keys__
                 or not all(isinstance(v, str) and v.strip() for v in entry.values())
-                or entry['provider'] not in catalog or entry['arch'] not in arches
+                or entry['provider'] not in catalog or entry['arch'] == 'noarch' or entry['arch'] not in arches
                 or any(not re.fullmatch('[0-9a-f]{64}', entry[k]) for k in ('before', 'after'))
                 or entry['before'] == entry['after']):
             raise ValueError(f'invalid tool transition: {entry}')
         key = entry['provider'], entry['rpm'], entry['arch']
         target = catalog[key[0]]['targets'].get(key[2])
-        if key in keys or (target and not any(o['name'] == key[1] for o in target['outputs'])):
+        if target is None:
+            # Single-architecture plans cannot validate or apply rules for other targets.
+            continue
+        if key in keys or not any(o['name'] == key[1] for o in target['outputs']):
             raise ValueError(f'duplicate or unknown tool transition: {key}')
         keys.add(key)
         result.append(ToolTransition(provider=key[0], rpm=key[1], arch=key[2], before=entry['before'],
@@ -131,7 +135,8 @@ def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
             if old['incorporated'] != new['incorporated']:
                 changes.add(f'incorporated input ({name})')
             if old['tools'] != new['tools'] and not any(
-                    rule['rpm'] == name and rule['before'] == old['tools'] and rule['after'] == new['tools']
+                    rule['rpm'] == name and old.get('arch') == new.get('arch') == rule['arch']
+                    and rule['before'] == old['tools'] and rule['after'] == new['tools']
                     for rule in future_tools):
                 changes.add(f'build tool or data ({name})')
     return changes
