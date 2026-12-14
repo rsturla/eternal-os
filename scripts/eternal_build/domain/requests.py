@@ -16,6 +16,7 @@ class Execute:
 
 @dataclass(frozen=True, kw_only=True)
 class Advance:
+    rpmx: str | None = None
     state: Path
     artifacts: Path
     cache: Path
@@ -24,6 +25,7 @@ class Advance:
 
 @dataclass(frozen=True, kw_only=True)
 class Export:
+    rpmx: str | None = None
     state: Path
     artifacts: Path
     output: Path
@@ -59,3 +61,17 @@ class Acceptance(Export):
     arch: str
     repository: Path
     packages: list[str]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Verify:
+    bundle: Path
+    output: Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class Accept(Verify):
+    binaries: Path
+    repository: Path
+    arch: str
+    rpmx: str | None = None

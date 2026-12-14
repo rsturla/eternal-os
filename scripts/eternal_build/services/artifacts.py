@@ -1,6 +1,5 @@
 """Prepare shared source RPMs and rebuild their pinned target inputs."""
 
-import argparse
 import hashlib
 import json
 import os
@@ -20,7 +19,7 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 from eternal_build.adapters import rpmx as recipe_inputs
 from eternal_build.adapters.repository import frozen_view
-from eternal_build.domain.requests import Acceptance, Prepare, Rebuild
+from eternal_build.domain.requests import Accept, Acceptance, Prepare, Rebuild, Verify
 
 
 def digest(path, algorithm='sha256'):
@@ -143,7 +142,7 @@ def prepare(args: Prepare) -> None:
         build_release = str(transaction['build_release'] + transaction['wave'])
         shutil.copy2(args.transaction, bundle / 'transaction.json')
         repository_path = frozen_view(transaction, args.transaction, args.candidates, args.cache,
-                                      expected=transaction.get('snapshot'))
+                                      expected=transaction.get('snapshot'), tool=args.rpmx)
         snapshot = repository_path.resolve().as_uri()
     runtime_profile = yaml.safe_load((ROOT / 'profiles/eternal.profile.yaml').read_text())
     command = [args.rpmx, 'srpm', recipe, '--arch', 'all', '--output', prepared, '--cache', args.cache]
@@ -303,7 +302,7 @@ def rebuild(args: Rebuild) -> None:
     })
 
 
-def accept(args):
+def accept(args: Accept) -> None:
     import yaml
 
     data = load_bundle(args.bundle)
@@ -331,7 +330,8 @@ def accept(args):
                '--arch', args.arch, '--test-profile', selected]
     if data['build_release']:
         command += ['--build-release', data['build_release']]
-    run(*command)
+    subprocess.run(command, check=True, cwd=ROOT,
+                   env=dict(os.environ, RPMX=args.rpmx) if getattr(args, 'rpmx', None) else None)
     for name, expected in record['binaries'].items():
         verify_file(output / name, expected)
     record['acceptance'] = 'passed' if data['has_tests'][args.arch] else 'not-required'
@@ -351,13 +351,13 @@ def accept_batch(args: Acceptance) -> None:
         raise ValueError('acceptance repository differs from the sealed transaction')
     for package in packages:
         wave = state['builds'][package]['wave']
-        accept(argparse.Namespace(bundle=args.artifacts / f'source-w{wave}-{package}',
+        accept(Accept(rpmx=getattr(args, 'rpmx', None), bundle=args.artifacts / f'source-w{wave}-{package}',
                                   binaries=args.artifacts / f'binary-w{wave}-{package}-{args.arch}',
                                   repository=args.repository, arch=args.arch,
                                   output=args.output / f'accepted-{package}-{args.arch}'))
 
 
-def verify(args):
+def verify(args: Verify) -> None:
     data = load_bundle(args.bundle)
     for arch in data['targets']:
         directory = args.output / data['package'] / arch

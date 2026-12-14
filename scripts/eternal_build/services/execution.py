@@ -27,10 +27,10 @@ def build(args: Execute, executor: Executor | None = None) -> None:
         if not state['pending']:
             break
         executor.build_wave(args.state)
-        transaction.advance(Advance(state=args.state, artifacts=args.artifacts, cache=args.cache,
+        transaction.advance(Advance(rpmx=args.rpmx, state=args.state, artifacts=args.artifacts, cache=args.cache,
                                     final=iteration == args.max_waves - 1))
         state = load_state(args.state)
     repository = args.artifacts / 'acceptance-repository'
-    transaction.seal(Export(state=args.state, artifacts=args.artifacts, output=repository))
+    transaction.seal(Export(rpmx=args.rpmx, state=args.state, artifacts=args.artifacts, output=repository))
     executor.accept(args.state, repository)
     publication.pack(Export(state=args.state, artifacts=args.artifacts, output=args.output))

@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 
 from eternal_build.adapters import github
-from eternal_build.domain.requests import Acceptance, Advance, Execute, Export, Prepare, Rebuild
+from eternal_build.domain.requests import Accept, Acceptance, Advance, Execute, Export, Prepare, Rebuild, Verify
 from eternal_build.planner import graph
 from eternal_build.planner.report import report
 from eternal_build.services import artifacts, execution, publication, transaction
@@ -200,11 +200,10 @@ def dispatch(args: argparse.Namespace) -> None:
     values.pop('operation', None)
     if command in ('init', 'resume', 'reuse') and args.commit is None:
         args.commit = transaction.capture('git', '-C', transaction.ROOT, 'rev-parse', 'HEAD').strip()
-    if command == 'execute':
-        os.environ['RPMX'] = args.rpmx
     requests = {execution.build: Execute, transaction.advance: Advance, transaction.seal: Export,
                 publication.pack: Export, artifacts.prepare: Prepare, artifacts.rebuild: Rebuild,
-                artifacts.accept_batch: Acceptance}
+                artifacts.accept_batch: Acceptance, artifacts.accept: Accept, artifacts.verify: Verify,
+                transaction.view: Export, publication.stage: Export}
     request = requests.get(function)
     function(request(**values) if request is not None else args)
 

@@ -232,7 +232,8 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
         return []
     artifacts = getattr(args, 'artifacts', Path('.work/candidates'))
     cache = getattr(args, 'cache', Path(os.environ.get('RPMX_CACHE', Path.home() / '.cache/rpmx/cas')))
-    repository = frozen_view(state, args.state, artifacts, cache)
+    tool = getattr(args, 'rpmx', None) or recipe_inputs.executable()
+    repository = frozen_view(state, args.state, artifacts, cache, tool=tool)
     snapshot = repository.resolve().as_uri()
     release = state['build_release'] + state['wave']
     directory = args.state.parent / 'readiness' / f'wave-{state["wave"]}'
@@ -242,7 +243,7 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
         if evidence.exists():
             shutil.rmtree(evidence)
         print(f'Checking inputs for {package}/{arch}', file=sys.stderr, flush=True)
-        return recipe_inputs.resolve(recipe_inputs.executable(), ROOT / 'packages' / package / 'package.yaml',
+        return recipe_inputs.resolve(tool, ROOT / 'packages' / package / 'package.yaml',
                                      arch, snapshot, cache, evidence, release)
 
     results = resolve_targets(eligible, architectures(state), probe)

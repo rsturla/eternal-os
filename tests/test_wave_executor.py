@@ -1,6 +1,6 @@
 """The coordinator must reject failed or incomplete execution adapters."""
 
-import argparse
+from unittest.mock import Mock, patch
 import json
 from pathlib import Path
 import tempfile
@@ -13,14 +13,25 @@ from eternal_build.services import execution as WAVES
 
 
 class WaveExecutor(unittest.TestCase):
+    def test_direct_execution_uses_one_tool_for_all_phases(self):
+        args = WAVES.Execute(state=Path('state'), artifacts=Path('pool'), output=Path('out'),
+                             cache=Path('cache'), rpmx='/pinned/rpmx')
+        with patch.object(WAVES, 'load_state', side_effect=[{'pending': ['p']}, {'pending': []}]), \
+                patch.object(WAVES, 'LocalExecutor') as worker, patch.object(WAVES.transaction, 'advance') as advance, \
+                patch.object(WAVES.transaction, 'seal') as seal, patch.object(WAVES.publication, 'pack'):
+            WAVES.build(args)
+        worker.assert_called_once_with(args.artifacts, args.cache, args.rpmx)
+        self.assertEqual(advance.call_args.args[0].rpmx, args.rpmx)
+        self.assertEqual(seal.call_args.args[0].rpmx, args.rpmx)
+
     def test_empty_transaction_does_not_build_accept_or_export(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             state = root / 'state.json'
             state.write_text(json.dumps({'pending': [], 'builds': {}}))
-            args = argparse.Namespace(state=state, artifacts=root / 'artifacts', output=root / 'candidate',
+            args = WAVES.Execute(state=state, artifacts=root / 'artifacts', output=root / 'candidate',
                                       cache=root / 'cache', rpmx='unused', max_waves=8)
-            WAVES.build(args, executor=object())
+            WAVES.build(args, executor=Mock(spec=WAVES.Executor))
             self.assertEqual(set(root.iterdir()), {state})
 
     def test_failed_or_incomplete_adapter_cannot_advance_or_accept(self):
@@ -43,7 +54,7 @@ class WaveExecutor(unittest.TestCase):
                     def accept(self, state_path, repository):
                         calls.append(('accept', state_path.read_bytes()))
 
-                args = argparse.Namespace(state=state, artifacts=root / 'artifacts', output=root / 'candidate',
+                args = WAVES.Execute(state=state, artifacts=root / 'artifacts', output=root / 'candidate',
                                           cache=root / 'cache', rpmx='unused', max_waves=8)
                 with self.assertRaises(RuntimeError if failure else FileNotFoundError):
                     WAVES.build(args, executor=Executor())

@@ -295,7 +295,7 @@ def snapshot_digest(repository: Path, identity: str) -> str:
 
 
 def frozen_view(state: Transaction, path: Path, artifacts: Path, cache: Path,
-                expected: str | None = None) -> Path:
+                expected: str | None = None, *, tool: str | None = None) -> Path:
     """Only a coordinator digest or a freshly assembled view can establish trust."""
     root = cache.resolve().parent / 'transactions'
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -319,7 +319,7 @@ def frozen_view(state: Transaction, path: Path, artifacts: Path, cache: Path,
     with tempfile.TemporaryDirectory(dir=root) as temporary:
         output = Path(temporary) / 'repository'
         output.mkdir(mode=0o700)
-        view(argparse.Namespace(state=path, artifacts=artifacts, output=output), state=state, frozen=True)
+        view(Export(rpmx=tool, state=path, artifacts=artifacts, output=output), state=state, frozen=True)
         key = snapshot_digest(output, identity)
         destination = root / key
         try:
@@ -418,7 +418,7 @@ def view(args: argparse.Namespace | Export, state: Transaction | None = None, *,
                         raise ValueError(f'duplicate or changed candidate: {source}')
                     shutil.copy2(source, pool / source.name)
                     replaced.add(rpm['source'])
-            run(rpmx.executable(), 'repo', '--rpms', pool, '--output', scratch / 'new')
+            run(getattr(args, 'rpmx', None) or rpmx.executable(), 'repo', '--rpms', pool, '--output', scratch / 'new')
             filtering.filter_repository(args.state.parent / 'baseline' / arch, scratch / 'old', replaced)
             run('mergerepo_c', '--all', '--repo', scratch / 'old', '--repo', scratch / 'new',
                 '--outputdir', destination, '--no-database', '--nogroups', '--noupdateinfo', '--compress-type=gz')

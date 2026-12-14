@@ -1,6 +1,5 @@
 """Select the final transaction and stage its tested artifacts for publication."""
 
-import argparse
 import json
 import os
 from pathlib import Path
@@ -12,6 +11,7 @@ import urllib.parse
 
 from eternal_build.adapters import repository as repo
 from eternal_build.planner import graph
+from eternal_build.domain.requests import Export, Verify
 from eternal_build.services import artifacts
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -34,7 +34,7 @@ def collect(args):
     print(json.dumps({'matrix': matrix, 'packages': sorted(state['builds'])}, separators=(',', ':')))
 
 
-def stage(args):
+def stage(args: Export) -> None:
     state = json.loads(args.state.read_text())
     if state.get('schema') != 2:
         raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
@@ -53,7 +53,7 @@ def stage(args):
                 if Path(name).name != name:
                     raise ValueError('invalid accepted filename')
                 shutil.copy2(source / name, destination / name)
-        artifacts.verify(argparse.Namespace(bundle=bundle, output=args.output))
+        artifacts.verify(Verify(bundle=bundle, output=args.output))
     artifacts.write_json(args.output / 'build-state.json', publication_state(state))
 
 
@@ -89,7 +89,7 @@ def pool(args):
 def pack(args):
     """Export only the final, accepted package bytes and their source records."""
     packages = args.output / 'packages'
-    stage(argparse.Namespace(state=args.state, artifacts=args.artifacts, output=packages))
+    stage(Export(state=args.state, artifacts=args.artifacts, output=packages))
     state = json.loads(args.state.read_text())
     if not state['builds'] or not state.get('tree'):
         raise ValueError('candidate has no completed builds or source tree identity')
@@ -150,7 +150,7 @@ def verify_candidate(directory, tree, source_sha=None):
             raise ValueError('unexpected candidate package files')
         if {path.name for path in (bundle / 'src').iterdir()} != {source['file'] for source in data['sources']}:
             raise ValueError('unexpected candidate source files')
-        artifacts.verify(argparse.Namespace(bundle=bundle, output=packages))
+        artifacts.verify(Verify(bundle=bundle, output=packages))
         for arch in state['arches']:
             record = json.loads((bundle / arch / 'source-manifest.json').read_text())
             consumed = build['targets'][arch]['consumed']
