@@ -13,7 +13,7 @@ that recipes in this repository follow.
 ```
 
 The helper runs `rpmx init`, removes the per-package profile copy, and points
-the recipe at `profiles/bootstrap.profile.yaml`. A package directory contains:
+the recipe at `profiles/native.profile.yaml`. A package directory contains:
 
 ```text
 packages/foo/
@@ -45,7 +45,7 @@ package:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [bash, coreutils]
   pipeline:
     - runs: |
@@ -87,7 +87,7 @@ Rules that matter:
 - `cpe` identifies the **upstream** project for vulnerability matching
   (`gnu:make`, `gnu:coreutils`). Do not use the Eternal package name or
   `vendor: eternal`; omit it for Eternal-owned packages with no upstream CPE.
-- `build.dependencies.tools` lists **package names**, not commands: `bash`, not
+- `build.packages` lists **package names**, not commands: `bash`, not
   `sh`; `gcc`, not `cc`.
 - Use the reusable build steps (`autotools/configure` followed by
   `make/build`/`make/install`, or `cmake/configure` and its siblings) instead
@@ -131,9 +131,9 @@ version; it updates the version, URLs and digests together.
 
 ## Profile changes
 
-Most packages need nothing beyond the bootstrap root. If a package needs an
-additional build tool, add it to `build.dependencies.tools`, not to the shared
-profile. Change `profiles/bootstrap.profile.yaml` only when the whole
+Most packages use the native root. If a package needs an
+additional build tool, add it to `build.packages`, not to the shared
+profile. Change `profiles/native.profile.yaml` only when the whole
 repository needs a new toolchain component.
 
 ## Local loop
@@ -152,10 +152,8 @@ coexist. Use the interpreter ABI and distribution requirements that rpmx
 generates from the installed Python files and wheel metadata.
 Interpreter packages provide the matching `python3.X` build capability.
 
-The packaging tools use `profiles/bootstrap-python.profile.yaml`. This profile
-allows Eternal's 3.13 runtime alongside Fedora's default 3.14 interpreter.
-Fedora's alternate 3.13 interpreter does not provide the required Python ABI
-capability.
+Python packaging tools use the same native profile as other rolling builds.
+Select the versioned Eternal module packages for the build interpreter.
 
 Use `python/build-wheel` and `python/install-wheel`. The steps select the PEP
 517 backend from `pyproject.toml`, install for each target interpreter and
@@ -163,11 +161,8 @@ version commands for co-installation. They also keep RPM as the file owner.
 Pure Python wheels can use a chosen build interpreter and its pip package.
 
 Flit Core builds and installs itself through its upstream bootstrap commands.
-Pip uses Fedora's `python3-pip` explicitly for its initial build and install.
-The other foundation tools use Eternal pip as their wheel frontend. Later
-recipes use the versioned Eternal build frontend and pip.
-This bootstrap seed avoids self-dependencies while Eternal takes ownership of
-these tools. Each matrix cell runs its tests with its target interpreter.
+Pip uses the previous Eternal `python-3.14-pip` to build and install each
+matrix cell. Each cell runs its tests with the target interpreter.
 
 Normal builds install published interpreter-qualified dependencies from the
 Eternal repository. For a new stream whose dependencies are not yet published,
@@ -180,8 +175,8 @@ for this explicit bootstrap path.
 ### Bootstrap a new Python stream
 
 For a new stream such as 3.15, add a versioned `python-3.15` runtime recipe.
-Use a Fedora seed to build the interpreter when required. Add an optional
-`python-3.15-default` output so users can select its unversioned commands.
+Add an optional `python-3.15-default` output so users can select its
+unversioned commands.
 Keep command ownership consistent with `docs/packaging.md`.
 Extend every Python module matrix with the new stream. Use `python-3.15` as
 its interpreter package and `python-3.15-<project>` for module outputs.
@@ -202,16 +197,14 @@ After the new stream's build tools are available, build native extension
 packages with that interpreter and its development files. A wheel built by
 an older interpreter is not a substitute for a native extension rebuild.
 
-For an isolated bootstrap, use a profile that permits the new Eternal runtime
-and module names. Pass it through `--profile` to `scripts/build-python.py`.
-The existing bootstrap profile permits new streams such as 3.15. Its 3.14
-exclusion retains the current Fedora seed. Relative file repositories resolve
-from the selected profile's directory.
+The helper defaults to the native profile and gives the private repository
+priority over published RPMs. Use `--profile` to select a different profile
+for an isolated bootstrap.
 
 ```console
 ./scripts/build-python.py python-hatch-vcs --arch x86_64 \
   --output out/python-hatch-vcs \
-  --profile profiles/bootstrap-python.profile.yaml
+  --profile profiles/native.profile.yaml
 ```
 
 Repeat on aarch64. Test the new stream's installed imports and commands, and
@@ -245,10 +238,8 @@ branch touches, or `make build-all` to force everything.
 
 `packages/foo/package.lock.json` is local build metadata, not a repository
 input. `./scripts/lock-all.sh` writes it, and `make lock-check` verifies it, but
-the file is gitignored while the bootstrap profile follows live Fedora 44: the
-recorded root closure moves whenever Fedora updates. Start committing locks
-only after the bootstrap repositories or root closure are pinned and CI builds
-with `--locked`.
+the file is gitignored while the native profile follows rolling. Commit locks
+only when CI pins the complete root and builds with `--locked`.
 
 ## Pull request checklist
 

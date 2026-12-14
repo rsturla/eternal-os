@@ -14,15 +14,10 @@ produced by [rpmx](https://github.com/rsturla/rpmx):
 - everything is reproducible, SBOM'd and signed.
 
 > [!IMPORTANT]
-> Eternal Linux is in its bootstrap phase. Packages and images are currently
-> built against a Fedora 44 **bootstrap root** (`profiles/bootstrap.profile.yaml`)
-> because rpmx needs a working glibc toolchain and a package manager to start
-> from. The bootstrap root is a build dependency, not the distribution's
-> identity: Eternal owns its release package, repository, package set and
-> images. As packages are brought in-tree they replace their bootstrap
-> counterparts. The bootstrap ladder in `bootstrap/bootstrap.yaml` owns the
-> seed-package mapping explicitly, so an Eternal package may keep a different
-> name and still replace its Fedora counterpart.
+> Production builds and installed tests use only Eternal RPMs.
+> The [initial bootstrap ladder](bootstrap/README.md) retains its Fedora seed.
+> The pinned resolver container runs outside the build root.
+> See [self-hosting](docs/self-hosting.md) for the verification procedure.
 
 ## Status
 
@@ -58,7 +53,9 @@ produced by [rpmx](https://github.com/rsturla/rpmx):
 ├── packages/                      # one directory per rolling recipe (source of truth)
 ├── rpmx-defaults.yaml             # repo-wide package metadata (maintainers)
 ├── profiles/
-│   ├── bootstrap.profile.yaml     # Fedora 44 build root (temporary)
+│   ├── bootstrap.profile.yaml     # initial ladder only
+│   ├── native.profile.yaml        # production build root
+│   ├── compiler-policy.profile.yaml # wrapper installation
 │   └── eternal.profile.yaml       # the Eternal repository (for consumers)
 ├── scripts/                       # local and CI entry points
 │   ├── affected.sh                # package selection from a git diff
@@ -98,7 +95,7 @@ make bootstrap-clean                # remove root-owned bootstrap roots and lock
 Bootstrap definitions live in `bootstrap/`; production recipes for the same
 package names stay in `packages/`.
 
-The first build resolves the bootstrap root (network, a few minutes). Later
+The first build resolves the native root (network, a few minutes). Later
 builds reuse the cached root. The pinned rpmx revision lives in
 `.rpmx-revision`; Renovate manages it.
 
@@ -120,8 +117,8 @@ build scripts, the pinned rpmx revision, and its in-tree build dependencies
 transitively. `scripts/build-all.sh` records the hash in `out/.stamps/` and
 skips a package when the stamp matches and its RPMs are present.
 
-`package.lock.json` files are local build metadata while the bootstrap root
-follows live Fedora. `make lock` writes them and `make lock-check` checks them,
+`package.lock.json` files are local build metadata while the build root
+follows Eternal rolling. `make lock` writes them and `make lock-check` checks them,
 but they are gitignored: the root closure moves independently of the recipes.
 Commit locks only after the root is pinned and CI builds with `--locked`.
 
@@ -163,7 +160,7 @@ There is no CI-only build logic. Every workflow step calls a script in
 The plan comes from `scripts/list-packages.sh`, `scripts/affected.sh`,
 and `scripts/package-hash.sh`; the rpmx revision comes from `.rpmx-revision`.
 Local builds and CI use the same entry points. Their resolved repository inputs
-can differ while the bootstrap repositories are mutable.
+can differ while the rolling repository changes.
 
 The only difference is secret delivery. CI writes `RPMX_SIGNING_KEY` and
 `RPMX_PUBLIC_KEY` to temporary files, and reads the `PACKAGES_S3_*`
@@ -240,23 +237,10 @@ consumers see.
 
 ## Packages and profiles
 
-A recipe declares its build root. All in-tree packages currently use:
-
-```yaml
-build:
-  root:
-    profile: ../../profiles/bootstrap.profile.yaml
-```
-
-`profiles/eternal.profile.yaml` describes the distribution's own repositories
-(the published Eternal repo plus the bootstrap repositories still needed by the
-initial package set). It is what an image or a future self-hosting package
-consumes.
-
-Bootstrap recipes are separate on purpose. A bootstrap recipe may pin a
-different epoch, release, build-tool set or source timestamp while the normal
-package is not buildable yet. When it graduates, move it to `packages/<name>/`
-and remove the bootstrap-only variant.
+Production recipes select `../../profiles/native.profile.yaml`. The compiler
+policy package uses a smaller Eternal root to install its wrappers.
+Installed tests use `profiles/eternal.profile.yaml`. Keep the initial ladder
+and its recipe variants in `bootstrap/`.
 
 Repository-wide package metadata lives in `rpmx-defaults.yaml`. Maintainers are
 defined there rather than repeated in every recipe; a recipe overrides them only
@@ -280,11 +264,8 @@ root as an OCI image and tags it. This is the apko-style half of the Wolfi
 model, and it makes an image a function of a repository state rather than of a
 branch checkout.
 
-The image currently bootstraps the userspace from Fedora 44 while Eternal
-packages provide the identity and layout. The package list lives in
-`packages/eternal-base/package.yaml`; taking ownership of a bootstrap package
-means adding a recipe with the same name and dropping it from the bootstrap
-repositories once the whole set is self-hosting.
+The package list lives in `packages/eternal-base/package.yaml`. The distribution
+profile enables only the Eternal rolling repository.
 
 ## Signing and keys
 

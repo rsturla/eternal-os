@@ -11,8 +11,8 @@ package name:
   epoch, release, build root, or build-tool list that would be wrong for the
   rolling package of the same output name. The ladder owns the source timestamp.
 - `profiles/` holds profiles used only by a bootstrap stage. The general Fedora
-  seed build root remains `../profiles/bootstrap.profile.yaml`, because normal
-  packages use it too.
+  seed build root is `../profiles/bootstrap.profile.yaml`. Rolling recipes
+  use separate Eternal-only profiles.
 
 `bootstrap.yaml` owns the effective timestamp and a stage may override it.
 Standalone `rpmx lint`/`rpmx build` derives the value from the source archive
