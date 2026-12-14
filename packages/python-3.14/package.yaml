@@ -20,7 +20,7 @@ schema: 2
 package:
   name: python-3.14
   version: "3.14.10"
-  release: 5
+  release: 6
   summary: The Python programming language (version 3.14)
   description: |
     Python is an interpreted, interactive, object-oriented programming
@@ -54,7 +54,8 @@ build:
     - libffi-devel
     - zstd-devel
     - ncurses-devel
-    - openssl-devel
+    # Drop the pin once the release includes CPython gh-163379 (OpenSSL 4).
+    - openssl3-devel
     - readline-devel
     - sqlite-devel
     - xz-devel
