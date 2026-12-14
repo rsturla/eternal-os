@@ -129,9 +129,10 @@ make build-affected  # only packages affected since BASE
 make build-all       # force a full rebuild
 ```
 
-Editing a recipe builds that package. A tool update alone leaves existing
-consumers in place. See [what triggers a rebuild](docs/build-transactions.md#what-triggers-a-rebuild)
-for the full rules, examples and the first run on an older repository.
+Editing a recipe builds that package. Changes to tool bytes or default flags
+alone usually leave existing consumers in place. See
+[what triggers a rebuild](docs/build-transactions.md#what-triggers-a-rebuild)
+for examples, exceptions and the first run on an older repository.
 
 ## Local and hosted transactions
 

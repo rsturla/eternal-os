@@ -4,16 +4,18 @@
 
 **A recipe edit builds that recipe. Its output decides whether anything else
 rebuilds.** A recipe produces all its subpackages on every target architecture.
-A consumer is a recipe that used one of those RPMs or depends on it at runtime.
+A consumer is a recipe that used one of those RPMs or has a hard runtime
+requirement on it. Weak dependencies such as `Recommends` and `Suggests`
+alone do not trigger rebuilds.
 
-**First run on an older repository:** When a published repository lacks records
-of which providers each recipe used, the first nonempty transaction also
-rebuilds recipes missing that history on any target. This can include the
-entire distribution. An empty selection does not start that migration.
+**Older repositories can require a full rebuild.** Every nonempty selection,
+even a builder smoke test or a provenance repair, also rebuilds recipes missing
+published provider history (`consumed`) on any target. This repeats until a
+successful release publishes the missing history. An empty selection skips it.
 
 | What changed? | What builds? |
 | --- | --- |
-| `packages/foo/package.yaml`, a patch, a test or another file under `packages/foo/` | `foo`. Even a comment, rename or executable-bit change counts. |
+| Edit `packages/foo/package.yaml` or change a patch, test or other file under `packages/foo/` | `foo`. Even a comment, patch rename or executable-bit change counts. |
 | Delete `packages/foo/package.yaml` or rename its recipe directory | PR selection stops. Removing a recipe cannot retire its published RPMs. |
 | `packages/foo/README.md` or docs outside recipe directories | Nothing. A nested file such as `packages/foo/files/README.md` still counts as a recipe input. |
 | Shared profile, repository URL in a profile, `rpmx-defaults.yaml`, build infrastructure or CI parallelism | Nothing automatically. The next builds use the new settings. A URL edited in a recipe follows the recipe rule. |
@@ -22,7 +24,8 @@ entire distribution. An empty selection does not start that migration.
 | Shared library implementation changes or gains an export | No extra builds if existing interfaces and requirements still work. |
 | A library loses a symbol without changing its SONAME | Rebuild consumers that use the lost symbol. Include possible users when imports or bindings are ambiguous. |
 | SONAME, library target, dependency order or another incompatible ABI detail changes | Rebuild affected users of that library, including runtime users. |
-| Header, static library, startup object or linker script changes | Rebuild recipes whose recorded inputs included the RPM carrying that file. Installing a sibling RPM alone does not count. |
+| A recognized header, static library, object file or linker script changes | Rebuild recipes whose recorded inputs included the RPM carrying that file. Installing a sibling RPM alone does not count. |
+| Only pkg-config (`.pc`) or CMake configuration files change | Future builds use the new settings. Existing consumers stay in place unless an explicit rule or portable build input requires a rebuild. |
 | A binary RPM or capability disappears | Rebuild affected consumers so their requirements resolve again. A missing replacement can block the transaction. |
 | A capability is added or the provider changes its own requirements | No extra builds for that change alone. |
 | A capability version changes from 1 to 2 | Keep consumers requiring `>= 1`. Rebuild those requiring `= 1` or `< 2`. If RPM cannot establish compatibility, rebuild conservatively. |
@@ -101,7 +104,12 @@ resolve. Runtime requirements alone do not impose build order.
 Each recipe records provider names (`consumed`) and binary RPM names
 (`locked`) from its build, sysroot and test environments per architecture.
 A missing binary lock or comparison history widens the check to the whole
-provider. An empty lock confirms that no local RPM was installed.
+provider. An empty lock confirms that the recipe used no RPMs from the frozen
+Eternal repository. The lock excludes seed RPMs and other external RPMs.
+
+After checking system libraries, the planner treats paths containing `/include/`
+and files ending in `.h`, `.hh`, `.hpp`, `.hxx`, `.a`, `.o`, `.lo`, `.so`,
+`.ld` or `.lds` as inputs that can become part of the consumer's output.
 
 For ordinary system libraries (`lib*.so` and `lib*.so.*` directly under
 `/lib`, `/lib64`, `/usr/lib` or `/usr/lib64`), the planner compares ELF
