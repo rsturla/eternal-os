@@ -26,6 +26,7 @@ from planner.repository import (
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
 from planner.impact import remember
 from planner.inputs import tree_inputs
+from planner.report import report
 from planner.readiness import bootstrap_wave, resolve_targets
 from planner.graph import (
     ARCHES, architectures, build_dependencies, decide_wave, dependencies, eligible_packages, next_packages,
@@ -318,6 +319,12 @@ def seal(args: argparse.Namespace) -> None:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     operations = parser.add_subparsers(dest='operation', required=True)
+    for name in ('plan', 'dry-run', 'explain'):
+        command = operations.add_parser(name, help='inspect a saved decision without dispatching builds')
+        command.add_argument('--state', type=Path, required=True)
+        if name == 'explain':
+            command.add_argument('package')
+        command.set_defaults(function=report)
     for name, function in [('init', initialise), ('reuse', reuse), ('advance', advance), ('view', view), ('seal', seal)]:
         command = operations.add_parser(name)
         command.add_argument('--state', type=Path, required=True)

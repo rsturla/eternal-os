@@ -18,7 +18,7 @@ PLANNING = {
     'scripts/affected.sh', 'scripts/build-transaction.py', 'scripts/actions-build.py',
     'scripts/build-waves.py', 'scripts/transaction-artifacts.py',
     'scripts/publish-repo.sh', 'scripts/publish-bucket.sh',
-    'scripts/planner/graph.py', 'scripts/planner/model.py', 'scripts/planner/readiness.py',
+    'scripts/planner/report.py', 'scripts/planner/graph.py', 'scripts/planner/model.py', 'scripts/planner/readiness.py',
 }
 
 

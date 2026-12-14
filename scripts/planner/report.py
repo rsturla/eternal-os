@@ -1,0 +1,58 @@
+"""Offline projection of a recorded rolling transaction or bootstrap wave."""
+
+import argparse
+import json
+
+from .graph import architectures, build_dependencies, dependencies, locked_inputs
+from .model import Transaction, input_view
+
+
+def decision(state: Transaction, package: str) -> dict:
+    reasons = state['reasons'].get(package, [])
+    build = state['builds'].get(package)
+    if package in state['pending']:
+        action = 'build'
+    elif reasons or package in state.get('blocked', {}):
+        action = 'defer'
+    elif package in state.get('reused_from', {}).get('packages', []):
+        action = 'reuse'
+    elif build:
+        action = 'built'
+    else:
+        action = 'retain'
+    targets = {}
+    for arch in architectures(state):
+        providers = {}
+        locks = locked_inputs(state, package, arch)
+        for name in sorted(dependencies(state, package, arch)):
+            view = input_view(state, package, name, arch)
+            if view.changed:
+                providers[name] = {'consumed': view.consumed, 'current': view.current,
+                                   'locked': locks.get(name, []) if locks is not None else None}
+        waiting = build_dependencies(state, package, arch) & state['reasons'].keys()
+        targets[arch] = {'changed': providers, 'waiting_for': sorted(waiting) if action == 'defer' else []}
+    return {'action': action, 'reasons': reasons, 'targets': targets,
+            'built_wave': build['wave'] if build else None,
+            'blocked': state.get('blocked', {}).get(package)}
+
+
+def report(args: argparse.Namespace) -> None:
+    state = json.loads(args.state.read_text())
+    package = getattr(args, 'package', None)
+    if 'catalog' in state:
+        names = set(state['catalog'])
+        if package and package not in names:
+            raise ValueError(f'unknown recipe: {package}')
+        plans = {name: decision(state, name) for name in ([package] if package else sorted(names))}
+        result = {'wave': state['wave'], 'checkpoint': state.get('reused_from'), 'packages': plans}
+    else:
+        names = set(state['candidates']) | state['missing'].keys()
+        if package and package not in names:
+            raise ValueError(f'unknown bootstrap recipe: {package}')
+        result = {'arch': state['arch'], 'packages': {
+            name: {'action': 'build' if name in state['ready'] else 'defer',
+                   'missing': state['missing'].get(name, []),
+                   'solver': state['unresolved'].get(name),
+                   'available': state.get('available', {}).get(name, [])}
+            for name in ([package] if package else sorted(names))}}
+    print(json.dumps(result, sort_keys=True, indent=2))

@@ -309,3 +309,13 @@ HTTPS origin or local mirror. This trusts the origin for key distribution.
 The planner verifies signatures, object hashes, architecture and every RPM's
 source, name, EVR and checksum against the frozen repository before using the
 index. A mismatch stops planning. Legacy generations use conservative decisions.
+
+### Inspect a saved plan
+
+Run `python3 scripts/build-transaction.py plan --state .work/transaction/state.json`
+to see the dispatch decision and provider views. The `dry-run` alias reads the same
+file without running rpmx, touching the repository or writing new state. Replace
+`plan` with `explain NAME` for one recipe. Follow a changed provider by passing its
+name to `explain`. For a stalled bootstrap, pass the corresponding `wave.json` as
+the state. For example, `explain rpm` shows available and missing capabilities,
+while `explain dnf5` reports whether it is waiting for `rpm-devel`.

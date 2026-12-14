@@ -91,6 +91,8 @@ def wave(arch, directory, profile, targets, waiting, built, seed, cache, plan_on
             ladder.RPMX, recipe, arch, path, cache, evidence)
 
     decision = transaction.bootstrap_wave(arch, targets, waiting, available, probe)
+    decision['available'] = {name: sorted(available.intersection(targets[name]['build_requires']))
+                             for name in sorted(waiting)}
     transaction.write(directory / 'wave.json', decision)
     ready = decision['ready']
     print(f'{directory.name}: {len(ready)} ready, {len(waiting) - len(ready)} blocked', flush=True)
