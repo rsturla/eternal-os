@@ -15,3 +15,33 @@ repositories and do not publish anything.
 
 For an offline toolchain mirror, set `RPM_WAVE_TOOLS` to a directory with
 an indexed repository per architecture including the static C library and compiler closure.
+
+## Parallel runs and reuse
+
+To run the same scenarios as CI with two isolated workers, use
+
+```sh
+export RPM_WAVE_CACHE="$HOME/.cache/eternal-wave-tests"
+RUN_RPM_INTEGRATION=1 python3 tests/run_build_waves.py --jobs 2
+```
+
+Use one to four workers. Each scenario gets a private rpmx cache and a separate
+fixture checkout. A failure or skip fails the run. The command prints elapsed
+time for setup and each scenario. Use the serial unittest command above to
+debug an individual test with the same setup.
+
+Each run resolves the compiler and test tools against current metadata.
+Only RPMs matching the resolved checksums enter the local tool repository.
+The runner can reuse the four old fixture builds when the generated Git tree,
+tool repository, architecture and rpmx executable match. It checks the saved
+file inventory and asks the production planner to verify the RPMs and assemble
+the published repository again. All scenarios still run against that baseline.
+
+Use a trusted cache directory dedicated to these tests. A lock prevents two
+runs from replacing the same architecture's mirror. Omit RPM_WAVE_CACHE for a
+cold run. Keep RPM_WAVE_TEST_OUTPUT separate and use a new directory each time.
+
+Pull requests and manual runs execute the full suite. After relevant changes
+land on main, a push runs only `--prepare-only` to populate the shared cache.
+Only main saves tool payloads and baseline evidence. Build roots, per-wave
+input archives and scenario results stay out of that cache.
