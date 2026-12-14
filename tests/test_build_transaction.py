@@ -290,6 +290,17 @@ class RebuildClosure(unittest.TestCase):
             state = plan('complete')
             changes.assert_called_with(sorted(recipes), 'published')
             self.assertEqual(state['published'], before)
+            for field, value in [('locked', None), ('consumed', {}), ('hashes', {}),
+                                 ('locked', {'x': {'x86_64': {}}})]:
+                with self.subTest(field=field), patch.dict(state['recovered'], {field: value}):
+                    TX.write(Path(tmp) / 'broken.json', state)
+                    with self.assertRaisesRegex(ValueError, 'invalid recovered'):
+                        TX.load_state(Path(tmp) / 'broken.json')
+            broken = copy.deepcopy(state)
+            broken['recovered']['locked']['x']['x86_64']['x'] = []
+            TX.write(Path(tmp) / 'broken.json', broken)
+            with self.assertRaisesRegex(ValueError, 'invalid recovered lock'):
+                TX.load_state(Path(tmp) / 'broken.json')
             self.assertEqual(state['requested'], ['x'])
             self.assertIn('x', TX.dependencies(state, 'unrelated', 'x86_64'))
             self.assertEqual(publication_state(state)['hashes']['x'], 'legacy')

@@ -42,6 +42,8 @@ def validate(state: dict) -> Transaction:
             raise InvalidState(f'invalid transaction {key}')
     catalog = state['catalog']
     validate_catalog(state, arches)
+    if 'recovered' in state:
+        validate_recovered(state, arches)
     for name, reasons in state['reasons'].items():
         if (name not in catalog or not isinstance(reasons, list) or not reasons
                 or not all(isinstance(reason, str) and reason for reason in reasons)):
@@ -58,6 +60,31 @@ def validate(state: dict) -> Transaction:
             raise InvalidState('invalid sealed repository identities')
     validate_builds(state, arches)
     return cast(Transaction, state)
+
+
+def validate_recovered(state: dict, arches: list[str]) -> None:
+    """Recovered history may be partial, but every saved target must be complete."""
+    history = state['recovered']
+    if (not isinstance(history, dict) or not all(isinstance(history.get(k), dict)
+            for k in ('hashes', 'locked', 'consumed'))
+            or not isinstance(state['published'].get('hashes'), dict)
+            or history['hashes'].keys() != state['published']['hashes'].keys()
+            or not all(isinstance(h, str) and h for h in history['hashes'].values())
+            or not history['locked'] or history['locked'].keys() != history['consumed'].keys()):
+        raise InvalidState('invalid recovered history')
+    for name, targets in history['locked'].items():
+        providers = history['consumed'][name]
+        if (name not in state['catalog'] or not isinstance(targets, dict) or not targets
+                or not isinstance(providers, dict) or targets.keys() != providers.keys()
+                or not targets.keys() <= set(arches)):
+            raise InvalidState(f'invalid recovered targets for {name}')
+        for arch, lock in targets.items():
+            if (not isinstance(lock, dict) or not lock or sorted(lock) != providers[arch]
+                    or not lock.keys() <= state['catalog'].keys()
+                    or any(not isinstance(names, list) or not names
+                           or not all(isinstance(n, str) and n for n in names)
+                           or names != sorted(set(names)) for names in lock.values())):
+                raise InvalidState(f'invalid recovered lock for {name}/{arch}')
 
 
 def validate_catalog(state: dict, arches: list[str]) -> None:
