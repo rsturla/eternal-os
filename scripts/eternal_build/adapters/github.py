@@ -247,6 +247,11 @@ def candidate(args):
     raise ValueError('no accepted candidate matches the target tree; refresh PR CI before release')
 
 
+def check_title(title: str, base: str) -> None:
+    script = Path.cwd() / 'scripts/check-commits.sh'
+    subprocess.run([script, '--base', base, '--title', title], check=True)
+
+
 def freshness(args):
     """Validate the PR conflict unit or bind an exact, single-PR queue tree."""
     if not args.pr_number:
@@ -259,6 +264,8 @@ def freshness(args):
     head = pull['head']['sha']
     subprocess.run(['git', 'fetch', '--no-tags', 'origin', head], check=True)
     check_group(Path.cwd(), args.base, head, args.commit)
+    # Titles can change without a push. Recheck the live title on the group tree.
+    check_title(pull['title'], args.base)
     outputs({'head': head, 'ref': pull['head']['ref'], 'number': args.pr_number})
 
 
@@ -313,6 +320,12 @@ def record(args):
 def status(sha, result, description, url=None):
     if not re.fullmatch('[0-9a-f]{40}', sha):
         raise ValueError('invalid commit SHA')
+    # Admission and acceptance may be hours apart. Metadata edits do not
+    # change the queue SHA, so read the live title before reporting success.
+    group = re.match(r'gh-readonly-queue/main/pr-([0-9]+)-', os.environ.get('GITHUB_REF_NAME', ''))
+    if result == 'success' and group:
+        pull = api(f'pulls/{group[1]}')
+        check_title(pull['title'], pull['base']['sha'])
     api(f'statuses/{sha}', {'state': result, 'context': 'RPM transaction',
                           'description': description,
                           'target_url': url or f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'})

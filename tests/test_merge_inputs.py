@@ -4,6 +4,7 @@ import argparse
 from contextlib import chdir
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,10 @@ class MergeInputs(unittest.TestCase):
         self.git('init', '-q', '-b', 'main')
         self.git('config', 'user.name', 'Test')
         self.git('config', 'user.email', 'test@example.org')
+        (self.root / 'scripts').mkdir()
+        for name in ('check-commits.sh', 'list-packages.sh'):
+            shutil.copy(Path(__file__).resolve().parents[1] / 'scripts' / name, self.root / 'scripts')
+        self.git('add', 'scripts')
         self.change('packages/a/package.yaml')
         self.git('switch', '-qc', 'topic')
         self.change('packages/a/patch')
@@ -54,7 +59,7 @@ class MergeInputs(unittest.TestCase):
         self.git('merge', '-q', '--no-edit', 'topic')
         self.git('remote', 'add', 'origin', str(self.root))
         head = self.git('rev-parse', 'topic')
-        pull = {'state': 'open', 'base': {'ref': 'main'},
+        pull = {'title': 'a: add patch', 'state': 'open', 'base': {'ref': 'main'},
                 'head': {'sha': head, 'ref': 'topic', 'repo': {'full_name': 'owner/repo'}}}
         args = argparse.Namespace(pr_number=42, base='main', commit='group')
         with (chdir(self.root), patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'),
@@ -63,6 +68,18 @@ class MergeInputs(unittest.TestCase):
             github.freshness(args)
             api.assert_called_once_with('pulls/42')
             outputs.assert_called_once_with({'head': head, 'ref': 'topic', 'number': 42})
+            pull['title'] = 'b: add patch'
+            with self.assertRaises(subprocess.CalledProcessError):
+                github.freshness(args)
+            outputs.assert_called_once()
+            with patch.dict(os.environ, GITHUB_REF_NAME='gh-readonly-queue/main/pr-42-abc'):
+                pull['base']['sha'] = 'main'
+                with self.assertRaises(subprocess.CalledProcessError):
+                    github.status('a' * 40, 'success', 'accepted', 'https://example.org')
+                api.assert_called_with('pulls/42')
+                pull['title'] = 'a: apply patch'
+                github.status('a' * 40, 'success', 'accepted', 'https://example.org')
+                self.assertEqual(api.call_args.args[0], 'statuses/' + 'a' * 40)
             pull['base']['ref'] = 'other'
             with self.assertRaisesRegex(ValueError, 'targeting main'):
                 github.freshness(args)

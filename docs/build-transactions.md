@@ -304,6 +304,15 @@ GITHUB_REPOSITORY=rsturla/eternal-os ./scripts/eternal-build github import-pr \
 The command creates a branch without checking out or executing fork code. It
 prints the manual CI command, including the original PR number. A moved fork
 head requires a new review SHA. Workers receive no signing or repository keys.
+
+The manual run tests the reviewed commit. To merge it through the queue,
+open a replacement PR from the imported branch to main. Link the original
+fork PR, credit the author and use a [valid PR title](git-workflow.md#pull-request-titles).
+Verify that the replacement head still equals the reviewed SHA. Let its own
+required checks pass and enqueue the replacement PR. The queue rejects
+the original fork ref even if its manual run passed. Close the original PR
+after the replacement lands.
+
 The local adapter remains available for builds without GitHub dispatch.
 
 ## Publication
