@@ -63,3 +63,10 @@ cannot advance a transaction or reach acceptance.
 
 The four-wave case also changes D on a new commit, reuses A/B/C byte for byte,
 rebuilds only D, and accepts all four packages against the updated repository.
+
+For an offline toolchain mirror, set `RPM_WAVE_TOOLS` to a local directory
+containing an indexed repository per architecture, including the static C
+library and compiler closure. The fixture still assembles candidates and
+runs rpmx. The initial planner and source worker share a cache to exercise
+warm resolution. The fresh-worker case discards the repository and uses a
+separate empty cache.

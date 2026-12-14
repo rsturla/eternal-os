@@ -365,6 +365,51 @@ class RebuildClosure(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
 
 
+class FrozenView(unittest.TestCase):
+    def state(self):
+        state = fixture()
+        state.update(tree='tree', build_release=10, wave=0)
+        for entry in state['catalog'].values():
+            entry['hash'] = 'recipe-and-profile'
+        state['baseline']['x86_64'] = [dict(name='make', evr='1:4.4.1-1.eternal', checksum='old')]
+        return state
+
+    def test_snapshot_key_tracks_release_recipe_and_same_version_replacements(self):
+        state = self.state()
+        initial = TX.snapshot_key(state)
+        for key, value in [('tree', 'other'), ('build_release', 11), ('wave', 1), ('arches', ['aarch64'])]:
+            self.assertNotEqual(initial, TX.snapshot_key(state | {key: value}))
+        state['catalog']['x']['hash'] = 'other'
+        self.assertNotEqual(initial, TX.snapshot_key(state))
+        state = self.state()
+        state['baseline']['x86_64'][0]['checksum'] = 'fresh'
+        self.assertNotEqual(initial, TX.snapshot_key(state))
+        state['builds']['x'] = {'targets': {'x86_64': {'rpms': [{'file': 'make.rpm', 'sha256': 'a'}]}}}
+        old = TX.snapshot_key(state)
+        state['builds']['x']['targets']['x86_64']['rpms'][0]['sha256'] = 'b'
+        self.assertNotEqual(old, TX.snapshot_key(state))
+
+    def test_snapshot_is_atomic_shared_and_checked_on_reuse(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = (self.state(), root / 'state.json', root / 'artifacts', root / 'cas')
+
+            def assemble(args, state):
+                args.output.mkdir(parents=True)
+                (args.output / 'metadata').write_bytes(b'complete')
+
+            with patch.object(TX, 'view', side_effect=RuntimeError('failed')):
+                with self.assertRaises(RuntimeError):
+                    TX.frozen_view(*args)
+            with patch.object(TX, 'view', side_effect=assemble) as view:
+                path = TX.frozen_view(*args)
+                self.assertEqual(TX.frozen_view(*args), path)
+                view.assert_called_once()
+                (path / 'metadata').write_bytes(b'tampered')
+                with self.assertRaisesRegex(ValueError, 'contents changed'):
+                    TX.frozen_view(*args)
+
+
 class RepositoryMetadata(unittest.TestCase):
     @staticmethod
     def response(body):
@@ -641,12 +686,12 @@ class WaveReadiness(unittest.TestCase):
                 if recipe.parent.name == 'x' and arch == 'aarch64':
                     return {'code': 'RPMX-ROOT-007', 'message': 'missing y-devel'}
                 return None
-            with patch.object(TX, 'view') as view, patch.object(TX.recipe_inputs, 'resolve', side_effect=resolve):
+            with patch.object(TX, 'frozen_view', return_value=Path('/snapshot')) as view, patch.object(TX.recipe_inputs, 'resolve', side_effect=resolve):
                 self.assertEqual(TX.select_wave(state, args, {'x', 'y', 'z'}), ['y', 'z'])
                 view.assert_called_once()
             self.assertEqual(state['blocked']['x']['providers'], ['y'])
             self.assertEqual(set(state['blocked']['x']['targets']), {'aarch64'})
-            with patch.object(TX, 'view'), patch.object(TX.recipe_inputs, 'resolve', return_value=None):
+            with patch.object(TX, 'frozen_view', return_value=Path('/snapshot')), patch.object(TX.recipe_inputs, 'resolve', return_value=None):
                 self.assertEqual(TX.select_wave(state, args, {'x', 'y', 'z'}), ['x', 'y', 'z'])
                 self.assertEqual(state['blocked'], {})
 
@@ -715,7 +760,7 @@ class WaveReadiness(unittest.TestCase):
     def test_first_wave_resolves_together_and_repairs_follow_dependency_order(self):
         state = fixture()
         state.update(wave=0, build_release=100)
-        with tempfile.TemporaryDirectory() as temporary, patch.object(TX, 'view'), \
+        with tempfile.TemporaryDirectory() as temporary, patch.object(TX, 'frozen_view', return_value=Path('/snapshot')), \
                 patch.object(TX.recipe_inputs, 'resolve', return_value=None):
             args = argparse.Namespace(state=Path(temporary) / 'state.json')
             self.assertEqual(TX.select_wave(state, args, {'x', 'y', 'z'}), ['x', 'y', 'z'])
@@ -728,7 +773,7 @@ class WaveReadiness(unittest.TestCase):
     def test_provenance_repairs_keep_provider_order_even_when_baseline_resolves(self):
         state = fixture()
         state.update(wave=0, build_release=100, requirements=[{'minimum_evr': '1-2'}])
-        with tempfile.TemporaryDirectory() as temporary, patch.object(TX, 'view'), \
+        with tempfile.TemporaryDirectory() as temporary, patch.object(TX, 'frozen_view', return_value=Path('/snapshot')), \
                 patch.object(TX.recipe_inputs, 'resolve', return_value=None):
             args = argparse.Namespace(state=Path(temporary) / 'state.json')
             self.assertEqual(TX.select_wave(state, args, {'x', 'y'}), ['x', 'y'])
@@ -740,7 +785,7 @@ class WaveReadiness(unittest.TestCase):
         state.update(wave=0, build_release=100)
         with tempfile.TemporaryDirectory() as temporary:
             args = argparse.Namespace(state=Path(temporary) / 'state.json')
-            with patch.object(TX, 'view'), patch.object(TX.recipe_inputs, 'resolve', return_value={
+            with patch.object(TX, 'frozen_view', return_value=Path('/snapshot')), patch.object(TX.recipe_inputs, 'resolve', return_value={
                     'code': 'RPMX-ROOT-007', 'message': 'missing seed-devel'}):
                 with self.assertRaisesRegex(ValueError, 'compatible seed') as failure:
                     TX.select_wave(state, args, {'x'})
@@ -751,7 +796,7 @@ class WaveReadiness(unittest.TestCase):
         state.update(wave=0, build_release=100)
         with tempfile.TemporaryDirectory() as temporary:
             args = argparse.Namespace(state=Path(temporary) / 'state.json')
-            with patch.object(TX, 'view'), patch.object(TX.recipe_inputs, 'resolve', side_effect=RuntimeError('metadata unavailable')):
+            with patch.object(TX, 'frozen_view', return_value=Path('/snapshot')), patch.object(TX.recipe_inputs, 'resolve', side_effect=RuntimeError('metadata unavailable')):
                 with self.assertRaisesRegex(RuntimeError, 'metadata unavailable'):
                     TX.select_wave(state, args, {'x'})
 

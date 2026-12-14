@@ -122,9 +122,7 @@ def prepare(args):
         spec.loader.exec_module(module)
         repository_id = digest(args.transaction)
         shutil.copy2(args.transaction, bundle / 'transaction.json')
-        repository_path = args.cache.resolve().parent / 'transactions' / repository_id / args.package / 'repository'
-        if not repository_path.exists():
-            module.view(argparse.Namespace(state=args.transaction, artifacts=args.candidates, output=repository_path))
+        repository_path = module.frozen_view(transaction, args.transaction, args.candidates, args.cache)
         args.repository_snapshot = repository_path.resolve().as_uri()
     runtime_profile = yaml.safe_load((ROOT / 'profiles/eternal.profile.yaml').read_text())
     command = [args.rpmx, 'srpm', recipe, '--arch', 'all', '--output', prepared, '--cache', args.cache]
@@ -151,6 +149,10 @@ def prepare(args):
     for record in sorted((prepared / 'inputs').glob('*.json')):
         arch = record.stem
         data = json.loads(record.read_text())
+        if transaction:
+            planned = (args.transaction.parent / 'readiness' / f'wave-{transaction["wave"]}' /
+                       args.package / arch / 'inputs' / record.name)
+            recipe_inputs.verify_resolution(json.loads(planned.read_text()), data, arch)
         paths = set()
         consumed = set()
         shutil.copy2(record, bundle / 'inputs' / record.name)
@@ -181,6 +183,8 @@ def prepare(args):
                          'inputs': digest(bundle / 'inputs' / record.name), 'consumed': sorted(consumed)}
     if not targets:
         raise ValueError('rpmx produced no target input records')
+    if transaction and set(targets) != set(transaction['arches']):
+        raise ValueError('prepared targets differ from transaction architectures')
     has_tests = {}
     for arch in targets:
         plan_command = [args.rpmx, 'plan', str(recipe), '--arch', arch, '--json']

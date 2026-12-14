@@ -91,6 +91,8 @@ class BuildWavesIntegration(unittest.TestCase):
         (project / 'rebuild-requirements.yaml').write_text('schema: 1\nrequirements: []\n')
         profile = yaml.safe_load((FIXTURE / 'profile.yaml').read_text())
         profile['archs'] = [cls.arch]
+        if mirror := os.environ.get('RPM_WAVE_TOOLS'):
+            profile['repositories'][1]['baseurl'] = Path(mirror).resolve().as_uri() + '/$basearch'
         (project / 'profiles').mkdir()
         for filename in ('bootstrap.profile.yaml', 'eternal.profile.yaml'):
             (project / 'profiles' / filename).write_text(yaml.safe_dump(profile, sort_keys=False))
@@ -139,7 +141,7 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         command(project, 'git', '-c', 'user.name=RPM wave test', '-c', 'user.email=wave-test@example.invalid',
                 '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'tests: freeze fixture inputs')
         command(project, 'python3', 'scripts/build-transaction.py', 'init', '--arch', cls.arch,
-                '--state', '.work/transaction/state.json', '--base-url', published.as_uri(),
+                '--state', '.work/transaction/state.json', '--cache', cls.cache, '--base-url', published.as_uri(),
                 '--packages', json.dumps(selected), '--build-release', release)
 
     def test_new_stream_in_a_cycle_waits_for_a_compatible_candidate(self):

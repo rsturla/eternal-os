@@ -52,3 +52,21 @@ class RecipeInputs(unittest.TestCase):
                     else:
                         result = INPUTS.resolve('rpmx', recipe, 'aarch64', 'file:///snapshot', root / 'cas', output, 100)
                         self.assertEqual(result is not None, blocked)
+
+    def test_source_worker_must_match_the_planned_roots_and_payloads(self):
+        def record(repository, checksum):
+            return dict(document='rpmx-build-inputs', version=1, recipe='recipe', target='x86_64',
+                        payloads=[checksum], inputs=dict(root=dict(closure_digest=repository,
+                        repositories=[dict(id='eternal', baseurl=repository)],
+                        packages={'x86_64': [dict(name='make', evr='1:4.4.1-1.eternal', checksum=checksum)]})))
+
+        planned = record('file:///planner', 'fresh')
+        prepared = record('file:///worker', 'fresh')
+        INPUTS.verify_resolution(planned, prepared, 'x86_64')
+        self.assertEqual(planned, record('file:///planner', 'fresh'))
+        for changed in (record('file:///worker', 'stale'), prepared | {'recipe': 'other'},
+                        prepared | {'target': 'aarch64'}, prepared | {'payloads': ['extra']},
+                        prepared | {'inputs': prepared['inputs'] | {'sysroot': prepared['inputs']['root']}},
+                        prepared | {'inputs': prepared['inputs'] | {'tests': {'t': prepared['inputs']['root']}}}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                INPUTS.verify_resolution(planned, changed, 'x86_64')
