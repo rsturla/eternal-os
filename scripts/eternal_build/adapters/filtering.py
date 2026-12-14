@@ -35,16 +35,21 @@ def filter_repository(previous, output, names):
     index = ET.parse(previous / 'repodata/repomd.xml')
     removed = set()
     for kind in ('primary', 'filelists', 'other'):
-        href = index.find(f"{{*}}data[@type='{kind}']/{{*}}location").get('href')
+        location = index.find(f"{{*}}data[@type='{kind}']/{{*}}location")
+        if location is None or not (href := location.get('href')):
+            raise ValueError(f'missing {kind} metadata location')
         path = previous / href
         data = gzip.decompress(path.read_bytes()) if path.suffix == '.gz' else path.read_bytes()
         root = ET.fromstring(data)
         for package in list(root):
             if kind == 'primary':
                 source = package.findtext('{*}format/{*}sourcerpm')
+                location = package.find('{*}location')
+                if location is None:
+                    raise ValueError('missing RPM location')
                 replace = (
                     package.findtext('{*}name') in names
-                    if package.find('{*}location').get('href', '').endswith('.src.rpm')
+                    if location.get('href', '').endswith('.src.rpm')
                     else bool(source and source_name(source) in names)
                 )
                 if replace:

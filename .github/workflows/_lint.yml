@@ -20,9 +20,12 @@ jobs:
       - name: pre-commit
         run: |
           python3 -m venv "$RUNNER_TEMP/pre-commit"
-          "$RUNNER_TEMP/pre-commit/bin/pip" install pre-commit
+          "$RUNNER_TEMP/pre-commit/bin/pip" install pre-commit mypy==2.4.1 types-PyYAML==6.0.12.20261206
           "$RUNNER_TEMP/pre-commit/bin/pre-commit" run \
             --all-files --show-diff-on-failure
+
+      - name: Type check the build application
+        run: "$RUNNER_TEMP/pre-commit/bin/mypy"
 
       - name: Lint recipes
         run: ./scripts/lint-all.sh

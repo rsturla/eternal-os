@@ -107,7 +107,7 @@ def verify_resolution(planned, prepared, arch):
 
 def verify_build_receipt(rpm, receipt, inputs):
     """Compare the embedded build inputs with the source worker's locked roots."""
-    expected = set()
+    expected: set[tuple[str, str]] = set()
     for role, root in [('build', inputs['root']), ('sysroot', inputs.get('sysroot'))]:
         if root:
             expected.update((role, package['checksum']) for packages in root['packages'].values()

@@ -26,7 +26,10 @@ def go_minimum(recipe, cache):
     fetch = json.loads(subprocess.check_output([RPMX, 'fetch', recipe, '--cache', cache, '--json']))
     archive, = [s for s in fetch['sources'] if s['name'].endswith('.src.tar.gz')]
     with tarfile.open(archive['path']) as source:
-        text = source.extractfile('go/src/cmd/dist/buildtool.go').read().decode()
+        stream = source.extractfile('go/src/cmd/dist/buildtool.go')
+        if stream is None:
+            raise ValueError('missing Go bootstrap version source')
+        text = stream.read().decode()
     match = re.search(r'^const minBootstrap = "go([0-9.]+)"$', text, re.MULTILINE)
     if not match:
         raise ValueError(f'{recipe}: cannot determine the upstream Go bootstrap minimum')
@@ -44,7 +47,7 @@ def check_go_chain(plan, snapshot, cache):
     """Check the compiler visible to each Go recipe before building any stage."""
     seed, = snapshot.glob('golang-bin-*.rpm')
     version = subprocess.check_output(['rpm', '-qp', '--qf', '%{VERSION}', seed], text=True)
-    outputs = {}
+    outputs: dict[str, dict[str, str]] = {}
     chain = []
     for stage in plan['stages']:
         tools = {'golang-bin': version}
@@ -143,13 +146,16 @@ def main():
         os.link(snapshot / filename, seed / filename)
     index(seed)
     (run / 'plan.json').write_text(json.dumps(plan, indent=2))
+    binary = shutil.which(RPMX)
+    if not binary:
+        raise FileNotFoundError(RPMX)
     evidence = {
         'seed': inputs, 'first_use': {}, 'stages': {}, 'arch': arch,
         'rpmx_revision': (BASE.parent / '.rpmx-revision').read_text().strip(),
-        'rpmx_binary': digest(Path(shutil.which(RPMX))),
+        'rpmx_binary': digest(Path(binary)),
         'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
     }
-    completed = {}
+    completed: dict[str, tuple[Path, set[str]]] = {}
     unused = set(inputs.values())
     for stage in plan['stages']:
         if stage['fixed_point'] or stage['extra_sysroot']:

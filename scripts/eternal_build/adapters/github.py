@@ -109,7 +109,7 @@ def restore(args):
             continue
         if run['conclusion'] not in ('success', 'failure', 'cancelled', 'timed_out'):
             continue
-        indexes = {run['id']: []}
+        indexes: dict[int, list[dict]] = {run['id']: []}
         page = 1
         while True:
             batch = api(f'actions/runs/{run["id"]}/artifacts?per_page=100&page={page}')['artifacts']
@@ -200,7 +200,7 @@ def candidate(args):
             outputs({'run': run['id'], 'source_sha': run['head_sha'], 'skip': False})
             return
     # A successful empty transaction needs no repository publication.
-    if not args.run:
+    if not args.run and sources is not None:
         for sha in sorted(sources):
             if api(f'commits/{sha}')['commit']['tree']['sha'] != target:
                 continue
@@ -251,7 +251,7 @@ def describe(args):
 
 def sources(args):
     state, context = read(args.transaction)
-    indexes = {}
+    indexes: dict[int, list[dict]] = {}
     for package, build in state['builds'].items():
         wave = build['wave']
         run = context['runs'][str(wave)]
