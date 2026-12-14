@@ -225,3 +225,35 @@ class DirectionalCompatibility(unittest.TestCase):
             state['surfaces']['new'] = {}
             with self.assertRaisesRegex(ValueError, 'removed library'):
                 verify_linkage(state)
+
+
+class FinalCapabilities(unittest.TestCase):
+    def test_retained_consumer_needs_replacement_provider(self):
+        from planner.impact import verify_capabilities
+        old = dict(source='x', name='old', provides=['feature'], requires=[])
+        app = dict(source='app', name='consumer', provides=[], requires=['feature'])
+        replacement = dict(old, name='replacement', provides=[])
+        state = {'arches': ['x86_64'], 'baseline': {'x86_64': [old, app]},
+                 'builds': {'x': {'targets': {'x86_64': {'rpms': [replacement]}}}}}
+        with self.assertRaisesRegex(ValueError, 'x86_64 consumer.*feature'):
+            verify_capabilities(state)
+        replacement['provides'].append('feature')
+        verify_capabilities(state)
+
+
+class ReleaseInventory(unittest.TestCase):
+    def test_final_inventory_checks_strong_imports_and_transitive_dependencies(self):
+        from planner.elf import verify_objects
+        lib = dict(target=['ELF64'], soname='libx.so.1', needed=[], imports=[], weak=[], required={},
+                   executable=False, exports={'run': 'FUNC'})
+        wrapper = dict(lib, soname='libwrapper.so', needed=['libx.so.1'], exports={})
+        app = dict(lib, soname='', needed=['libwrapper.so'], imports=['run', 'optional'], weak=['optional'],
+                   executable=True, exports={})
+        inventory = {'retained': app, 'wrapper': wrapper, 'provider': lib}
+        verify_objects('x86_64', inventory)
+        with self.assertRaisesRegex(ValueError, 'unresolved imports.*run'):
+            verify_objects('x86_64', dict(inventory, other=dict(lib, exports={})))
+        with self.assertRaisesRegex(ValueError, 'missing library libx'):
+            verify_objects('x86_64', {'retained': app, 'wrapper': wrapper})
+        with self.assertRaisesRegex(ValueError, 'missing run@API_1'):
+            verify_objects('x86_64', dict(inventory, plugin=dict(wrapper, required={'run@API_1': 'libx.so.1'})))

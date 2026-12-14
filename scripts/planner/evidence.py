@@ -13,6 +13,7 @@ import tempfile
 from typing import Any
 from urllib.parse import urljoin
 
+from .elf import verify_objects
 from .impact import remember
 from .model import Candidate, Transaction
 from .repository import inspect_rpm, read_remote
@@ -44,6 +45,13 @@ def publish(root: Path, arches: list[str], manifest: dict, key: Path) -> None:
         records = [inspect_rpm(path) for path in sorted(root.glob(f'*/{arch}/*.rpm'))]
         if not records:
             raise ValueError(f'empty release inventory for {arch}')
+        objects = {}
+        for rpm in records:
+            if 'objects' not in rpm:
+                raise ValueError(f'incomplete ELF inventory for {rpm["name"]}/{arch}')
+            for path, obj in rpm['objects'].items():
+                objects[f'{rpm["name"]}:{path}'] = obj
+        verify_objects(arch, objects)
         data = gzip.compress(canonical({'schema': 1, 'arch': arch, 'rpms': records}), mtime=0)
         name = hashlib.sha256(data).hexdigest()
         (directory / name).write_bytes(data)

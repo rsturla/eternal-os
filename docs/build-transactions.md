@@ -327,3 +327,11 @@ file without running rpmx, touching the repository or writing new state. Replace
 name to `explain`. For a stalled bootstrap, pass the corresponding `wave.json` as
 the state. For example, `explain rpm` shows available and missing capabilities,
 while `explain dnf5` reports whether it is waiting for `rpm-devel`.
+
+Before signing the manifest, the publisher checks the complete release RPM
+inventory, including retained and external packages. It rejects missing dynamic
+libraries, versioned imports without matching definitions and unresolved strong
+imports in executables, following their transitive dependencies. A plugin may
+resolve unversioned references in its host process. The check cannot establish
+those bindings or prove that a program's runtime search path finds the intended
+library. Installed tests remain necessary.

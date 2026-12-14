@@ -159,3 +159,20 @@ def verify_linkage(state: Transaction) -> None:
                         missing.add(name)
                 if missing:
                     raise ValueError(f'{arch} {path} needs unavailable symbols from {library}: {sorted(missing)}')
+
+
+def verify_capabilities(state: Transaction) -> None:
+    """Reject dangling RPM requirements for capabilities the release removes."""
+    replaced = {rpm['source'] for build in state['builds'].values()
+                for target in build['targets'].values() for rpm in target['rpms']}
+    for arch in state['arches']:
+        baseline = state['baseline'][arch]
+        current = [record for record in baseline if record['source'] not in replaced]
+        current.extend(rpm for build in state['builds'].values() for rpm in build['targets'][arch]['rpms'])
+        removed = {name for record in baseline for name in record['provides']}
+        for record in current:
+            removed.difference_update(record['provides'])
+        for record in current:
+            missing = removed.intersection(record['requires'])
+            if missing:
+                raise ValueError(f'{arch} {record["name"]} needs removed RPM capabilities: {sorted(missing)}')
