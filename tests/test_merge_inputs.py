@@ -1,5 +1,8 @@
 """Exercise recipe-level freshness on real, diverging Git histories."""
 
+import argparse
+from contextlib import chdir
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -8,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
+    from eternal_build.adapters import github
     from eternal_build.planner.inputs import check_group, check_overlap
 
 
@@ -43,6 +47,25 @@ class MergeInputs(unittest.TestCase):
         self.change('extra')
         with self.assertRaisesRegex(ValueError, 'one pull request'):
             check_group(self.root, 'main', 'topic', 'group')
+
+    def test_queue_adapter_binds_the_open_pr_to_the_tested_tree(self):
+        self.change('packages/b/package.yaml')
+        self.git('switch', '-qc', 'group')
+        self.git('merge', '-q', '--no-edit', 'topic')
+        self.git('remote', 'add', 'origin', str(self.root))
+        head = self.git('rev-parse', 'topic')
+        pull = {'state': 'open', 'base': {'ref': 'main'},
+                'head': {'sha': head, 'ref': 'topic', 'repo': {'full_name': 'owner/repo'}}}
+        args = argparse.Namespace(pr_number=42, base='main', commit='group')
+        with (chdir(self.root), patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'),
+              patch.object(github, 'api', return_value=pull) as api,
+              patch.object(github, 'outputs') as outputs):
+            github.freshness(args)
+            api.assert_called_once_with('pulls/42')
+            outputs.assert_called_once_with({'head': head, 'ref': 'topic', 'number': 42})
+            pull['base']['ref'] = 'other'
+            with self.assertRaisesRegex(ValueError, 'targeting main'):
+                github.freshness(args)
 
     def test_same_package_needs_rebase_even_when_files_do_not_conflict(self):
         self.change('packages/a/files/README.md')

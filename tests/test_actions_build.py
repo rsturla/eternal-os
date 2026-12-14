@@ -295,6 +295,41 @@ class SnapshotReuse(unittest.TestCase):
                 ACTIONS.restore(args)
             outputs.assert_called_once_with({'restored': True})
 
+    def test_restore_rejects_malformed_sha_before_querying_runs(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(ACTIONS, 'api') as api:
+            args = self.args(Path(temporary))
+            args.run = None
+            for queue in (False, True):
+                for sha in (SHA[:7], 'z' * 40, SHA + '&page=2'):
+                    with self.subTest(queue=queue, sha=sha):
+                        args.queue, args.previous_sha = queue, sha
+                        with self.assertRaisesRegex(ValueError, 'invalid previous commit SHA'):
+                            ACTIONS.restore(args)
+            api.assert_not_called()
+
+    def test_queue_checkpoint_is_scoped_to_the_original_pr(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            args = self.args(Path(temporary))
+            args.queue, args.run, args.previous_sha = True, None, SHA
+            run = dict(self.api('actions/runs/13'), repository={'full_name': 'owner/repo'})
+
+            def api(path, **kwargs):
+                if path.startswith('actions/workflows/ci.yml/runs?'):
+                    return {'workflow_runs': [run]}
+                return self.api(path, **kwargs)
+
+            with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'), \
+                    patch.object(ACTIONS, 'api', side_effect=api), \
+                    patch.object(ACTIONS, 'download', side_effect=self.download), \
+                    patch.object(ACTIONS.subprocess, 'run'), patch.object(ACTIONS.subprocess, 'check_output', return_value=b''), \
+                    patch.object(ACTIONS, 'outputs') as outputs:
+                args.pr_number = 86
+                ACTIONS.restore(args)
+                outputs.assert_called_once_with({'restored': False})
+                args.pr_number = 85
+                ACTIONS.restore(args)
+                outputs.assert_called_with({'restored': True})
+
 
 class CandidateSelection(unittest.TestCase):
     def test_string_outputs_are_literal_and_collections_remain_json(self):
@@ -334,6 +369,34 @@ class CandidateSelection(unittest.TestCase):
                 patch.object(ACTIONS, 'api', side_effect=self.api), patch.object(ACTIONS, 'outputs') as outputs:
             ACTIONS.candidate(args)
         outputs.assert_called_once_with({'run': 13, 'source_sha': SHA, 'skip': False})
+
+    def test_queue_marker_is_only_a_locator_for_the_exact_verified_tree(self):
+        args = self.args()
+        args.run, args.include_queue = None, True
+        tree = 'c' * 40
+
+        def api(path):
+            if path.startswith('actions/artifacts?'):
+                return {'artifacts': [{'id': 3, 'expired': False, 'name': f'queued-tree-{tree}',
+                                       'workflow_run': {'id': 12}}]}
+            if path.endswith('/status'):
+                return {'statuses': []}
+            if path == 'actions/runs/12':
+                return dict(self.api('actions/runs/13'), event='merge_group')
+            if path.endswith('/pulls'):
+                return []
+            if path == f'commits/{SHA}':
+                return {'commit': {'tree': {'sha': actual}}}
+            return self.api(path)
+
+        with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'), \
+                patch.object(ACTIONS, 'api', side_effect=api), patch.object(ACTIONS, 'outputs') as outputs:
+            actual = 'd' * 40
+            with self.assertRaisesRegex(ValueError, 'no accepted candidate'):
+                ACTIONS.candidate(args)
+            actual = tree
+            ACTIONS.candidate(args)
+            outputs.assert_called_once_with({'run': 13, 'source_sha': SHA, 'skip': False})
 
     def test_empty_transaction_skips_publication_after_rebase(self):
         args = self.args()

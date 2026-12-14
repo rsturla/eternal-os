@@ -19,7 +19,7 @@ import zipfile
 
 from eternal_build.adapters.storage import load_state, read_json, write
 from eternal_build.domain.state import IncompatibleState
-from eternal_build.planner.inputs import CHECKPOINT_INPUTS
+from eternal_build.planner.inputs import CHECKPOINT_INPUTS, check_group, check_overlap
 
 
 def api(path, body=None, binary=False):
@@ -95,15 +95,20 @@ def restore(args):
     """Find transport artifacts; the shared planner decides what is reusable."""
     if args.output.exists() or args.artifacts.exists():
         raise ValueError('reuse destinations must be new directories')
-    if args.run:
+    if not args.run and args.previous_sha and not re.fullmatch('[0-9a-f]{40}', args.previous_sha):
+        raise ValueError('invalid previous commit SHA')
+    queue = getattr(args, 'queue', False)
+    if queue:
+        if not args.pr_number or not args.previous_sha or args.run:
+            raise ValueError('queue restore requires the original PR identity')
+        runs = api(f'actions/workflows/ci.yml/runs?head_sha={args.previous_sha}&status=success&per_page=100')['workflow_runs']
+    elif args.run:
         runs = [api(f'actions/runs/{args.run}')]
     elif args.previous_sha:
-        if not re.fullmatch('[0-9a-f]{40}', args.previous_sha):
-            raise ValueError('invalid previous commit SHA')
         runs = api(f'actions/runs?head_sha={args.previous_sha}&per_page=100')['workflow_runs']
     else:
         runs = []
-    if not args.run and getattr(args, 'base', None):
+    if not queue and not args.run and getattr(args, 'base', None):
         base_sha = subprocess.check_output(['git', 'rev-parse', args.base], text=True).strip()
         for pull in api(f'commits/{base_sha}/pulls'):
             sha = pull['head']['sha']
@@ -112,6 +117,9 @@ def restore(args):
         if run['status'] != 'completed' or run.get('path') != '.github/workflows/ci.yml':
             continue
         if run['conclusion'] not in ('success', 'failure', 'cancelled', 'timed_out'):
+            continue
+        if queue and (run['head_sha'] != args.previous_sha or run['conclusion'] != 'success'
+                      or run['repository']['full_name'] != os.environ['GITHUB_REPOSITORY']):
             continue
         indexes: dict[int, list[dict]] = {run['id']: []}
         page = 1
@@ -141,6 +149,8 @@ def restore(args):
             base = getattr(args, 'base', None)
             merged_base = base and state.get('tree') == subprocess.check_output(
                 ['git', 'rev-parse', f'{base}^{{tree}}'], text=True).strip()
+            if queue and (not same_pr or state['pending'] or not state['builds']):
+                continue
             if (state['commit'] != run['head_sha'] or context['source_sha'] != state['commit']
                     or not (same_pr or merged_base)):
                 if args.run:
@@ -158,7 +168,7 @@ def restore(args):
                     if args.run:
                         raise ValueError('incomplete or foreign wave checkpoint')
                     continue
-            if getattr(args, 'published', None):
+            if not queue and getattr(args, 'published', None):
                 from eternal_build.evidence.generation import authenticate
                 from eternal_build.adapters.repository import read_remote
                 current = read_remote(args.published.rstrip('/') + '/build-state.json', json.load)
@@ -180,6 +190,21 @@ def restore(args):
     outputs({'restored': False})
 
 
+def queued_source(tree: str) -> str | None:
+    """Find the queue SHA even after GitHub rebases and deletes its temporary ref."""
+    name = f'queued-tree-{tree}'
+    markers = api(f'actions/artifacts?name={name}&per_page=100')['artifacts']
+    for marker in sorted(markers, key=lambda item: item['id'], reverse=True):
+        if marker['expired'] or marker['name'] != name:
+            continue
+        run = api(f"actions/runs/{marker['workflow_run']['id']}")
+        if (run['event'] == 'merge_group' and run['path'] == '.github/workflows/ci.yml'
+                and run['repository']['full_name'] == os.environ['GITHUB_REPOSITORY']
+                and api(f"commits/{run['head_sha']}")['commit']['tree']['sha'] == tree):
+            return run['head_sha']
+    return None
+
+
 def candidate(args):
     """Locate successful CI evidence for exactly the target tree, including rebases."""
     target = api(f'commits/{args.commit}')['commit']['tree']['sha']
@@ -191,6 +216,9 @@ def candidate(args):
                  else api(f'commits/{args.commit}/pulls'))
         sources = {pull['head']['sha'] for pull in pulls}
         sources.add(args.commit)
+        if getattr(args, 'include_queue', False) and (group := queued_source(target)):
+            # Never substitute an earlier PR's acceptance for a queued result.
+            sources = {group}
         runs = []
         for sha in sorted(sources):
             runs.extend(api(f'actions/workflows/ci.yml/runs?head_sha={sha}&status=success&per_page=100')['workflow_runs'])
@@ -220,10 +248,18 @@ def candidate(args):
 
 
 def freshness(args):
-    """Require the PR source to contain the current base before its RPMs can land."""
-    subprocess.run(['git', 'merge-base', '--is-ancestor', args.base, args.commit], check=True)
-    if args.pr_number:
-        candidate(args)
+    """Validate the PR conflict unit or bind an exact, single-PR queue tree."""
+    if not args.pr_number:
+        check_overlap(Path.cwd(), args.base, args.commit)
+        return
+    pull = api(f'pulls/{args.pr_number}')
+    if (pull['state'] != 'open' or pull['base']['ref'] != 'main'
+            or pull['head']['repo']['full_name'] != os.environ['GITHUB_REPOSITORY']):
+        raise ValueError('queue requires an open, same-repository pull request targeting main')
+    head = pull['head']['sha']
+    subprocess.run(['git', 'fetch', '--no-tags', 'origin', head], check=True)
+    check_group(Path.cwd(), args.base, head, args.commit)
+    outputs({'head': head, 'ref': pull['head']['ref'], 'number': args.pr_number})
 
 
 def import_pr(args):
