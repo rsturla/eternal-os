@@ -2,6 +2,7 @@
 
 import fnmatch
 
+from .impact import affected_inputs
 from .model import Blocked, Consumed, Locked, LockHistory, Repository, Target, Transaction, input_view
 
 
@@ -121,15 +122,42 @@ def dependencies(state: Transaction, package: str, arch: str) -> set[str]:
     return result - {package}
 
 
+def rebuild_reasons(state: Transaction, package: str, arch: str) -> set[str]:
+    """Prefer verified binary locks over inferred build requirements after resolution."""
+    locked = locked_inputs(state, package, arch)
+    build = state['builds'].get(package)
+    if build:
+        runtime = set(build['targets'][arch]['requires'])
+    else:
+        sources = state['catalog'][package]['targets'][arch]['sources']
+        runtime = {value for entry in state['baseline'][arch] if entry['source'] in sources
+                   for value in entry['requires']}
+    history = state.get('surfaces', {})
+    reasons = set()
+    for provider in dependencies(state, package, arch):
+        view = input_view(state, package, provider, arch)
+        if not view.changed:
+            continue
+        policy = state['policy'].get(provider, [])
+        before = history.get(view.consumed) if view.consumed else None
+        after = history.get(view.current) if view.current else None
+        if locked is None or before is None or after is None or package in policy or '*' in policy:
+            reasons.add(f'{provider} changed build inputs on {arch}')
+            continue
+        changes = affected_inputs(before, after, set(locked.get(provider, [])), runtime)
+        reasons.update(f'{provider} changed {change} on {arch}' for change in changes)
+    return reasons
+
+
 def next_packages(state: Transaction) -> dict[str, list[str]]:
     reasons = {name: {'recipe inputs changed'} for name in state.get('requested', []) if name not in state['builds']}
     for name in state.get('invalidated', []):
         reasons.setdefault(name, set()).add('recipe inputs changed')
     for package in state['catalog']:
         for arch in architectures(state):
-            for provider in dependencies(state, package, arch):
-                if input_view(state, package, provider, arch).changed:
-                    reasons.setdefault(package, set()).add(f'{provider} changed build inputs on {arch}')
+            changes = rebuild_reasons(state, package, arch)
+            if changes:
+                reasons.setdefault(package, set()).update(changes)
     return {package: sorted(values) for package, values in sorted(reasons.items())}
 
 
