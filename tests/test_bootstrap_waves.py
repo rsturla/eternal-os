@@ -16,6 +16,38 @@ with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
 
 
 class BootstrapWaves(unittest.TestCase):
+    def test_bootstrap_variant_is_an_input_but_not_a_completed_production_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            arch = 'x86_64'
+            run = base / '.work/rhel-build' / arch
+            stages = []
+            inventory = {'seed': {}, 'stages': {}}
+            for name, recipes in [('make', 'bootstrap/recipes'), ('patch', 'packages')]:
+                repo = base / name
+                output = run / name / name / arch
+                repo.mkdir()
+                output.mkdir(parents=True)
+                for directory in (repo, output):
+                    (directory / f'{name}.rpm').write_bytes(b'fixture')
+                stages.append({'name': name, 'order': [name], 'repo': name, 'replaces': {},
+                               'recipes': [str(ROOT / recipes / name / 'package.yaml')]})
+                inventory['stages'][name] = waves.ladder.inventory(repo)
+            (run / 'plan.json').write_text(json.dumps({'stages': stages}))
+            (run / 'inventory.json').write_text(json.dumps(inventory))
+            (base / 'profiles').mkdir()
+            (base / 'profiles/rhel.profile.yaml').write_text('packages: {install: []}')
+            catalog = {name: {'targets': {arch: {'build_requires': []}}} for name in ('make', 'patch')}
+            with (patch.object(waves.ladder, 'BASE', base),
+                  patch.object(waves.ladder, 'seed_inventory', return_value={}),
+                  patch.object(waves.platform, 'machine', return_value=arch),
+                  patch.object(waves.transaction, 'catalog', return_value=catalog),
+                  patch.object(sys, 'argv', ['bootstrap-waves.py', '--plan-only']),
+                  patch.object(waves, 'wave', return_value={'make'}) as wave):
+                waves.main()
+            self.assertEqual(wave.call_args.args[4], {'make'})
+            self.assertEqual(set(wave.call_args.args[5]), {'make', 'patch'})
+
     def test_rpm_waits_for_its_tools_and_dnf_waits_for_rpm(self):
         targets = {'rpm': {'build_requires': ['scdoc', 'cmake', 'gcc-c++']},
                    'dnf5': {'build_requires': ['rpm-devel']},

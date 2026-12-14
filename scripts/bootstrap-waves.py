@@ -41,12 +41,14 @@ def initial_outputs(run, arch):
     if inventory['seed'] != ladder.seed_inventory(snapshot):
         raise ValueError('RHEL snapshot changed after the ladder')
     built = {}
+    production = set()
     excluded = set()
     for stage in plan['stages']:
         repo = ladder.BASE / stage['repo']
         if ladder.inventory(repo) != inventory['stages'][stage['name']]:
             raise ValueError(f'changed stage repository: {repo}')
         excluded.update(p for group in stage['replaces'].values() for p in group)
+        recipes = {Path(path).resolve() for path in stage['recipes']}
         for name in stage['order']:
             directory = run / stage['name'] / name / arch
             files = ladder.inventory(directory)
@@ -54,8 +56,13 @@ def initial_outputs(run, arch):
                 raise ValueError(f'changed output: {directory}')
             # A later compiler build supersedes its own seed version.
             built[name] = [repo / filename for filename in files]
+            # An available bootstrap variant still needs its production build.
+            if (ROOT / 'packages' / name / 'package.yaml').resolve() in recipes:
+                production.add(name)
+            else:
+                production.discard(name)
     seed = [snapshot / f for f in inventory['seed'] if f.rsplit('-', 2)[0] not in excluded]
-    return built, seed
+    return built, seed, production
 
 
 def freeze(directory, built, seed):
@@ -116,7 +123,7 @@ def main():
     args = parser.parse_args()
     arch = platform.machine()
     run = ladder.BASE / '.work/rhel-build' / arch
-    built, seed = initial_outputs(run, arch)
+    built, seed, production = initial_outputs(run, arch)
     work = ladder.BASE / '.work' / ('downstream-plan' if args.plan_only else 'downstream') / arch
     work.mkdir(parents=True)
     catalog = transaction.catalog([arch], root_packages=[])
@@ -128,7 +135,7 @@ def main():
             target['build_requires'] = target['build_requires'] + profile['packages']['install']
         waiting = set(targets)
         if phase == 'initial':
-            waiting.difference_update(built)
+            waiting.difference_update(production)
         else:
             seed = []
         number = 0
