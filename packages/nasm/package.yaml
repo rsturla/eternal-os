@@ -1,0 +1,75 @@
+schema: 2
+
+package:
+  name: nasm
+  version: "3.02"
+  release: 1
+  summary: Portable x86 assembler and disassembler
+  license: BSD-2-Clause
+  cpe: {vendor: nasm, product: netwide_assembler}
+  upstream: https://www.nasm.us/
+
+sources:
+  # Upstream tag nasm-3.02
+  - name: nasm-3.02
+    kind: git
+    digest: sha512:eedfbb9ee1eae57e250c135a56b1281b232b955b1259cf86acc706375ef252c37adf4a88f1b208d8935ba40eee903556ac9690c219f9cf611ab010c6f358bf6a
+    locators:
+      - kind: git
+        url: https://github.com/netwide-assembler/nasm.git
+        commit: 4a56d66ed9626d5a3ded5414c9d8b7f1a48ce065
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, perl, python3, autoconf, automake, m4]
+  pipeline:
+    - runs: ./autogen.sh
+    - uses: autotools/configure
+    - uses: make/build
+    - runs: |
+        make manpages
+        install -Dm644 -t "$STAGE/usr/share/man/man1" nasm.1 ndisasm.1
+        install -Dm755 -t "$STAGE/usr/bin" nasm ndisasm
+        install -Dm644 -t "$STAGE/usr/share/doc/nasm" nasm.txt ndisasm.txt
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+        rm -f "$STAGE/usr/share/info/dir"
+    - uses: license/copy
+      with:
+        files: [LICENSE]
+        outputs: [nasm, nasm-doc]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [grep, diffutils]
+      script: |
+        make travis
+        grep -q PASS travis.log
+
+outputs:
+  - name: nasm
+    files:
+      license: [/usr/share/licenses/nasm/**]
+    tests:
+      - name: assemble-and-disassemble
+        packages: [grep]
+        script: |
+          printf 'bits 64\nmov eax, 42\nret\n' > /tmp/example.asm
+          nasm -f bin /tmp/example.asm -o /tmp/example.bin
+          ndisasm -b 64 /tmp/example.bin > /tmp/listing
+          grep -F 'mov eax,0x2a' /tmp/listing
+          grep -F 'ret' /tmp/listing
+
+  - name: nasm-doc
+    files:
+      include: ['@doc', '@man', '@info', /usr/share/licenses/nasm-doc/**]
+      license: [/usr/share/licenses/nasm-doc/**]
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
