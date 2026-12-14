@@ -117,3 +117,16 @@ def verify_build_receipt(rpm, receipt, inputs):
     actual = {(item['root'], item['checksum']) for item in receipt['inputs']}
     if actual != expected:
         raise ValueError(f'{rpm}: consumed RPMs differ from locked build inputs')
+
+
+def resolved_binaries(output: Path, arch: str) -> set[str]:
+    """Project a fresh readiness lock onto the same roots as published input history."""
+    record = json.loads((output / 'inputs' / f'{arch}.json').read_text())
+    if (record.get('document') != 'rpmx-build-inputs' or record.get('version') != 1
+            or record.get('target') != arch or not record.get('recipe')):
+        raise ValueError(f'invalid input record for {arch}')
+    inputs = record['inputs']
+    roots = [inputs['root'], inputs.get('sysroot'), *(inputs.get('tests') or {}).values()]
+    return {package['name'] for root in filter(None, roots)
+            for packages in root['packages'].values() for package in packages
+            if package['origin'].get('repository') == 'eternal'}

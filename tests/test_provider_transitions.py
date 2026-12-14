@@ -77,3 +77,56 @@ class ProviderSelection(unittest.TestCase):
         choice, = self.candidates()
         self.assertEqual(choice.previous, {'openssl4-devel'})
         self.assertEqual(choice.available, {'openssl3-devel'})
+
+
+class ProviderDispatch(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from types import SimpleNamespace
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.args = SimpleNamespace(state=Path(directory.name) / 'state.json')
+        self.state = fixture()
+        self.selected = dict.fromkeys(tx.ARCHES, 'openssl3-devel')
+        self.view = self.enterContext(patch.object(tx, 'frozen_view', return_value=Path('/snapshot')))
+        self.resolve = self.enterContext(patch.object(tx.recipe_inputs, 'resolve', side_effect=self.probe))
+
+    def probe(self, tool, recipe, arch, snapshot, cache, output, release):
+        import json
+        self.assertEqual(snapshot, 'file:///snapshot')
+        self.assertEqual(recipe.parent.name, 'generic')
+        if self.selected[arch] is None:
+            return {'message': 'conflict'}
+        package = dict(name=self.selected[arch], origin={'repository': 'eternal'})
+        seed = dict(name='openssl3-devel', origin={'repository': 'seed'})
+        record = dict(document='rpmx-build-inputs', version=1, recipe='generic', target=arch,
+                      inputs=dict(root={'packages': {arch: [package, seed]}}))
+        (output / 'inputs').mkdir(parents=True)
+        (output / 'inputs' / f'{arch}.json').write_text(json.dumps(record))
+
+    def test_change_on_one_target_schedules_both_without_duplicate_probes(self):
+        self.selected['aarch64'] = 'openssl4-devel'
+        self.assertEqual(tx.next_packages(self.state), {})
+        self.assertEqual(tx.select_wave(self.state, self.args, set()), ['generic'])
+        self.assertEqual(self.state['reasons'], {'generic': [
+            'openssl-devel provider changed from openssl3-devel to openssl4-devel on aarch64']})
+        self.assertEqual(self.resolve.call_count, 2)
+        self.assertEqual(self.state['snapshot'], 'snapshot')
+
+    def test_unchanged_solver_choice_settles_without_dispatch(self):
+        self.assertEqual(tx.select_wave(self.state, self.args, set()), [])
+        self.assertEqual(self.state['reasons'], {})
+        self.assertNotIn('snapshot', self.state)
+        self.assertEqual(self.resolve.call_count, 2)
+
+    def test_unsatisfied_requirement_cannot_silently_settle(self):
+        self.selected['aarch64'] = None
+        with self.assertRaisesRegex(ValueError, 'no buildable package'):
+            tx.select_wave(self.state, self.args, set())
+        self.assertIn('aarch64', self.state['blocked']['generic']['targets'])
+
+    def test_solver_failure_stops_planning(self):
+        self.resolve.side_effect = OSError('offline')
+        with self.assertRaisesRegex(RuntimeError, 'offline'):
+            tx.select_wave(self.state, self.args, set())
+        self.assertEqual(self.state['reasons'], {})

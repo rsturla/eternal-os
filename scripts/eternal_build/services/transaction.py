@@ -25,6 +25,7 @@ from eternal_build.evidence.fingerprints import archive_fingerprint, dependency_
 from eternal_build.planner.impact import remember, verify_capabilities, verify_linkage
 from eternal_build.planner.inputs import CHECKPOINT_INPUTS, selected as changed_recipes, tree_inputs
 from eternal_build.planner.report import report
+from eternal_build.planner.providers import choices
 from eternal_build.planner.readiness import bootstrap_wave, resolve_targets
 from eternal_build.planner.graph import (
     ARCHES, architectures, decide_wave, dependency_indexes, eligible_packages, next_packages,
@@ -254,7 +255,12 @@ def reuse(args: Resume) -> None:
 def select_wave(state: Transaction, args, waiting: set[str], indexes: list[DependencyIndex] | None = None) -> list[str]:
     """Try the frozen snapshot first. Order repairs to avoid repeated work."""
     state.pop('snapshot', None)
-    if not waiting:
+    indexes = dependency_indexes(state, indexes)
+    checks = {(name, index.arch): options for index in indexes
+              for name in state['catalog'] if name not in waiting and state.get('interfaces')
+              if (options := choices(index, name))}
+    candidates = {name for name, _ in checks}
+    if not waiting and not candidates:
         state['blocked'] = {}
         return []
     artifacts = getattr(args, 'artifacts', Path('.work/candidates'))
@@ -263,8 +269,6 @@ def select_wave(state: Transaction, args, waiting: set[str], indexes: list[Depen
     repository = frozen_view(state, args.state, artifacts, cache, tool=tool)
     snapshot = repository.resolve().as_uri()
     release = state['build_release'] + state['wave']
-    indexes = dependency_indexes(state, indexes)
-    eligible = eligible_packages(state, waiting, indexes)
     directory = args.state.parent / 'readiness' / f'wave-{state["wave"]}'
 
     def probe(package: str, arch: str):
@@ -275,8 +279,34 @@ def select_wave(state: Transaction, args, waiting: set[str], indexes: list[Depen
         return recipe_inputs.resolve(tool, ROOT / 'packages' / package / 'package.yaml',
                                      arch, snapshot, cache, evidence, release)
 
-    with operation('resolve', **identity(state), packages=len(eligible), arches=architectures(state)):
-        results = resolve_targets(eligible, architectures(state), probe)
+    # A provider change can create a repair wave even after ordinary ABI
+    # invalidation has settled. Reuse each probe as the worker readiness lock.
+    arches = architectures(state)
+    results = {}
+    if candidates:
+        with operation('resolve.providers', **identity(state), packages=len(candidates), arches=arches):
+            results = resolve_targets(sorted(candidates), arches, probe)
+        transitions: dict[str, list[str]] = {}
+        for (name, arch), options in checks.items():
+            if results[name, arch] is not None:
+                transitions.setdefault(name, []).append(f'cannot resolve competing providers on {arch}')
+                continue
+            selected = recipe_inputs.resolved_binaries(directory / name / arch, arch)
+            for choice in options:
+                if reason := choice.reason(selected, arch):
+                    transitions.setdefault(name, []).append(reason)
+        state['reasons'].update(transitions)
+        waiting = waiting.union(transitions)
+        if not waiting:
+            state['blocked'] = {}
+            return []
+    eligible = eligible_packages(state, waiting, indexes)
+    admitted = set(eligible)
+    results = {key: result for key, result in results.items() if key[0] in admitted}
+    remaining = sorted(set(eligible) - candidates)
+    if remaining:
+        with operation('resolve', **identity(state), packages=len(remaining), arches=arches):
+            results.update(resolve_targets(remaining, arches, probe))
     state['snapshot'] = repository.name
     ready, state['blocked'] = decide_wave(state, eligible, results, indexes)
     if not ready:
