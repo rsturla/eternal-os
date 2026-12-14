@@ -1,0 +1,65 @@
+schema: 2
+
+package:
+  name: patchelf
+  version: "0.18.0"
+  release: 1
+  summary: Edit ELF executables and shared libraries
+  description: |
+    PatchELF changes the interpreter, search paths and shared library
+    dependencies of existing ELF files.
+  license: GPL-3.0-or-later
+  upstream: https://github.com/NixOS/patchelf
+  cpe:
+    vendor: nixos
+    product: patchelf
+
+sources:
+  - name: patchelf-0.18.0.tar.gz
+    kind: archive
+    digest: "sha512:ff08b24212d90a2d6e5987b181fffaa365efbfe2d4191462dd9d0f6655d78a719df1db0add192764677712e5a37a0efeaafdbaa904021c0d63cf5abfa37ab685"
+    locators:
+      - kind: https
+        url: https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0.tar.gz
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc-c++, make, bash, coreutils]
+  pipeline:
+    - uses: autotools/configure
+    - uses: make/build
+    - uses: make/install
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [patchelf, patchelf-doc]
+    - uses: strip
+
+outputs:
+  - name: patchelf
+    files:
+      license:
+        - /usr/share/licenses/patchelf/COPYING
+    tests:
+      - name: replace-needed
+        packages: [gcc, grep]
+        script: |
+          printf 'int main(void) { return 0; }\n' | gcc -x c - -o consumer
+          patchelf --replace-needed libc.so.6 libc-test.so consumer
+          patchelf --print-needed consumer | grep -Fx libc-test.so
+          patchelf --replace-needed libc-test.so libc.so.6 consumer
+          ./consumer
+
+  - name: patchelf-doc
+    summary: PatchELF documentation
+    files:
+      include:
+        - "@man"
+        - "@doc"
+        - /usr/share/licenses/patchelf-doc/COPYING
+      license:
+        - /usr/share/licenses/patchelf-doc/COPYING
