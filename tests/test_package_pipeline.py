@@ -137,6 +137,11 @@ class ArtifactTest(unittest.TestCase):
         path.write_bytes(b'Eternal bash bytes')
         self.assertEqual(artifacts.consumed_providers(path, package, transaction, 'x86_64'), {'bash'})
 
+    def test_source_worker_loads_repository_without_the_scheduler(self):
+        script = (ROOT / 'scripts/package-artifacts.py').read_text()
+        self.assertNotIn('build-transaction.py', script)
+        self.assertIn('from planner.repository import frozen_view', script)
+
     def test_source_preparation_rejects_inputs_changed_after_planning(self):
         recipe = self.root / 'packages/probe/package.yaml'
         recipe.parent.mkdir(parents=True)

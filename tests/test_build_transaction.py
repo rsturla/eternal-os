@@ -393,13 +393,31 @@ class FrozenView(unittest.TestCase):
         state['builds']['x']['targets']['x86_64']['rpms'][0]['sha256'] = 'b'
         self.assertNotEqual(old, REPO.snapshot_key(state))
 
+    def test_frozen_index_ignores_wall_time_but_binds_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            index = root / 'repodata/repomd.xml'
+            index.parent.mkdir()
+
+            def assemble(clock, checksum):
+                index.write_text(f'<repomd xmlns="http://linux.duke.edu/metadata/repo">'
+                                 f'<revision>{clock}</revision><data><checksum>{checksum}</checksum>'
+                                 f'<timestamp>{clock}</timestamp></data></repomd>')
+                REPO.stamp_index(root, 123)
+                self.assertIn('<revision>123</revision>', index.read_text())
+                self.assertIn('<timestamp>123</timestamp>', index.read_text())
+                return REPO.snapshot_digest(root, 'transaction')
+
+            initial = assemble(1000, 'abc')
+            self.assertEqual(initial, assemble(2000, 'abc'))
+            self.assertNotEqual(initial, assemble(2000, 'def'))
+
     def test_snapshot_is_atomic_shared_and_checked_on_reuse(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = (self.state(), root / 'state.json', root / 'artifacts', root / 'cas')
 
-            def assemble(args, state):
-                args.output.mkdir(parents=True)
+            def assemble(args, state, *, frozen):
                 (args.output / 'metadata').write_bytes(b'complete')
 
             with patch.object(REPO, 'view', side_effect=RuntimeError('failed')):
@@ -407,11 +425,38 @@ class FrozenView(unittest.TestCase):
                     REPO.frozen_view(*args)
             with patch.object(REPO, 'view', side_effect=assemble) as view:
                 path = REPO.frozen_view(*args)
-                self.assertEqual(REPO.frozen_view(*args), path)
+                self.assertEqual(REPO.frozen_view(*args, expected=path.name), path)
                 view.assert_called_once()
                 (path / 'metadata').write_bytes(b'tampered')
                 with self.assertRaisesRegex(ValueError, 'contents changed'):
-                    REPO.frozen_view(*args)
+                    REPO.frozen_view(*args, expected=path.name)
+                external = root / 'external'
+                external.write_bytes(b'complete')
+                (path / 'metadata').unlink()
+                (path / 'metadata').symlink_to(external)
+                with self.assertRaisesRegex(ValueError, 'invalid snapshot entry'):
+                    REPO.frozen_view(*args, expected=path.name)
+                path.rename(root / 'elsewhere')
+                path.symlink_to(root / 'elsewhere', target_is_directory=True)
+                with self.assertRaisesRegex(ValueError, 'invalid snapshot directory'):
+                    REPO.frozen_view(*args, expected=path.name)
+
+    def test_concurrent_snapshot_publishers_check_the_winner(self):
+        from concurrent.futures import ThreadPoolExecutor
+        barrier = threading.Barrier(2, timeout=5)
+
+        def assemble(args, state, *, frozen):
+            (args.output / 'metadata').write_bytes(b'complete')
+            barrier.wait()
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(REPO, 'view', side_effect=assemble):
+            root = Path(temporary)
+            args = (self.state(), root / 'state.json', root / 'artifacts', root / 'cas')
+            with ThreadPoolExecutor(2) as pool:
+                futures = [pool.submit(REPO.frozen_view, *args) for _ in range(2)]
+                first, second = [future.result() for future in futures]
+            self.assertEqual(first, second)
+            self.assertEqual((first / 'metadata').read_bytes(), b'complete')
 
 
 class RepositoryMetadata(unittest.TestCase):

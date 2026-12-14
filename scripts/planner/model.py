@@ -92,6 +92,7 @@ class Transaction(TypedDict):
     commit: str
     tree: str
     requirements: list[dict[str, object]]
+    snapshot: NotRequired[str]
     repositories: NotRequired[dict[str, str]]
     reused_from: NotRequired[ReusedFrom]
     arches: list[str]

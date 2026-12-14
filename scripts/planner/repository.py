@@ -8,6 +8,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
+import stat
 import shlex
 import shutil
 import socket
@@ -231,33 +233,58 @@ def snapshot_key(state: Transaction) -> str:
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
-def frozen_view(state: Transaction, path: Path, artifacts: Path, cache: Path) -> Path:
-    """Publish a complete local snapshot atomically for readiness and shared SRPMs."""
+def snapshot_digest(repository: Path, identity: str) -> str:
+    """Bind the complete staged contents to the transaction, without following links."""
+    if not stat.S_ISDIR(repository.lstat().st_mode):
+        raise ValueError(f'invalid snapshot directory: {repository}')
+    files = {}
+    for path in sorted(repository.rglob('*')):
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            continue
+        if not stat.S_ISREG(mode):
+            raise ValueError(f'invalid snapshot entry: {path}')
+        files[str(path.relative_to(repository))] = digest(path)
+    if not files:
+        raise ValueError('empty frozen repository')
+    return hashlib.sha256(json.dumps([identity, files], sort_keys=True).encode()).hexdigest()
+
+
+def frozen_view(state: Transaction, path: Path, artifacts: Path, cache: Path,
+                expected: str | None = None) -> Path:
+    """Only a coordinator digest or a freshly assembled view can establish trust."""
     root = cache.resolve().parent / 'transactions'
-    root.mkdir(parents=True, exist_ok=True)
-    directory = root / snapshot_key(state)
-    repository = directory / 'repository'
-    if not directory.exists():
-        with tempfile.TemporaryDirectory(dir=root) as temporary:
-            staged = Path(temporary) / 'snapshot'
-            output = staged / 'repository'
-            view(argparse.Namespace(state=path, artifacts=artifacts, output=output), state=state)
-            manifest = {str(file.relative_to(output)): digest(file)
-                        for file in sorted(output.rglob('*')) if file.is_file()}
-            write(staged / 'files.json', manifest)
-            try:
-                staged.rename(directory)
-                return repository
-            except OSError:
-                if not directory.is_dir():
-                    raise
-    # A concurrent producer can win the rename. Never consume an incomplete
-    # snapshot, even if rpmx already has a lock for its URL.
-    expected = json.loads((directory / 'files.json').read_text())
-    if not expected or expected != {str(file.relative_to(repository)): digest(file)
-                                    for file in repository.rglob('*') if file.is_file()}:
-        raise ValueError('frozen repository contents changed')
-    return repository
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise ValueError(f'unsafe transaction cache: {root}')
+    identity = snapshot_key(state)
+
+    def checked(key: str) -> Path:
+        repository = root / key
+        if snapshot_digest(repository, identity) != key:
+            raise ValueError(f'frozen repository contents changed: {repository}')
+        return repository
+
+    if expected is not None:
+        if len(expected) != 64 or any(c not in '0123456789abcdef' for c in expected):
+            raise ValueError('invalid frozen repository identity')
+        if os.path.lexists(root / expected):
+            return checked(expected)
+    # A fresh worker assembles from verified inputs and checks the selected locks.
+    with tempfile.TemporaryDirectory(dir=root) as temporary:
+        output = Path(temporary) / 'repository'
+        output.mkdir(mode=0o700)
+        view(argparse.Namespace(state=path, artifacts=artifacts, output=output), state=state, frozen=True)
+        key = snapshot_digest(output, identity)
+        destination = root / key
+        try:
+            output.rename(destination)
+        except OSError:
+            if not os.path.lexists(destination):
+                raise
+            return checked(key)
+        return destination
 
 
 def binary_directory(artifacts, package, arch, wave):
@@ -313,7 +340,16 @@ def localise_repository(repository):
                 '--unique-md-filenames', xml, repository / 'repodata')
 
 
-def view(args: argparse.Namespace, state: Transaction | None = None) -> None:
+def stamp_index(repository: Path, release: int) -> None:
+    """Replace wall time from mergerepo_c and modifyrepo_c in the local index."""
+    index = repository / 'repodata/repomd.xml'
+    # Keep namespace prefixes and referenced metadata checksums byte-for-byte.
+    data = re.sub(rb'(<(revision|timestamp)>)[0-9]+(</\2>)',
+                  rb'\g<1>' + str(release).encode() + rb'\g<3>', index.read_bytes())
+    index.write_bytes(data)
+
+
+def view(args: argparse.Namespace, state: Transaction | None = None, *, frozen: bool = False) -> None:
     if state is None:
         state = load_state(args.state)
     spec = importlib.util.spec_from_file_location('filter_rolling', ROOT / 'scripts/filter-rolling.py')
@@ -326,6 +362,8 @@ def view(args: argparse.Namespace, state: Transaction | None = None) -> None:
         if not state['builds']:
             shutil.copytree(args.state.parent / 'baseline' / arch, destination)
             localise_repository(destination)
+            if frozen:
+                stamp_index(destination, state['build_release'] + state['wave'])
             continue
         with tempfile.TemporaryDirectory(prefix='eternal-view-') as temporary:
             scratch = Path(temporary)
@@ -362,3 +400,5 @@ def view(args: argparse.Namespace, state: Transaction | None = None) -> None:
             for path in pool.iterdir():
                 shutil.copy2(path, destination / path.name)
             localise_repository(destination)
+            if frozen:
+                stamp_index(destination, state['build_release'] + state['wave'])

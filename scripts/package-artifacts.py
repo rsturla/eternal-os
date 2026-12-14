@@ -117,12 +117,10 @@ def prepare(args):
         if recipe_hash != transaction['catalog'][args.package]['hash']:
             raise ValueError('recipe inputs differ from the transaction snapshot')
         args.build_release = str(transaction['build_release'] + transaction['wave'])
-        spec = importlib.util.spec_from_file_location('transaction', ROOT / 'scripts/build-transaction.py')
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        repository_id = digest(args.transaction)
+        from planner.repository import frozen_view
         shutil.copy2(args.transaction, bundle / 'transaction.json')
-        repository_path = module.frozen_view(transaction, args.transaction, args.candidates, args.cache)
+        repository_path = frozen_view(transaction, args.transaction, args.candidates, args.cache,
+                                      expected=transaction.get('snapshot'))
         args.repository_snapshot = repository_path.resolve().as_uri()
     runtime_profile = yaml.safe_load((ROOT / 'profiles/eternal.profile.yaml').read_text())
     command = [args.rpmx, 'srpm', recipe, '--arch', 'all', '--output', prepared, '--cache', args.cache]
@@ -152,6 +150,8 @@ def prepare(args):
         if transaction:
             planned = (args.transaction.parent / 'readiness' / f'wave-{transaction["wave"]}' /
                        args.package / arch / 'inputs' / record.name)
+            if not planned.is_file():
+                raise ValueError(f'missing readiness lock: {planned}')
             recipe_inputs.verify_resolution(json.loads(planned.read_text()), data, arch)
         paths = set()
         consumed = set()
@@ -184,7 +184,8 @@ def prepare(args):
     if not targets:
         raise ValueError('rpmx produced no target input records')
     if transaction and set(targets) != set(transaction['arches']):
-        raise ValueError('prepared targets differ from transaction architectures')
+        raise ValueError(f"prepared targets {sorted(targets)} differ from transaction "
+                         f"architectures {sorted(transaction['arches'])}")
     has_tests = {}
     for arch in targets:
         plan_command = [args.rpmx, 'plan', str(recipe), '--arch', arch, '--json']
