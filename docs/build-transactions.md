@@ -56,10 +56,32 @@ inputs resolve. Runtime requirements can trigger a rebuild without imposing
 build order. Both checks respect repository filters. Recorded inputs and
 explicit rebuild policy also trigger rebuilds.
 
-The fingerprint covers RPM capabilities and requirements, executable tools,
-generator modules, linker scripts, startup objects, headers, libraries and
-build metadata such as pkg-config and CMake files. It compares payload bytes
-conservatively, so an ABI-compatible change can still trigger a rebuild.
+Each successful build records the binary RPM names in its verified build,
+sysroot and test locks by source and architecture. Publication retains this
+`locked` history alongside `consumed` for packages that did not rebuild.
+A missing lock or missing comparison history keeps the conservative whole-source
+comparison. An empty lock is positive evidence that no local RPM was installed.
+
+For each changed provider, the planner compares the snapshot a consumer used
+with the current snapshot, even if the provider reverted to its published state.
+
+- A removed RPM, a changed RPM contract or a changed shared library ABI affects
+  locked binaries and matching runtime requirements. For ordinary system
+  libraries (`lib*.so` and `lib*.so.*` directly under `/lib`, `/lib64`,
+  `/usr/lib` or `/usr/lib64`), GNU readelf supplies the ELF class, byte order,
+  machine, flags, SONAME, exported symbols and versions, binding, visibility,
+  symbol type and data sizes. Changes to function bodies
+  alone do not trigger this rule. This cannot prove C or C++ type compatibility.
+  Missing or ambiguous ELF evidence falls back to file content.
+- Headers, static libraries, linker scripts and startup objects can become part
+  of the output. Changes trigger a rebuild when their binary RPM was locked.
+- Compilers, generators, plugins and other data including pkg-config and CMake
+  files also use content comparisons for locked binaries. Locks show which
+  tools were available, without proving execution. An unused alternative
+  compiler or a sibling RPM outside the lock does not trigger this rule.
+
+Use explicit rebuild policy for providers requiring whole-source comparison,
+including system libraries whose implementation affects generated output.
 Ordinary packages exclude documentation, man pages, info pages and licenses.
 Explicit policy and portable providers include those files too. Receipts,
 SBOMs and local release changes on self-provides and exact sibling pins are
@@ -180,10 +202,12 @@ before metadata indexes and writes `rolling/build-state.json` last. The build
 state records the merged commit, original candidate commit, recipe hashes and
 the providers locked for each recipe and architecture. New builds replace those
 records and unchanged recipes retain theirs. The first nonempty transaction
-using `--published` also rebuilds owners of published RPMs missing lock history
-on any target architecture. This fills gaps left by older releases, including
-indirect dependencies that recipe and RPM metadata cannot identify. An empty
-selection still skips publication.
+using `--published` also rebuilds owners of published RPMs missing source
+provider history (`consumed`) on any target architecture. This recovers
+indirect dependencies that recipe and RPM metadata cannot identify.
+If only the binary names (`locked`) are missing, the planner keeps comparing
+the whole provider until the consumer rebuilds with a complete lock.
+An empty selection still skips publication.
 Only one release can publish at a time. A release stops if main has moved before
 publication. Signing and storage credentials exist only in the release job.
 

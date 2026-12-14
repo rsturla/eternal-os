@@ -82,3 +82,30 @@ def remember(state: Transaction, provider: str, records: list[Candidate]) -> str
     key = fingerprint(records, provider in state['policy'])
     state.setdefault('surfaces', {})[key] = surfaces(records, provider in state['policy'])
     return key
+
+
+def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
+                    locked: set[str], runtime: set[str]) -> set[str]:
+    """Classify changes for this consumer. A source can ship several unrelated RPMs."""
+    changes = set()
+    for name in before.keys() | after.keys() | locked:
+        old, new = before.get(name), after.get(name)
+        provides = {value for item in (old, new) if item for value in item['provides']}
+        explicit = any(value.startswith('rpmx(') for value in provides)
+        if name not in locked and not runtime.intersection(provides) and not explicit:
+            continue
+        if old is None or new is None:
+            changes.add(f'RPM availability ({name})')
+            continue
+        if old['contract'] != new['contract'] or old['provides'] != new['provides']:
+            changes.add(f'RPM contract ({name})')
+        if old['abi'] != new['abi']:
+            changes.add(f'shared library ABI ({name})')
+        if explicit and old['full'] != new['full']:
+            changes.add(f'explicit build input ({name})')
+        if name in locked:
+            if old['incorporated'] != new['incorporated']:
+                changes.add(f'incorporated input ({name})')
+            if old['tools'] != new['tools']:
+                changes.add(f'build tool or data ({name})')
+    return changes

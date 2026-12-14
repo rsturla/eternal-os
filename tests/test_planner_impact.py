@@ -69,3 +69,60 @@ class InterfaceTests(unittest.TestCase):
             with self.subTest(path=path):
                 before, after = [surfaces([rpm('x', path, v)])['x'] for v in ('1', '2')]
                 self.assertEqual({key for key in before if before[key] != after[key]}, {kind, 'full'})
+
+
+class SelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.state = helpers.fixture()
+        self.arch = 'x86_64'
+        self.state['arches'] = [self.arch]
+        helpers.built(self.state, 'x', 'old-x')
+        helpers.built(self.state, 'y', 'old-y')
+        self.consumer = self.state['builds']['y']['targets'][self.arch]
+        self.consumer.update(consumed=['x'], locked={'x': ['x']})
+
+    def change(self, old, new):
+        from planner.impact import remember
+        for key, records in [('baseline_interfaces', old), ('interfaces', new)]:
+            self.state[key]['x'][self.arch] = remember(self.state, 'x', records)
+        return TX.next_packages(self.state).get('y', [])
+
+    def test_shared_library_implementation_vs_abi_and_contract(self):
+        path = '/usr/lib64/libx.so.1'
+        before = rpm('x', path, 'code1', 'symbols')
+        after = rpm('x', path, 'code2', 'symbols')
+        self.consumer['requires'] = ['x']
+        self.assertEqual(self.change([before], [after]), [])
+        self.consumer.update(locked={}, consumed=[])
+        self.assertIn('ABI', self.change([before], [rpm('x', path, 'code2', 'new')])[0])
+        after['contract'].append(['REQUIRE', 'extra', '0', ''])
+        self.assertIn('contract', self.change([before], [after])[0])
+        self.assertIn('availability', self.change([before], [])[0])
+
+    def test_only_locked_binary_contributes_tools_and_incorporated_files(self):
+        for path, reason in [('/usr/bin/generator', 'build tool'), ('/usr/lib64/x.a', 'incorporated'),
+                             ('/usr/include/x.h', 'incorporated')]:
+            before, after = [rpm('x', path, v) for v in ('old', 'new')]
+            self.consumer.update(consumed=['x'], locked={'x': ['x']})
+            self.assertIn(reason, self.change([before], [after])[0])
+            sibling = rpm('x-libs', '/usr/lib64/libx.so.1', 'stable')
+            self.consumer['locked'] = {'x': ['x-libs']}
+            self.assertEqual(self.change([before, sibling], [after, sibling]), [])
+            self.consumer.update(consumed=[], locked={})
+            self.assertEqual(self.change([before], [after]), [])
+
+    def test_published_locks_rollback_policy_and_legacy_fallback(self):
+        old, new = [rpm('x', '/usr/bin/cc', v) for v in ('old', 'new')]
+        self.change([old], [new])
+        build = self.state['builds']['y']
+        build['view'] = {'x': dict(self.state['interfaces']['x'])}
+        self.state['interfaces']['x'] = dict(self.state['baseline_interfaces']['x'])
+        self.assertIn('build tool', TX.next_packages(self.state)['y'][0])
+        del self.state['builds']['y']
+        self.state['published'] = {'consumed': {'y': {self.arch: []}}, 'locked': {'y': {self.arch: {}}}}
+        self.assertEqual(self.change([old], [new]), [])
+        self.state['policy']['x'] = ['y']
+        self.assertTrue(self.change([old], [new]))
+        self.state['policy'].clear()
+        del self.state['published']['locked']
+        self.assertTrue(self.change([old], [new]))
