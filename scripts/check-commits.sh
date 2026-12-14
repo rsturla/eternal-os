@@ -21,6 +21,8 @@ subject_max=72
 base=
 range=
 message_file=
+title=
+check_title=false
 failed=0
 msg_scope=
 
@@ -33,6 +35,7 @@ usage: check-commits.sh [options]
   --base REF            Check the commits since the merge base with REF
                         (default: origin/HEAD)
   --range A..B          Check an explicit revision range instead of --base
+  --title TITLE         Check a PR title (with --base, check package scope too)
   --message-file PATH   Check a single message, for a commit-msg hook
   -h, --help            Show this help
 EOF
@@ -50,6 +53,11 @@ while (($# > 0)); do
       ;;
     --range)
       range=${2?--range needs a revision range}
+      shift 2
+      ;;
+    --title)
+      title=${2?--title needs a title}
+      check_title=true
       shift 2
       ;;
     --message-file)
@@ -120,14 +128,15 @@ validate_message() {
 
   ((${#subject} > subject_max)) &&
     report "$label" "subject is ${#subject} characters, the limit is $subject_max"
-  [[ $subject == *" " ]] && report "$label" "subject has trailing whitespace"
+  [[ $subject == *[[:space:]] ]] && report "$label" "subject has trailing whitespace"
+  [[ $subject == *[[:cntrl:]]* ]] && report "$label" "subject contains a control character"
   [[ $subject == *. ]] && report "$label" "subject ends with a period"
 
   if [[ $subject =~ ^([a-z0-9][a-z0-9._+-]*):\ (.+)$ ]]; then
     msg_scope=${BASH_REMATCH[1]}
     summary=${BASH_REMATCH[2]}
-    if [[ $summary =~ ^[A-Z] ]]; then
-      report "$label" "summary starts with a capital letter; use the imperative lower case"
+    if [[ ! $summary =~ ^[a-z] ]]; then
+      report "$label" "start the summary with a lowercase imperative verb"
     fi
     if [[ -z ${known_scope[$msg_scope]:-} ]]; then
       report "$label" "unknown scope '$msg_scope'; use a package name or one of: ${meta_scopes[*]}"
@@ -173,6 +182,32 @@ validate_packages() {
     report "$label" "changes ${#dirs[@]} packages (${dirs[*]}); split it into one commit per package or add a 'many: <reason>' trailer"
   fi
 }
+
+validate_title_scope() {
+  local packages
+  # Compare only the PR changes, even when the branch is behind its base.
+  # Disable rename detection so both directories count when a file moves.
+  packages=$(git -C "$root" diff --no-renames --name-only -z "$base...HEAD" -- packages/ |
+    sed -zn 's|^packages/\([^/]*\)/.*|\1|p' | sort -zu | tr '\0' '\n') || {
+    report "pull request title" "cannot determine changed packages"
+    return
+  }
+  if [[ -n $packages && $packages != *$'\n'* && $msg_scope != "$packages" ]]; then
+    report "pull request title" "changes packages/$packages/ but is scoped '$msg_scope'"
+  fi
+}
+
+if $check_title; then
+  if [[ $title == *$'\n'* ]]; then
+    report "pull request title" "expected a single line"
+  else
+    validate_message "pull request title" "$title"
+    if [[ -n $base && $failed == 0 ]]; then
+      validate_title_scope
+    fi
+  fi
+  exit "$failed"
+fi
 
 if [[ -n $message_file ]]; then
   if [[ ! -f $message_file ]]; then
