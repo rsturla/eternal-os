@@ -24,7 +24,7 @@ from planner.repository import (
     read_remote, run, snapshot_key, verify_repairs, view, write,
 )
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
-from planner.impact import compare_tools, remember, tool_transitions
+from planner.impact import remember
 from planner.inputs import tree_inputs
 from planner.readiness import bootstrap_wave, resolve_targets
 from planner.graph import (
@@ -139,7 +139,6 @@ def initialise(args: argparse.Namespace) -> None:
                     reasons.setdefault(name, ['missing published input history'])
         selected = sorted(reasons)
     policy = yaml.safe_load((ROOT / 'rebuild-policy.yaml').read_text()) or {}
-    transitions = tool_transitions(policy.pop('$future-tools', []), recipes, ARCHES)
     for provider, consumers in policy.items():
         if provider not in recipes or not isinstance(consumers, list) or set(consumers) - recipes.keys() - {'*'}:
             raise ValueError(f'invalid rebuild policy: {provider}')
@@ -147,7 +146,7 @@ def initialise(args: argparse.Namespace) -> None:
                        'published': previous, 'requirements': requirements, 'policy': policy, 'pending': selected, 'wave': 0,
                        'build_release': args.build_release, 'builds': {}, 'interfaces': {},
                        'baseline_interfaces': {}, 'requested': selected,
-                       'repairs': sorted(repair_reasons), 'reasons': reasons, 'future_tools': transitions}
+                       'repairs': sorted(repair_reasons), 'reasons': reasons}
     state['pending'] = select_wave(state, args, set(selected))
     write(args.state, state)
     emit(state)
@@ -302,22 +301,9 @@ def seal(args: argparse.Namespace) -> None:
     write(args.state, state)
 
 
-def propose_tools(args: argparse.Namespace) -> None:
-    import yaml
-    rule, files = compare_tools(inspect_rpm(args.before), inspect_rpm(args.after), args.reason)
-    for path in files:
-        print(f'Changed: {path}', file=sys.stderr)
-    print(yaml.safe_dump({'$future-tools': [rule]}, sort_keys=False), end='')
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     operations = parser.add_subparsers(dest='operation', required=True)
-    compare = operations.add_parser('compare-tools', help='show changed files and propose a tool policy for review')
-    compare.add_argument('before', type=Path)
-    compare.add_argument('after', type=Path)
-    compare.add_argument('--reason', required=True)
-    compare.set_defaults(function=propose_tools)
     for name, function in [('init', initialise), ('reuse', reuse), ('advance', advance), ('view', view), ('seal', seal)]:
         command = operations.add_parser(name)
         command.add_argument('--state', type=Path, required=True)

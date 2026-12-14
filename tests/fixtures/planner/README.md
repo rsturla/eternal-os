@@ -64,8 +64,7 @@ values against the transaction and compares contracts, shared library exports,
 incorporated files and tools. It retains only differences used for invalidation.
 There were no ABI or contract differences. The projection tests consumer
 selection after the four recipe changes, without simulating wave order or
-claiming the original jobs ran with this policy. All rules here are hypothetical.
-No transition is applied to production by this fixture.
+claiming the original jobs ran with this policy. It also exercises an explicit rebuild policy independently.
 
 To regenerate, download the archives below into one directory before artifact
 expiry. Keep the workflow artifact name for each binary ZIP and prefix it

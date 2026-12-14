@@ -12,7 +12,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from planner.impact import compare_tools, surfaces
+from planner.impact import surfaces
 from planner.repository import inspect_rpm
 
 PROVIDERS = ['binutils', 'libffi', 'perl-5.44', 'python-3.15']
@@ -55,7 +55,7 @@ def capture(directory):
         groups = locks(archive, old)
     with ZipFile(directory / '100-w15.zip') as archive:
         new = json.loads(archive.read('state.json'))
-    changes, rules = {}, []
+    changes = {}
     for arch in old['arches']:
         changes[arch] = {}
         for provider in PROVIDERS:
@@ -69,10 +69,7 @@ def capture(directory):
                 changed = {key: [x[key], y[key]] for key in x if x[key] != y[key] and key != 'full'}
                 assert changed.keys() <= {'incorporated', 'tools'}
                 changes[arch][provider][name] = changed
-                if name == provider and 'tools' in changed:
-                    rule, _ = compare_tools(a[name], b[name], 'Replay only')
-                    rules.append(rule)
-    return dict(groups=groups, changes=changes, rules=rules)
+    return dict(groups=groups, changes=changes)
 
 
 if __name__ == '__main__':

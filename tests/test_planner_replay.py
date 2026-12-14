@@ -254,15 +254,11 @@ class ToolReplay(unittest.TestCase):
                 state['published']['locked'].setdefault(name, {})[arch] = locked
                 state['published']['consumed'].setdefault(name, {})[arch] = sorted(locked)
 
-        # These are hypothetical approvals. Default behaviour still requires tool rebuilds.
-        self.assertEqual(len(TX.next_packages(state)), 119)
-        reviewed = set()
-        for provider, expected in [('binutils', 47), ('python-3.15', 21), ('perl-5.44', 0)]:
-            reviewed.add(provider)
-            entries = [r for r in data['rules'] if r['provider'] in reviewed]
-            state['future_tools'] = TX.tool_transitions(entries, state['catalog'], TX.ARCHES)
-            self.assertEqual(len(TX.next_packages(state)), expected)
-        state['future_tools'] = [r for r in state['future_tools'] if r['arch'] == 'x86_64']
-        reasons = TX.next_packages(state)
-        self.assertEqual(len(reasons), 119)
-        self.assertTrue(all(r.endswith('on aarch64') for rows in reasons.values() for r in rows))
+        # Only the four requested recipes should start. The recorded deltas
+        # create no additional work, without per-transition exemptions.
+        state['requested'] = sorted(providers)
+        self.assertEqual(set(TX.next_packages(state)), set(providers))
+        state['requested'] = []
+        self.assertEqual(TX.next_packages(state), {})
+        state['policy'] = {'binutils': ['*']}
+        self.assertEqual(set(TX.next_packages(state)), set(installed) - {'binutils'})

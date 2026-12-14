@@ -228,6 +228,8 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
 """ + step['runs']
             recipe['outputs'][0]['tests'][0]['script'] = f'test "$(/usr/bin/{name})" = "{expected}"'
             path.write_text(yaml.safe_dump(recipe, sort_keys=False))
+        # This generator change specifically requires regenerating D's marker.
+        (project / 'rebuild-policy.yaml').write_text('wave-c: [wave-d]\n')
         self.initialise(project, self.published, ['wave-c', 'wave-d'])
         state = project / '.work/transaction/state.json'
         self.assertEqual(json.loads(state.read_text())['pending'], ['wave-c', 'wave-d'])
