@@ -24,7 +24,7 @@ schema: 2
 package:
   name: perl-5.44
   version: "5.44.0"
-  release: 1
+  release: 2
   summary: Practical Extraction and Report Language (version 5.44)
   description: |
     Perl is a general-purpose programming language originally developed for
@@ -75,6 +75,19 @@ build:
           /usr/lib64) sitearch=/usr/local/lib64/perl5/site_perl/5.44 ;;
           *) sitearch=/usr/local/lib/perl5/site_perl/5.44 ;;
         esac
+        # Keep host detection for feature probes. Override the recorded host
+        # and time before Configure writes config.sh and the installed headers.
+        build_date=$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH")
+        # Use the kernel baseline from the glibc recipe.
+        target_kernel=4.9
+        target_uname="linux localhost $target_kernel $RPMX_TARGET_ARCH"
+        cat > config.over <<EOF
+        cf_time='$build_date'
+        osvers='$target_kernel'
+        myhostname=localhost
+        mydomain=.nonet
+        myuname='$target_uname'
+        EOF
         ./Configure -des \
           -Dcc=gcc \
           -Dcccdlflags='-fPIC' \
@@ -103,6 +116,8 @@ build:
           -Dcf_by='Eternal Linux' \
           -Dcf_email='maintainers@eternal.sturla.tech' \
           -Ud_csh
+        grep -Fx "cf_time='$build_date'" config.sh
+        grep -Fx "myuname='$target_uname'" config.sh
     - runs: |
         set -eu
         # Perl links libperl without a soname, so the interpreter records a
@@ -160,6 +175,7 @@ outputs:
         script: |
           perl5.44.0 -V:version | grep -F "version='${package.version}';" > /dev/null
           perl5.44.0 -e 'use strict; use warnings; print "ok\n"' | grep -x ok > /dev/null
+          perl5.44.0 -MConfig -e 'die unless $Config{myhostname} eq "localhost" && $Config{osvers} eq "4.9"'
           perl5.44.0 -MIO::Socket::INET -e 'print "core modules load\n"'
           perl5.44.0 -MCompress::Raw::Zlib -e 'print "zlib module loads\n"'
           perl5.44.0 -MCompress::Raw::Bzip2 -e 'print "bzip2 module loads\n"'
