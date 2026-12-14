@@ -99,7 +99,8 @@ def initialise(args: Initialise) -> None:
         evidence.authenticate(args.published, previous)
         build_release = max(args.build_release, previous.get('build_release', 0) + 1)
         if previous.get('commit'):
-            run('git', '-C', ROOT, 'merge-base', '--is-ancestor', previous['commit'], args.commit)
+            run('git', '-C', ROOT, 'merge-base', '--is-ancestor', previous['commit'],
+                getattr(args, 'published_base', None) or args.commit)
     # The audited manifest used hashes that included shared infrastructure.
     # Only translate hashes for recipes unchanged since the published commit.
     hashes = previous['hashes']
@@ -167,7 +168,13 @@ def initialise(args: Initialise) -> None:
         state['recovered'] = recovered
     if args.published:
         evidence.restore(state, args.published)
-    state['pending'] = select_wave(state, args, set(selected))
+    if (checkpoint := getattr(args, 'checkpoint', None)) is not None:
+        from eternal_build.services.refresh import refresh
+        if refresh(ROOT, state, args, checkpoint):
+            state['reasons'] = next_packages(state)
+        else:
+            print('Queue inputs changed, rebuilding the PR selection', file=sys.stderr)
+    state['pending'] = select_wave(state, args, set(state['reasons']))
     save_state(args.state, state)
     emit(state)
 
