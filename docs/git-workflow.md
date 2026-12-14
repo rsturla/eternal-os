@@ -2,7 +2,10 @@
 
 This repository keeps a single long-lived branch, `main`, and a linear history.
 Every pull request lands as a rebase, so the commits a branch carries are the
-commits `main` receives.
+commits `main` receives. Once the [merge queue](build-transactions.md#merge-freshness)
+is mandatory and strict updates are disabled, independent changes can land
+without repeatedly rebasing. Rebase if both branches changed the same recipe
+or Git reports a conflict.
 
 ## Why linear history
 
@@ -146,8 +149,8 @@ The rules live in one script so that local runs and CI agree:
   `scripts/lint-all.sh`.
 - A `commit-msg` pre-commit hook validates the message as you write it.
 - The `Commits` job in `.github/workflows/ci.yml` checks every commit the pull
-  request adds. It runs on pull requests only: `main` is protected, so the
-  commits that pass there are the commits that land.
+  request adds. In the merge queue it checks the original PR commits against
+  the group base. The RPM tests run on the combined tree.
 
 The message check runs locally and in CI; the one-package-per-commit check needs
 the commit's diff, so it only runs when a range is inspected.

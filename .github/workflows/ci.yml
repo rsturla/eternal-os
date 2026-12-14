@@ -6,6 +6,8 @@ run-name: >-
 
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       phase:
@@ -32,7 +34,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  freshness:
+    name: RPM freshness
+    if: github.event_name != 'workflow_dispatch' || inputs.phase == 'start'
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      head: ${{ steps.verify.outputs.head }}
+      ref: ${{ steps.verify.outputs.ref }}
+      number: ${{ steps.verify.outputs.number }}
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Check the candidate against the current base
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          MERGE_GROUP: ${{ github.event_name == 'merge_group' }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          BASE_SHA=$(git rev-parse FETCH_HEAD)
+          args=(--commit "$SOURCE_SHA" --base "$BASE_SHA")
+          if [ "$MERGE_GROUP" = true ]; then
+            if [[ ! "$HEAD_REF" =~ ^(refs/heads/)?gh-readonly-queue/main/pr-([0-9]+)- ]]; then
+              echo 'merge group does not identify its pull request' >&2
+              exit 1
+            fi
+            args+=(--pr-number "${BASH_REMATCH[2]}")
+          fi
+          ./scripts/eternal-build github freshness "${args[@]}"
+
   commits:
+    needs: freshness
     if: github.event_name != 'workflow_dispatch' || inputs.phase == 'start'
     name: Commits
     runs-on: ubuntu-26.04
@@ -43,10 +83,12 @@ jobs:
           # The check walks every commit the pull request adds, so it needs the
           # full branch history and the base commit to find the merge base.
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ needs.freshness.outputs.head || github.event.pull_request.head.sha || github.sha }}
 
       - name: Check commit conventions
-        run: ./scripts/check-commits.sh --base "${{ github.event.pull_request.base.sha }}"
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+        run: ./scripts/check-commits.sh --base "$BASE"
 
   lint:
     if: github.event_name != 'workflow_dispatch' || inputs.phase == 'start'
@@ -58,14 +100,17 @@ jobs:
       (github.event_name != 'workflow_dispatch' || inputs.phase == 'start')
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     name: Start RPM transaction
-    needs: [lint, commits]
+    needs: [lint, commits, freshness]
     permissions:
       contents: read
       actions: write
       statuses: write
     uses: ./.github/workflows/_start-transaction.yml
     with:
-      base: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+      base: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || 'origin/main' }}
+      queue_head: ${{ needs.freshness.outputs.head }}
+      queue_ref: ${{ needs.freshness.outputs.ref }}
+      queue_pr: ${{ needs.freshness.outputs.number }}
       reuse_run: ${{ inputs.reuse_run }}
 
   wave:
