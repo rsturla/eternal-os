@@ -5,7 +5,7 @@ import json
 from eternal_build.adapters.storage import read_json
 from eternal_build.domain.requests import Report
 from eternal_build.domain.state import validate
-from eternal_build.planner.graph import architectures, DependencyIndex, locked_inputs
+from eternal_build.planner.graph import dependency_indexes, DependencyIndex, locked_inputs
 from eternal_build.domain.model import Transaction, input_view
 
 
@@ -47,7 +47,7 @@ def report(args: Report) -> None:
         names = set(state['catalog'])
         if package and package not in names:
             raise ValueError(f'unknown recipe: {package}')
-        indexes = [DependencyIndex(transaction, arch) for arch in architectures(transaction)]
+        indexes = dependency_indexes(transaction)
         plans = {name: decision(transaction, name, indexes) for name in ([package] if package else sorted(names))}
         result = {'wave': state['wave'], 'checkpoint': state.get('reused_from'), 'packages': plans}
     else:

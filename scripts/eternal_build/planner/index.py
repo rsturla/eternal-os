@@ -97,3 +97,12 @@ class DependencyIndex:
         else:
             result.update(previous_inputs(self.state, package, self.arch))
         return result - {package}
+
+    def consumers(self) -> dict[str, set[str]]:
+        """Reverse only edges whose provider has a candidate in this snapshot."""
+        result: dict[str, set[str]] = defaultdict(set)
+        candidates = self.state['interfaces'].keys()
+        for name in self.state['catalog']:
+            for provider in self.dependencies(name) & candidates:
+                result[provider].add(name)
+        return result
