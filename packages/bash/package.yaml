@@ -7,8 +7,6 @@
 # The runtime package stays small. Documentation, development files, loadable
 # builtins and the /bin/sh symlink are separate subpackages, matching Wolfi's
 # split: an image that only needs a shell does not pull man pages or headers.
-#
-# The bootstrap variant lives in bootstrap/recipes/bash/package.yaml.
 schema: 2
 
 package:
