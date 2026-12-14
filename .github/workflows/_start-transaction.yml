@@ -31,8 +31,38 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+      - name: Identify queue tree
+        if: github.event_name == 'merge_group'
+        id: identity
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          mkdir -p .work
+          git rev-parse HEAD > .work/queue-source
+      - name: Record queue tree for release discovery
+        if: github.event_name == 'merge_group'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: queued-tree-${{ steps.identity.outputs.tree }}
+          path: .work/queue-source
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Check for an empty RPM selection
+        id: selection
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE_REF: ${{ inputs.base }}
+          PACKAGES_BASE_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(--base "$BASE_REF" --published "$PACKAGES_BASE_URL/rolling")
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then args+=(--queue); fi
+          ./scripts/eternal-build github preflight "${args[@]}"
       - uses: ./.github/actions/setup-rpmx
+        if: steps.selection.outputs.empty != 'true'
       - name: Restore previous candidates
+        if: steps.selection.outputs.empty != 'true'
         id: restore
         env:
           PACKAGES_BASE_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
@@ -58,6 +88,7 @@ jobs:
           elif [ -n "$PREVIOUS_SHA" ]; then args+=(--previous-sha "$PREVIOUS_SHA"); fi
           ./scripts/eternal-build github restore "${args[@]}"
       - name: Plan dependency closure
+        if: steps.selection.outputs.empty != 'true'
         id: plan
         env:
           BASE_REF: ${{ inputs.base }}
@@ -82,10 +113,6 @@ jobs:
             if [ "$QUEUED" = true ]; then
               options+=(--queue-base "$BASE_REF")
               if [ "$RESTORED" = true ]; then options+=(--checkpoint .work/previous/state.json); fi
-              tree=$(git rev-parse 'HEAD^{tree}')
-              echo "tree=$tree" >> "$GITHUB_OUTPUT"
-              mkdir -p .work
-              git rev-parse HEAD > .work/queue-source
             elif [ -n "$PR_NUMBER" ]; then
               options+=(--published-base "$BASE_REF")
             fi
@@ -104,7 +131,9 @@ jobs:
             ./scripts/eternal-build github sources --artifacts .work/candidates
             mv .work/candidates .work/pool
           fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload transaction checkpoint
+        if: steps.selection.outputs.empty != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: transaction-w${{ steps.plan.outputs.wave }}
           path: .work/transaction/
@@ -132,16 +161,8 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
-      - name: Record queue tree for release discovery
-        if: github.event_name == 'merge_group'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: queued-tree-${{ steps.plan.outputs.tree }}
-          path: .work/queue-source
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 14
       - name: Dispatch first dependency wave
+        if: steps.selection.outputs.empty != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/eternal-build github dispatch

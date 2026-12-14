@@ -15,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import urllib.error
 import zipfile
 
 from eternal_build.adapters.storage import load_state, read_json, write
@@ -98,6 +99,43 @@ def source_cache(args):
         for value in sources:
             print('~/.cache/rpmx/cas/' + value.replace(':', '/'), file=stream)
         print('END_SOURCES', file=stream)
+
+
+def preflight(args):
+    """Finish an empty selection without downloading a checkpoint or build tools."""
+    from eternal_build.evidence import generation, provenance
+    from eternal_build.services import refresh
+
+    root = Path.cwd()
+    selected = json.loads(subprocess.check_output(
+        [root / 'scripts/affected.sh', '--json', '--base', args.base]))
+    if selected != []:
+        return
+    try:
+        if provenance.load():
+            return  # A mandatory repair can select work even on a docs change.
+    except ModuleNotFoundError as error:
+        if error.name == 'yaml':
+            return  # Normal setup installs PyYAML before planning.
+        raise
+
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    if args.queue:
+        subprocess.run(['git', 'merge-base', '--is-ancestor', args.base, head], check=True)
+        refresh.queue_baseline(root, args.published, args.base)
+    else:
+        try:
+            manifest = refresh.repository.read_remote(args.published.rstrip('/') + '/build-state.json', json.load)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return  # Delegate first publication to normal initialisation.
+            raise
+        generation.authenticate(args.published, manifest)
+        if not manifest.get('commit'):
+            return
+        subprocess.run(['git', 'merge-base', '--is-ancestor', manifest['commit'], args.base], check=True)
+    status(head, 'success', 'No RPM changes')
+    outputs({'empty': True})
 
 
 def initialise(args):
