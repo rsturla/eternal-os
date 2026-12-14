@@ -690,6 +690,22 @@ class TransactionReuse(unittest.TestCase):
             self.assertEqual(state['wave_start'], 4)
             self.assertNotIn('repositories', state)
 
+    def test_interrupted_resume_can_retry_without_mixing_baselines(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            before, args = self.snapshot(Path(temporary))
+            with (patch.object(TX, 'capture', side_effect=self.capture),
+                  patch.object(TX, 'catalog', return_value=before['catalog']),
+                  patch.object(TX, 'build_inputs', return_value='same'),
+                  patch.object(TX, 'baseline_packages', return_value=[]),
+                  patch.object(TX, 'emit')):
+                with patch.object(TX, 'save_state', side_effect=OSError('disk full')), self.assertRaises(OSError):
+                    TX.reuse(args)
+                self.assertFalse(args.state.exists())
+                self.assertFalse((args.state.parent / 'baseline').exists())
+                self.assertTrue((args.previous.parent / 'baseline').is_dir())
+                TX.reuse(args)
+                self.assertEqual(TX.load_state(args.state)['builds'], before['builds'])
+
     def test_tampered_candidate_is_rejected_before_new_state_is_written(self):
         with tempfile.TemporaryDirectory() as temporary:
             before, args = self.snapshot(Path(temporary))
