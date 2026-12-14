@@ -142,6 +142,38 @@ class BootstrapReplay(unittest.TestCase):
         return dict(arches=[self.arch], policy={}, wave=0, build_release=1,
                     catalog=catalog, baseline={self.arch: []}, builds={})
 
+    def test_bootstrap_discovery_matches_both_recordings(self):
+        arch = self.arch
+        waiting = set(self.data['outputs'])
+        state = self.transaction(waiting, self.data['missing'])
+        targets = {name: recipe['targets'][arch] for name, recipe in state['catalog'].items()}
+        decision = TX.bootstrap_wave(arch, targets, waiting, set(), lambda name, arch: None)
+        self.assertEqual(decision['ready'], self.data['ready'])
+        self.assertEqual(decision['missing'], self.data['missing'])
+        self.assertEqual(decision['unresolved'], {})
+
+        smoke = self.data['smoke']
+        targets['rpm']['build_requires'] = smoke['before']
+        stalled = TX.bootstrap_wave(arch, targets, {'rpm'}, set(smoke['binaries']),
+                                    lambda *args: self.fail('probed a blocked recipe'))
+        self.assertEqual(stalled['ready'], [])
+        self.assertEqual(stalled['missing'], {'rpm': smoke['after']})
+
+    def test_bootstrap_distinguishes_solver_conflicts_from_operational_errors(self):
+        arch = self.arch
+        targets = {'scdoc': {'build_requires': ['make']}}
+        conflict = {'message': 'incompatible make'}
+        result = TX.bootstrap_wave(arch, targets, set(targets), {'make'}, lambda *args: conflict)
+        self.assertEqual(result['unresolved'], {'scdoc': conflict})
+        self.assertEqual(result['missing'], {})
+        self.assertEqual(result['ready'], [])
+
+        def broken(*args):
+            raise OSError('repository could not be read')
+
+        with self.assertRaisesRegex(RuntimeError, 'repository could not be read'):
+            TX.bootstrap_wave(arch, targets, set(targets), {'make'}, broken)
+
     def test_downstream_plan(self):
         missing = self.data['missing']
         waiting = set(self.data['outputs'])

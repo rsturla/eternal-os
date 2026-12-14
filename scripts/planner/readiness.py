@@ -5,7 +5,8 @@ from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from itertools import product
 import os
 
-from .graph import Probe, Resolution
+from .graph import Probe, Resolution, bootstrap_candidates, partition
+from .model import Target
 
 
 def resolve_targets(packages: Sequence[str], arches: Sequence[str],
@@ -36,3 +37,13 @@ def resolve_targets(packages: Sequence[str], arches: Sequence[str],
         details = '\n'.join(f'{name}/{arch}: {error}' for (name, arch), error in failures)
         raise RuntimeError(f'input resolution failed:\n{details}') from failures[0][1]
     return {probe: task.result() for probe, task in futures.items()}
+
+
+def bootstrap_wave(arch: str, targets: dict[str, Target], waiting: set[str], available: set[str],
+                   resolve: Callable[[str, str], Resolution]) -> dict:
+    """Discover candidates from the catalogue, then check versions and conflicts with rpmx."""
+    possible, missing = bootstrap_candidates(targets, waiting, available)
+    results = resolve_targets(possible, [arch], resolve)
+    ready, failures = partition(possible, [arch], results)
+    return {'arch': arch, 'candidates': possible, 'missing': missing, 'ready': ready,
+            'unresolved': {name: by_arch[arch] for name, by_arch in failures.items()}}

@@ -2,7 +2,7 @@
 
 import fnmatch
 
-from .model import Blocked, Consumed, Repository, Transaction, input_view
+from .model import Blocked, Consumed, Repository, Target, Transaction, input_view
 
 
 ARCHES = ('x86_64', 'aarch64')
@@ -127,7 +127,6 @@ def ready_packages(state: Transaction, waiting: set[str]) -> list[str]:
                   if all(package in closures[provider] for provider in providers))
 
 
-
 def eligible_packages(state: Transaction, waiting: set[str]) -> list[str]:
     """Try the frozen snapshot first. Provenance repairs require provider order."""
     if state['wave'] == state.get('wave_start', 0) and not state.get('repairs'):
@@ -139,14 +138,13 @@ Probe = tuple[str, str]
 Resolution = dict[str, object] | None
 
 
-def decide_wave(state: Transaction, eligible: list[str], results: dict[Probe, Resolution]
-                ) -> tuple[list[str], dict[str, Blocked]]:
+def partition(eligible: list[str], arches: list[str] | tuple[str, ...], results: dict[Probe, Resolution]
+              ) -> tuple[list[str], dict[str, dict[str, dict[str, object]]]]:
     """Require an explicit outcome on every architecture before dispatch."""
-    arches = architectures(state)
     if not arches or results.keys() != {(name, arch) for name in eligible for arch in arches}:
         raise ValueError('resolution evidence does not match eligible targets')
     ready = []
-    blocked: dict[str, Blocked] = {}
+    unresolved = {}
     for name in sorted(eligible):
         failures = {}
         for arch in arches:
@@ -154,8 +152,27 @@ def decide_wave(state: Transaction, eligible: list[str], results: dict[Probe, Re
             if failure is not None:
                 failures[arch] = failure
         if failures:
-            providers = set().union(*(build_dependencies(state, name, arch) for arch in arches))
-            blocked[name] = {'providers': sorted(providers), 'targets': failures}
+            unresolved[name] = failures
         else:
             ready.append(name)
+    return ready, unresolved
+
+
+def decide_wave(state: Transaction, eligible: list[str], results: dict[Probe, Resolution]
+                ) -> tuple[list[str], dict[str, Blocked]]:
+    arches = architectures(state)
+    ready, unresolved = partition(eligible, arches, results)
+    blocked: dict[str, Blocked] = {}
+    for name, failures in unresolved.items():
+        providers = set().union(*(build_dependencies(state, name, arch) for arch in arches))
+        blocked[name] = {'providers': sorted(providers), 'targets': failures}
     return ready, blocked
+
+
+def bootstrap_candidates(targets: dict[str, Target], waiting: set[str],
+                         available: set[str]) -> tuple[list[str], dict[str, list[str]]]:
+    """Use only the capabilities present in the verified bootstrap snapshot."""
+    missing = {name: sorted(set(targets[name]['build_requires']) - available)
+               for name in sorted(waiting)}
+    return ([name for name, needs in missing.items() if not needs],
+            {name: needs for name, needs in missing.items() if needs})
