@@ -127,7 +127,7 @@ def elf_report(path: Path) -> str | None:
     # Never load or execute a library from an RPM. A missing reader, warnings
     # or unexpected output must retain the original file digest.
     try:
-        report = subprocess.run(['readelf', '-W', '--file-header', '--dyn-syms', '--dynamic', path],
+        report = subprocess.run(['readelf', '-W', '--file-header', '--dyn-syms', '--dynamic', '--version-info', path],
                                 env={**os.environ, 'LC_ALL': 'C'}, capture_output=True, text=True)
     except (OSError, UnicodeError):
         return None

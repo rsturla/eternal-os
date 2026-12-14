@@ -11,6 +11,8 @@ class Object(TypedDict):
     exports: dict[str, str]
     imports: list[str]
     dynamic: bool
+    required: dict[str, str]
+    weak: list[str]
 
 
 def parse(report: str) -> Object | None:
@@ -19,10 +21,22 @@ def parse(report: str) -> Object | None:
     header = re.findall(r'^\s*(Class|Data|Machine|Flags):[ \t]*(.+)$', report, re.MULTILINE)
     if len(sonames) > 1 or len(counts) != 1 or len(header) != 4 or len(dict(header)) != 4:
         return None
+    versions: dict[str, str] = {}
+    library = ''
+    for line in report.splitlines():
+        owner = re.search(r'Version: \d+\s+File: (\S+)\s+Cnt:', line)
+        if owner:
+            library = owner[1]
+        version = re.search(r'Name: \S+\s+Flags: .*?Version: (\d+)', line)
+        if version and library:
+            versions[version[1]] = library
     imports, exports = set(), {}
+    weak, required = set(), {}
     dynamic = False
     rows = 0
-    for line in report.splitlines():
+    for line in report.split("Symbol table '.dynsym'", 1)[1].splitlines():
+        if rows == int(counts[0]):
+            break
         fields = line.split()
         if not fields or not re.fullmatch(r'\d+:', fields[0]):
             continue
@@ -37,6 +51,13 @@ def parse(report: str) -> Object | None:
         name = names[0]
         if section == 'UND':
             imports.add(name)
+            if binding == 'WEAK':
+                weak.add(name)
+            elif len(names) == 2:
+                index = names[1][1:-1]
+                if index not in versions:
+                    return None
+                required[name] = versions[index]
             dynamic |= name.partition('@')[0] in ('dlopen', 'dlmopen', 'dlsym', 'dlvsym')
             continue
         # A default definition satisfies both unversioned and versioned imports.
@@ -49,7 +70,7 @@ def parse(report: str) -> Object | None:
         return None
     return Object(target=[v for _, v in sorted(header)], soname=next(iter(sonames), ''),
                   needed=sorted(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', report)),
-                  exports=exports, imports=sorted(imports), dynamic=dynamic)
+                  exports=exports, imports=sorted(imports), dynamic=dynamic, required=required, weak=sorted(weak))
 
 
 def losses(old: Object, new: Object) -> set[str] | None:

@@ -183,3 +183,17 @@ class DirectionalCompatibility(unittest.TestCase):
             self.assertTrue(changes(removed, {'bar': dict(users['bar'], dynamic=True)}))
             self.assertTrue(changes(removed, {'bar': dict(users['bar'], needed=[])}))
             self.assertFalse(changes(added, None))
+            from planner.impact import verify_linkage
+            self.assertEqual(users['foo']['required']['foo@API_1'], 'libx.so.1')
+            state = {'arches': ['x86_64'], 'catalog': {'x': {}, 'consumer': {}},
+                     'baseline_interfaces': {'x': {'x86_64': 'old'}, 'consumer': {'x86_64': 'user'}},
+                     'interfaces': {'x': {'x86_64': 'new'}},
+                     'surfaces': {'old': old, 'new': removed,
+                                  'user': {'app': {'objects': {'/usr/bin/app': users['foo']}}}}}
+            with self.assertRaisesRegex(ValueError, 'x86_64 app:/usr/bin/app.*foo@API_1'):
+                verify_linkage(state)
+            state['surfaces']['user']['app']['objects']['/usr/bin/app'] = users['bar']
+            verify_linkage(state)
+            state['surfaces']['new'] = {}
+            with self.assertRaisesRegex(ValueError, 'removed library'):
+                verify_linkage(state)
