@@ -1,0 +1,53 @@
+schema: 2
+
+package:
+  name: xtrans
+  version: "1.6.0"
+  release: 1
+  summary: X.Org transport library headers
+  license: MIT
+  upstream: https://gitlab.freedesktop.org/xorg/lib/libxtrans
+
+sources:
+  # Upstream tag xtrans-1.6.0
+  - name: xtrans-1.6.0
+    kind: git
+    digest: sha512:b7246efdf27a89830fc0264bee77d642d259ae7d06c7242faef06036a84beeca40dafe7abc068e4071b520e149ca6eef4109a5dec25774dbf2ea8ae964fea6a5
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/lib/libxtrans.git
+        commit: cf05ba4a10c90da2c63805a5375e983b174e28b0
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [pkgconf-devel, autoconf, automake, m4, libtool, perl, make, bash, coreutils, pkgconf, xorg-macros-devel]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args: [--disable-docs]
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [xtrans-devel]
+
+outputs:
+  - name: xtrans-devel
+    summary: X.Org transport library headers
+    arch: noarch
+    files:
+      include: ['@dev', '@pkgconfig', /usr/share/licenses/xtrans-devel/COPYING]
+      license: [/usr/share/licenses/xtrans-devel/COPYING]
+    tests:
+      - name: pkg-config
+        packages: [pkgconf]
+        script: |
+          test "$(pkg-config --modversion xtrans)" = "1.6.0"
