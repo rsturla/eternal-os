@@ -1,4 +1,4 @@
-# Fedora-seeded variant. Stage policy is in bootstrap/bootstrap.yaml.
+# Seed compiler variant. Stage policy is in bootstrap/bootstrap.yaml.
 schema: 2
 
 package:
@@ -54,7 +54,7 @@ build:
   pipeline:
     - runs: |
         set -eu
-        # Resolve Fedora's seed before make.bash changes GOROOT.
+        # Resolve the seed compiler before make.bash changes GOROOT.
         export GOROOT_BOOTSTRAP="$(go env GOROOT)"
         export GOMAXPROCS="$JOBS"
         cd src
