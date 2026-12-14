@@ -90,7 +90,14 @@ def initialise(args: Initialise) -> None:
     recipes = catalog(arches)
     previous: Published = {'hashes': {}}
     build_release = args.build_release
-    if args.published:
+    if (queue_base := getattr(args, 'queue_base', None)):
+        from eternal_build.services.refresh import queue_baseline
+        if not args.published:
+            raise ValueError('queue requires a rolling repository')
+        run('git', '-C', ROOT, 'merge-base', '--is-ancestor', queue_base, args.commit)
+        previous = queue_baseline(ROOT, args.published, queue_base)
+        build_release = max(args.build_release, previous.get('build_release', 0) + 1)
+    elif args.published:
         try:
             previous = read_remote(args.published.rstrip('/') + '/build-state.json', json.load)
         except urllib.error.HTTPError as error:

@@ -35,6 +35,7 @@ def transaction_commands(operations):
         command.set_defaults(function=function, request=request)
         if name == 'init':
             command.add_argument('--checkpoint', type=Path)
+            command.add_argument('--queue-base', help='Require publication of all package changes through this commit')
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
             command.add_argument('--published-base', help='PR base containing the rolling generation')
             command.add_argument('--arch', choices=['all', *graph.ARCHES], default='all')

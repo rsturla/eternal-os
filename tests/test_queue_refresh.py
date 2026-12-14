@@ -89,3 +89,25 @@ class QueueRefresh(unittest.TestCase):
         self.record.return_value['binaries'] = {}
         with self.assertRaisesRegex(ValueError, 'checkpoint evidence'):
             self.run_refresh()
+
+
+class QueueBaseline(unittest.TestCase):
+    def test_wait_for_package_publication_but_not_documentation(self):
+        previous = {'commit': 'old'}
+        released = {'commit': 'published'}
+        with patch.object(refresh.repository, 'read_remote', side_effect=[previous, released]), \
+                patch.object(refresh.generation, 'authenticate') as verify, \
+                patch.object(refresh, 'git', side_effect=[b'', b'packages/a/files/source', b'', b'packages/a/README.md']), \
+                patch.object(refresh.time, 'sleep') as sleep:
+            result = refresh.queue_baseline(Path.cwd(), 'https://repo/rolling', 'base')
+        self.assertEqual(result, released)
+        self.assertEqual(verify.call_count, 2)
+        sleep.assert_called_once_with(30)
+
+    def test_stalled_previous_release_fails_closed(self):
+        with patch.object(refresh.repository, 'read_remote', return_value={'commit': 'old'}), \
+                patch.object(refresh.generation, 'authenticate'), \
+                patch.object(refresh, 'git', return_value=b'.rpmx-revision'), \
+                patch.object(refresh.time, 'sleep'), patch('builtins.print'):
+            with self.assertRaisesRegex(ValueError, 'publication is behind'):
+                refresh.queue_baseline(Path.cwd(), 'https://repo/rolling', 'base')
