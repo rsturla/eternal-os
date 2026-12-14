@@ -27,7 +27,9 @@ tests and mandatory repairs. An empty selection skips recovery.
 | A recognized header, static library, object file or linker script changes | Rebuild recipes whose recorded inputs included the RPM carrying that file. Installing a sibling RPM alone does not count. |
 | Only pkg-config (`.pc`) or CMake configuration files change | Future builds use the new settings. Existing consumers stay in place unless an explicit rule or portable build input requires a rebuild. |
 | A binary RPM or capability disappears | Rebuild affected consumers so their requirements resolve again. A missing replacement can block the transaction. |
-| A capability is added or the provider changes its own requirements | No extra builds for that change alone. |
+| A second stream provides the same build requirement | Check the resolver’s choice. Rebuild the recipe on all targets if the selected RPM changes on any target. |
+| A recipe names a specific stream, such as `openssl3-devel` | Keep that stream when another provider of `openssl-devel` appears. Other rebuild rules still apply. |
+| Only a runtime alternative appears, or a provider adds a capability that no build requests | No extra builds for that change alone. |
 | A capability version changes from 1 to 2 | Keep consumers requiring `>= 1`. Rebuild those requiring `= 1` or `< 2`. If RPM cannot establish compatibility, rebuild conservatively. |
 | A provider covered by `rebuild-policy.yaml` changes its fingerprint | Rebuild the listed recipes, or all other recipes for `["*"]`. Editing the list alone does not trigger a rebuild. |
 | A portable `rpmx(...)` build input changes | Rebuild its consumers even for a tool-only change. |
@@ -37,6 +39,26 @@ Apply every matching row. For example, changing `ar` in `binutils` builds
 `binutils`. If the same update changes a static library in a development
 subpackage, also rebuild recipes that installed that subpackage. If existing
 binaries need a mandatory hardening fix, declare the repair explicitly.
+
+### When a build follows a new stream
+
+Suppose a recipe requests `openssl-devel` and its last build used
+`openssl3-devel`. After the wave that adds `openssl4-devel`, the planner
+runs `rpmx inputs` against the frozen repository. If the resolver selects
+`openssl4-devel`, the planner schedules the recipe and records both names
+and the architecture in the rebuild reason. If the resolver keeps
+`openssl3-devel`, the recipe stays in place.
+
+The resolver applies version constraints, exclusions and conflicts. A higher
+version alone does not guarantee a switch. To keep an incompatible application
+on OpenSSL 3, request `openssl3-devel` in its build requirements.
+
+The planner checks direct requirements from the recipe, profile, sysroot and
+mandatory build tests. It compares the matching Eternal RPM names across the
+locked roots. An indirect dependency alone does not trigger a stream switch.
+The usual ABI, incorporated input and repair rules still apply.
+
+### Checkpoints and diagnostics
 
 **A fresh transaction does not imply a full rebuild.** Changes to shared
 profiles, defaults, the builder pin, worker inputs or repair rules can make
