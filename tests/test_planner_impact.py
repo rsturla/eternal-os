@@ -262,6 +262,24 @@ class FinalCapabilities(unittest.TestCase):
 
 
 class ReleaseInventory(unittest.TestCase):
+    def test_installed_aliases_and_versioned_plugin_owners(self):
+        from eternal_build.evidence.elf import verify_inventory
+        lib = dict(target=['ELF64'], soname='libx.so.1.0', needed=[], imports=[], weak=[], required={},
+                   executable=False, exports={'run@API': 'FUNC'})
+        plugin = dict(lib, soname='', needed=['libx.so.1'], required={'run@API': 'libx.so.1'}, exports={})
+        links = [['/usr/lib64/libx.so.1', '', '0120777', 'current'],
+                 ['/usr/lib64/current', '', '0120777', '/usr/lib64/libx.so.1.0']]
+        records = [dict(name='lib', objects={'/usr/lib64/libx.so.1.0': lib}, payload=[]),
+                   dict(name='plugin', objects={'/plugin': plugin}, payload=links)]
+        verify_inventory('x86_64', records)
+        for target in ('missing', 'libx.so.1'):
+            links[1][-1] = target
+            with self.assertRaisesRegex(ValueError, 'missing library libx'):
+                verify_inventory('x86_64', records)
+        plugin.update(needed=[], required={'run@API': 'libx.so.1.0'})
+        with self.assertRaisesRegex(ValueError, 'undeclared libx'):
+            verify_inventory('x86_64', records)
+
     def test_final_inventory_checks_strong_imports_and_transitive_dependencies(self):
         from eternal_build.evidence.elf import verify_objects
         lib = dict(target=['ELF64'], soname='libx.so.1', needed=[], imports=[], weak=[], required={},
