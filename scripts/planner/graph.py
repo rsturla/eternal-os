@@ -135,6 +135,11 @@ def rebuild_reasons(state: Transaction, package: str, arch: str) -> set[str]:
     history = state.get('surfaces', {})
     key = (state['interfaces'] if build else state['baseline_interfaces']).get(package, {}).get(arch)
     records = history.get(key, {}) if key else {}
+    constraints = None
+    if records and all('clauses' in record for record in records.values()):
+        constraints = {name for record in records.values()
+                       for kind, name, flags, version in record['clauses']
+                       if kind == 'REQUIRE' and (version or int(flags) & 14)}
     consumers = None
     if records and all('objects' in record for record in records.values()):
         consumers = {f'{name}:{path}': obj for name, record in records.items()
@@ -150,7 +155,7 @@ def rebuild_reasons(state: Transaction, package: str, arch: str) -> set[str]:
         if locked is None or before is None or after is None or package in policy or '*' in policy:
             reasons.add(f'{provider} changed build inputs on {arch}')
             continue
-        changes = affected_inputs(before, after, set(locked.get(provider, [])), runtime, consumers)
+        changes = affected_inputs(before, after, set(locked.get(provider, [])), runtime, consumers, constraints)
         reasons.update(f'{provider} changed {change} on {arch}' for change in changes)
     return reasons
 

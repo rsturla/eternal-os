@@ -56,6 +56,21 @@ class InterfaceTests(unittest.TestCase):
                 del record['exports']
             self.assertNotEqual(surfaces([old])['x']['abi'], surfaces([new])['x']['abi'])
 
+    def test_added_capability_and_unconstrained_version_do_not_break_consumers(self):
+        from planner.impact import contract_changed
+        record = rpm('x', '/usr/lib64/libx.so.1', 'code', 'abi')
+        old = surfaces([record])['x']
+        record['provides'].append('libx.so.1(API_2)')
+        record['contract'].append(['PROVIDE', 'libx.so.1(API_2)', '0', ''])
+        new = surfaces([record])['x']
+        self.assertFalse(contract_changed(old, new, None))
+        self.assertTrue(contract_changed(new, old, set()))
+        record['contract'][0] = ['PROVIDE', 'x', '8', '2']
+        updated = surfaces([record])['x']
+        self.assertFalse(contract_changed(old, updated, set()))
+        self.assertTrue(contract_changed(old, updated, {'x'}))
+        self.assertTrue(contract_changed(old, updated, None))
+
     def test_policy_includes_documentation_in_full_digest(self):
         old, new = [rpm('x', '/usr/share/doc/x/manual', v) for v in ('a', 'b')]
         self.assertEqual(surfaces([old]), surfaces([new]))

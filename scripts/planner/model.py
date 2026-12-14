@@ -25,6 +25,7 @@ class Surface(TypedDict):
     arch: str
     provides: list[str]
     contract: str
+    clauses: NotRequired[list[list[str]]]
     abi: str
     incorporated: str
     tools: str

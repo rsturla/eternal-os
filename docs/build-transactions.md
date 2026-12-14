@@ -70,9 +70,17 @@ with the current snapshot, even if the provider reverted to its published state.
   libraries (`lib*.so` and `lib*.so.*` directly under `/lib`, `/lib64`,
   `/usr/lib` or `/usr/lib64`), GNU readelf supplies the ELF class, byte order,
   machine, flags, SONAME, exported symbols and versions, binding, visibility,
-  symbol type and data sizes. Changes to function bodies
-  alone do not trigger this rule. This cannot prove C or C++ type compatibility.
-  Missing or ambiguous ELF evidence falls back to file content.
+  symbol type, data sizes and ordered library dependencies. An implementation
+  change or an additional export alone leaves consumers in place. When a
+  symbol disappears under the same SONAME, use the consumer's versioned
+  imports to select its users. Ambiguous bindings, dynamic lookup and
+  incomplete evidence widen selection. Before acceptance, check known
+  imports against the final library set, including indexed retained binaries.
+  This cannot prove C or C++ type compatibility.
+- An added RPM capability alone preserves existing consumers. If a capability
+  version changes, keep unconstrained consumers when their full requirement
+  records are available. Version constraints and missing history trigger
+  conservative rebuilds.
 - Headers, static libraries, linker scripts and startup objects can become part
   of the output. Changes trigger a rebuild when their binary RPM was locked.
 - Routine updates to compilers, generators and interpreters apply to future
