@@ -131,8 +131,11 @@ The adapter downloads the precise artifact generations the planner selected,
 checks archive hashes, and reports the aggregate commit status. It refuses to
 continue after the source branch moves. A new PR commit starts a new transaction.
 
-On a PR update, the adapter looks for a settled candidate snapshot from the
-previous commit. A new PR can reuse a settled snapshot whose tree exactly matches
+On a PR update, the adapter checks the previous commit's completed CI runs.
+It can recover a completed wave from an interrupted run of the same PR when
+the wave number, producing run, source and candidate pool agree. Pending
+recipes return to readiness checks. A moved published generation prevents
+automatic reuse. A new PR can reuse a settled snapshot whose tree exactly matches
 its merged main base. The adapter discovers that snapshot through the merged PR. A manual start can select a completed build with `reuse_run`.
 The shared `build-transaction.py reuse` operation verifies the old commit/tree,
 baseline metadata, binary inventories and checksums. It compares tracked recipe,
@@ -147,8 +150,8 @@ The planner uses transaction schema 2 for build-input fingerprints. Automatic
 reuse skips older snapshots. An explicit attempt to reuse an old snapshot fails
 before dispatch.
 
-Reused transactions keep their artifact generation numbers and receive a fresh
-32-wave budget. Every package runs acceptance against the new sealed repository
+Reused transactions keep their artifact generation numbers. Retrying unfinished
+work with unchanged inputs preserves the original 32-wave limit. Every package runs acceptance against the new sealed repository
 on the new commit. Earlier acceptance results cannot satisfy that gate. Changes
 to rebuild policy or provenance requirements require a fresh start. The local
 adapter can use the same reuse operation with local snapshot and artifact paths.

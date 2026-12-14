@@ -169,8 +169,10 @@ def reuse(args: argparse.Namespace) -> None:
     state = load_state(args.previous)
     if state.get('schema') != 2:
         raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
-    if state['pending'] or not state['builds']:
-        raise ValueError('reuse needs a settled build transaction')
+    if not state['builds'] or any(not 0 <= build['wave'] < state['wave'] for build in state['builds'].values()):
+        raise ValueError('reuse needs a completed wave')
+    if state['pending'] and (state.get('repositories') or not set(state['pending']) <= state.get('reasons', {}).keys()):
+        raise ValueError('inconsistent pending wave checkpoint')
     old_tree = capture('git', '-C', ROOT, 'rev-parse', state['commit'] + '^{tree}').strip()
     if old_tree != state['tree']:
         raise ValueError('reused source tree differs from its commit')
@@ -192,19 +194,28 @@ def reuse(args: argparse.Namespace) -> None:
             directory = binary_directory(args.artifacts, package, arch, build['wave'])
             record = checked_binaries(directory, package, arch)
             expected = {rpm['file']: rpm['sha256'] for rpm in build['targets'][arch]['rpms']}
+            target = build['targets'][arch]
+            if (record.get('view') != build['view'] or record.get('consumed') != target['consumed']
+                    or record.get('locked') != target.get('locked')):
+                raise ValueError(f'reused input evidence differs from transaction: {package}/{arch}')
             if record['binaries'] != expected:
                 raise ValueError(f'reused candidate differs from transaction: {package}/{arch}')
+    retry = set(state.get('invalidated', [])) | set(state['pending'])
     state['reused_from'] = {'commit': state['commit'], 'tree': old_tree,
-                          'packages': sorted(set(state['builds']) - set(changed))}
+                          'packages': sorted(set(state['builds']) - set(changed) - retry)}
     state['commit'] = args.commit
     state['tree'] = tree
     state['catalog'] = recipes
-    state['invalidated'] = changed
-    state['wave_start'] = state['wave']
-    state['repairs'] = []
+    state['invalidated'] = sorted(set(changed) | retry)
+    if not state['pending'] or changed:
+        state['wave_start'] = state['wave']
+    elif state['wave'] - state.get('wave_start', 0) >= 32:
+        raise ValueError('checkpoint exhausted the rebuild wave limit')
+    if not state['pending']:
+        state['repairs'] = []
     state['build_release'] = max(args.build_release, state['build_release'] + state['wave'] + 1)
     state.pop('repositories', None)
-    state['requested'] = sorted(set(state['requested']) | (recipes.keys() - state['builds'].keys()))
+    state['requested'] = sorted(set(state['requested']) | set(changed))
     state['reasons'] = next_packages(state)
     shutil.copytree(args.previous.parent / 'baseline', args.state.parent / 'baseline')
     state['pending'] = select_wave(state, args, set(state['reasons']))
