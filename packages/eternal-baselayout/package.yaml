@@ -1,9 +1,4 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
-#
-# The directory layout Eternal owns today. The bootstrap `filesystem` package
-# still owns the FHS directories, so this package only claims Eternal-specific
-# paths. When the distribution self-hosts, the recipes that replace `filesystem`
-# take over /etc, /usr, /var and the rest, and this package grows with them.
 schema: 2
 
 package:
@@ -11,12 +6,11 @@ package:
   # CI appends +build<Unix timestamp> to rebuilt rolling packages; the counter
   # is supplied at build time and is not part of the recipe or lock.
   version: "1"
-  release: 1
-  summary: Eternal Linux base directory layout
+  release: 2
+  summary: Eternal Linux base directories and network configuration
   description: |
-    Eternal-specific directories and the baselayout marker file. Kept separate
-    from the bootstrap filesystem package until Eternal owns the full FHS
-    layout.
+    Eternal-specific directories, loopback host names and common service
+    and protocol names. The filesystem package owns the FHS directories.
   license: MIT
   upstream: https://github.com/rsturla/eternal-os
 
@@ -29,6 +23,7 @@ build:
   pipeline:
     - runs: |
         install -d -m 0755 "$STAGE/etc/eternal"
+        install -m 0644 hosts services protocols "$STAGE/etc/"
         install -d -m 0755 "$STAGE/usr/lib/eternal"
         install -d -m 0755 "$STAGE/usr/share/eternal"
         install -d -m 0755 "$STAGE/var/lib/eternal"
@@ -41,11 +36,19 @@ build:
 
 outputs:
   - name: eternal-baselayout
-    summary: Eternal Linux base directory layout
+    summary: Eternal Linux base directories and network configuration
     arch: noarch
     files:
       license:
         - /usr/share/licenses/eternal-baselayout/LICENSE
+      config:
+        - /etc/hosts
+        - /etc/services
+        - /etc/protocols
+      noreplace:
+        - /etc/hosts
+        - /etc/services
+        - /etc/protocols
       directories:
         - path: /etc/eternal
           mode: "0755"
@@ -77,3 +80,15 @@ tests:
       test -d "$TEST_PACKAGE_ROOT/var/lib/eternal"
       test -d "$TEST_PACKAGE_ROOT/var/log/eternal"
       test -f "$TEST_PACKAGE_ROOT/usr/lib/eternal/baselayout"
+  - name: local-resolution
+    packages: [python-3.15]
+    script: |
+      python3.15 - <<'PY'
+      import socket
+      for family, address in [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")]:
+          results = socket.getaddrinfo("localhost", "https", family, socket.SOCK_STREAM)
+          assert {entry[4][:2] for entry in results} == {(address, 443)}, results
+      assert socket.getservbyname("domain", "udp") == 53
+      assert socket.getprotobyname("tcp") == socket.IPPROTO_TCP
+      assert socket.getprotobyname("udp") == socket.IPPROTO_UDP
+      PY
