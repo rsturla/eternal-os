@@ -278,3 +278,13 @@ Unsatisfied dependencies defer a recipe. Network, authentication, invalid recipe
 and other resolution failures stop planning. If packages remain but none can
 resolve, the planner reports blocked providers and target diagnostics. Supply a
 compatible seed or an explicit bootstrap stage to break such a cycle.
+
+### Clean bootstrap entry point
+
+After verifying the local ladder, run `python3 scripts/build-waves.py --empty-baseline --plan-only`
+to resolve the first downstream wave. Omit `--plan-only` to build through the native pass.
+This mode uses the same bounded probes and decision partition as a rolling transaction.
+It starts from the captured seed and verified ladder outputs, exposes completed outputs
+only to subsequent waves, then drops the seed and rebuilds all production recipes.
+A stall leaves the missing capabilities and solver diagnostics in `wave.json`.
+This local mode has no published baseline, release destination or publication step.

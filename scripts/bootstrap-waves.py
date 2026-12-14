@@ -20,12 +20,7 @@ transaction = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(transaction)
 
 
-def candidates(targets, waiting, available):
-    """Return possible builds and definite blockers. rpmx checks versions and conflicts."""
-    missing = {name: sorted(set(targets[name]['build_requires']) - available)
-               for name in sorted(waiting)}
-    return ([name for name, needs in missing.items() if not needs],
-            {name: needs for name, needs in missing.items() if needs})
+from planner.graph import bootstrap_candidates as candidates
 
 
 def provides(paths):
@@ -78,11 +73,9 @@ def freeze(directory, built, seed):
 def wave(arch, directory, profile, targets, waiting, built, seed, cache, plan_only):
     repository = directory / 'repository'
     allowed = freeze(repository, built, seed)
-    profiles = {}
-    possible, blocked = candidates(targets, waiting, provides(sorted(repository.glob('*.rpm'))))
-    decision = {'arch': arch, 'candidates': possible, 'missing': blocked, 'ready': [], 'unresolved': {}}
-    transaction.write(directory / 'wave.json', decision)
-    for name in possible:
+    available = provides(sorted(repository.glob('*.rpm')))
+
+    def probe(name, arch):
         recipe = ROOT / 'packages' / name / 'package.yaml'
         evidence = directory / 'inputs' / name
         evidence.mkdir(parents=True)
@@ -92,15 +85,13 @@ def wave(arch, directory, profile, targets, waiting, built, seed, cache, plan_on
         # rpmx applies patches in the source root before the first pipeline step.
         if yaml.safe_load(recipe.read_text()).get('patches') and 'patch' not in selected['packages']['install']:
             selected['packages']['install'].append('patch')
-        profiles[name] = evidence / 'profile.yaml'
-        profiles[name].write_text(yaml.safe_dump(selected, sort_keys=False))
-        failure = transaction.recipe_inputs.resolve_profile(
-            ladder.RPMX, recipe, arch, profiles[name], cache, evidence)
-        if failure:
-            decision['unresolved'][name] = failure
-        else:
-            decision['ready'].append(name)
-        transaction.write(directory / 'wave.json', decision)
+        path = evidence / 'profile.yaml'
+        path.write_text(yaml.safe_dump(selected, sort_keys=False))
+        return transaction.recipe_inputs.resolve_profile(
+            ladder.RPMX, recipe, arch, path, cache, evidence)
+
+    decision = transaction.bootstrap_wave(arch, targets, waiting, available, probe)
+    transaction.write(directory / 'wave.json', decision)
     ready = decision['ready']
     print(f'{directory.name}: {len(ready)} ready, {len(waiting) - len(ready)} blocked', flush=True)
     if plan_only or not ready:
@@ -109,7 +100,7 @@ def wave(arch, directory, profile, targets, waiting, built, seed, cache, plan_on
     for name in ready:
         output = directory / 'builds' / name
         subprocess.run([ladder.RPMX, 'build', ROOT / 'packages' / name / 'package.yaml',
-                        '--profile', profiles[name], '--arch', arch, '--cache', cache,
+                        '--profile', directory / 'inputs' / name / 'profile.yaml', '--arch', arch, '--cache', cache,
                         '--output', output], check=True)
         binaries, _ = ladder.verify(output, arch, allowed)
         completed[name] = [output / arch / filename for filename in binaries]
@@ -117,10 +108,10 @@ def wave(arch, directory, profile, targets, waiting, built, seed, cache, plan_on
     return set(completed)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plan-only', action='store_true', help='resolve the first wave without building it')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     arch = platform.machine()
     run = ladder.BASE / '.work/rhel-build' / arch
     built, seed, production = initial_outputs(run, arch)
