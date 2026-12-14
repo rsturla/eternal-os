@@ -365,6 +365,9 @@ class RebuildClosure(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
 
 
+REPO = TX.repository
+
+
 class FrozenView(unittest.TestCase):
     def state(self):
         state = fixture()
@@ -376,18 +379,18 @@ class FrozenView(unittest.TestCase):
 
     def test_snapshot_key_tracks_release_recipe_and_same_version_replacements(self):
         state = self.state()
-        initial = TX.snapshot_key(state)
+        initial = REPO.snapshot_key(state)
         for key, value in [('tree', 'other'), ('build_release', 11), ('wave', 1), ('arches', ['aarch64'])]:
-            self.assertNotEqual(initial, TX.snapshot_key(state | {key: value}))
+            self.assertNotEqual(initial, REPO.snapshot_key(state | {key: value}))
         state['catalog']['x']['hash'] = 'other'
-        self.assertNotEqual(initial, TX.snapshot_key(state))
+        self.assertNotEqual(initial, REPO.snapshot_key(state))
         state = self.state()
         state['baseline']['x86_64'][0]['checksum'] = 'fresh'
-        self.assertNotEqual(initial, TX.snapshot_key(state))
+        self.assertNotEqual(initial, REPO.snapshot_key(state))
         state['builds']['x'] = {'targets': {'x86_64': {'rpms': [{'file': 'make.rpm', 'sha256': 'a'}]}}}
-        old = TX.snapshot_key(state)
+        old = REPO.snapshot_key(state)
         state['builds']['x']['targets']['x86_64']['rpms'][0]['sha256'] = 'b'
-        self.assertNotEqual(old, TX.snapshot_key(state))
+        self.assertNotEqual(old, REPO.snapshot_key(state))
 
     def test_snapshot_is_atomic_shared_and_checked_on_reuse(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -398,16 +401,16 @@ class FrozenView(unittest.TestCase):
                 args.output.mkdir(parents=True)
                 (args.output / 'metadata').write_bytes(b'complete')
 
-            with patch.object(TX, 'view', side_effect=RuntimeError('failed')):
+            with patch.object(REPO, 'view', side_effect=RuntimeError('failed')):
                 with self.assertRaises(RuntimeError):
-                    TX.frozen_view(*args)
-            with patch.object(TX, 'view', side_effect=assemble) as view:
-                path = TX.frozen_view(*args)
-                self.assertEqual(TX.frozen_view(*args), path)
+                    REPO.frozen_view(*args)
+            with patch.object(REPO, 'view', side_effect=assemble) as view:
+                path = REPO.frozen_view(*args)
+                self.assertEqual(REPO.frozen_view(*args), path)
                 view.assert_called_once()
                 (path / 'metadata').write_bytes(b'tampered')
                 with self.assertRaisesRegex(ValueError, 'contents changed'):
-                    TX.frozen_view(*args)
+                    REPO.frozen_view(*args)
 
 
 class RepositoryMetadata(unittest.TestCase):
@@ -421,15 +424,15 @@ class RepositoryMetadata(unittest.TestCase):
         body = b'verified published RPM'
         entry = {'url': 'https://example.invalid/package.rpm',
                  'checksum': 'sha256:' + hashlib.sha256(body).hexdigest()}
-        reset = TX.urllib.error.URLError(ConnectionResetError('connection reset by peer'))
-        unavailable = TX.urllib.error.HTTPError(entry['url'], 503, 'unavailable', {}, None)
+        reset = REPO.urllib.error.URLError(ConnectionResetError('connection reset by peer'))
+        unavailable = REPO.urllib.error.HTTPError(entry['url'], 503, 'unavailable', {}, None)
         with tempfile.TemporaryDirectory() as temporary, \
-                patch.object(TX, 'open_url', side_effect=[reset, unavailable, self.response(body)]) as request, \
-                patch.object(TX.time, 'sleep') as sleep:
+                patch.object(REPO, 'open_url', side_effect=[reset, unavailable, self.response(body)]) as request, \
+                patch.object(REPO.time, 'sleep') as sleep:
             directory = Path(temporary)
-            result = TX.baseline_rpm(entry, directory)
+            result = REPO.baseline_rpm(entry, directory)
             self.assertEqual(result.read_bytes(), body)
-            self.assertEqual(TX.baseline_rpm(entry, directory), result)
+            self.assertEqual(REPO.baseline_rpm(entry, directory), result)
             self.assertEqual(list(directory.iterdir()), [result])
         self.assertEqual(request.call_count, 3)
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [15, 45])
@@ -458,8 +461,8 @@ class RepositoryMetadata(unittest.TestCase):
             try:
                 entry = {'url': f'http://127.0.0.1:{server.server_port}/package.rpm',
                          'checksum': 'sha256:' + hashlib.sha256(body).hexdigest()}
-                with patch.object(TX.time, 'sleep') as sleep:
-                    self.assertEqual(TX.baseline_rpm(entry, directory), destination)
+                with patch.object(REPO.time, 'sleep') as sleep:
+                    self.assertEqual(REPO.baseline_rpm(entry, directory), destination)
                 self.assertEqual(attempts, [False, False])
                 self.assertEqual(destination.read_bytes(), body)
                 self.assertEqual(list(directory.iterdir()), [destination])
@@ -471,15 +474,15 @@ class RepositoryMetadata(unittest.TestCase):
 
     def test_repository_retry_limit_and_permanent_http_failures(self):
         url = 'https://example.invalid/state.json'
-        reset = TX.urllib.error.URLError(ConnectionResetError('connection reset by peer'))
+        reset = REPO.urllib.error.URLError(ConnectionResetError('connection reset by peer'))
         for error, attempts in [(reset, 3),
-                                (TX.urllib.error.HTTPError(url, 404, 'not found', {}, None), 1),
-                                (TX.urllib.error.HTTPError(url, 403, 'forbidden', {}, None), 1),
-                                (TX.urllib.error.URLError('unknown failure'), 1)]:
-            with self.subTest(error=error), patch.object(TX, 'open_url', side_effect=error) as request, \
-                    patch.object(TX.time, 'sleep') as sleep:
+                                (REPO.urllib.error.HTTPError(url, 404, 'not found', {}, None), 1),
+                                (REPO.urllib.error.HTTPError(url, 403, 'forbidden', {}, None), 1),
+                                (REPO.urllib.error.URLError('unknown failure'), 1)]:
+            with self.subTest(error=error), patch.object(REPO, 'open_url', side_effect=error) as request, \
+                    patch.object(REPO.time, 'sleep') as sleep:
                 with self.assertRaises(type(error)):
-                    TX.read_remote(url, json.load)
+                    REPO.read_remote(url, json.load)
                 self.assertEqual(request.call_count, attempts)
                 self.assertEqual(sleep.call_count, attempts - 1)
 
@@ -488,25 +491,25 @@ class RepositoryMetadata(unittest.TestCase):
                  'checksum': 'sha256:' + hashlib.sha256(b'expected bytes').hexdigest()}
         for disk_error in [False, True]:
             with self.subTest(disk_error=disk_error), tempfile.TemporaryDirectory() as temporary, \
-                    patch.object(TX, 'open_url', return_value=self.response(b'other bytes')) as request, \
-                    patch.object(TX.time, 'sleep') as sleep:
+                    patch.object(REPO, 'open_url', return_value=self.response(b'other bytes')) as request, \
+                    patch.object(REPO.time, 'sleep') as sleep:
                 directory = Path(temporary)
                 if disk_error:
-                    with patch.object(TX.shutil, 'copyfileobj', side_effect=OSError(errno.ENOSPC, 'disk full')):
+                    with patch.object(REPO.shutil, 'copyfileobj', side_effect=OSError(errno.ENOSPC, 'disk full')):
                         with self.assertRaises(OSError):
-                            TX.baseline_rpm(entry, directory)
+                            REPO.baseline_rpm(entry, directory)
                 else:
                     with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
-                        TX.baseline_rpm(entry, directory)
+                        REPO.baseline_rpm(entry, directory)
                 self.assertEqual(list(directory.iterdir()), [])
                 request.assert_called_once()
                 sleep.assert_not_called()
 
     def test_published_json_read_recovers_after_a_connection_reset(self):
-        reset = TX.urllib.error.URLError(ConnectionResetError('connection reset by peer'))
-        with patch.object(TX, 'open_url', side_effect=[reset, self.response(b'{"hashes": {}}')]), \
-                patch.object(TX.time, 'sleep') as sleep:
-            self.assertEqual(TX.read_remote('https://example.invalid/state.json', json.load), {'hashes': {}})
+        reset = REPO.urllib.error.URLError(ConnectionResetError('connection reset by peer'))
+        with patch.object(REPO, 'open_url', side_effect=[reset, self.response(b'{"hashes": {}}')]), \
+                patch.object(REPO.time, 'sleep') as sleep:
+            self.assertEqual(REPO.read_remote('https://example.invalid/state.json', json.load), {'hashes': {}})
         sleep.assert_called_once_with(15)
 
     def test_file_baseline_with_a_plus_in_its_release_is_copied_into_the_snapshot(self):
@@ -515,7 +518,7 @@ class RepositoryMetadata(unittest.TestCase):
             source = root / 'published/x-1-1+build1.rpm'
             source.parent.mkdir()
             source.write_bytes(b'baseline RPM bytes')
-            checksum = TX.digest(source)
+            checksum = REPO.digest(source)
             repository = root / 'snapshot'
             (repository / 'repodata').mkdir(parents=True)
             (repository / 'repodata/repomd.xml').write_text('<repomd><data type="primary"><location href="repodata/primary.xml"/></data></repomd>')
@@ -527,15 +530,15 @@ class RepositoryMetadata(unittest.TestCase):
             def modify(*arguments):
                 self.assertIn('xmlns="http://linux.duke.edu/metadata/common"', Path(arguments[-2]).read_text())
                 self.assertNotIn('ns0:', Path(arguments[-2]).read_text())
-                rewritten.append(TX.ET.parse(arguments[-2]).find('{*}package/{*}location').attrib)
-            with patch.object(TX, 'run', side_effect=modify):
-                TX.localise_repository(repository)
+                rewritten.append(REPO.ET.parse(arguments[-2]).find('{*}package/{*}location').attrib)
+            with patch.object(REPO, 'run', side_effect=modify):
+                REPO.localise_repository(repository)
             self.assertEqual(rewritten, [{'href': checksum + '.rpm'}])
             self.assertEqual((repository / (checksum + '.rpm')).read_bytes(), source.read_bytes())
 
     def test_repository_downloads_identify_the_builder_instead_of_the_blocked_python_agent(self):
-        with patch.object(TX.urllib.request, 'urlopen') as open_url:
-            TX.open_url('https://example.invalid/package.rpm')
+        with patch.object(REPO.urllib.request, 'urlopen') as open_url:
+            REPO.open_url('https://example.invalid/package.rpm')
         request = open_url.call_args.args[0]
         self.assertEqual(request.get_header('User-agent'), 'eternal-package-builder/1')
         self.assertEqual(open_url.call_args.kwargs['timeout'], 120)
@@ -551,7 +554,7 @@ class RepositoryMetadata(unittest.TestCase):
               <format><sourcerpm>x-stream-1-1.src.rpm</sourcerpm>
               <provides><entry name="libx.so.1()(64bit)"/></provides><requires/></format>
               </package></metadata>''')
-            record, = TX.baseline_packages(repository)
+            record, = REPO.baseline_packages(repository)
             self.assertEqual(record['source'], 'x-stream')
             self.assertEqual(record['url'], 'https://example.org/rolling/x86_64/libx.rpm')
             self.assertEqual(record['checksum'], 'sha256:abc')

@@ -56,7 +56,10 @@ class BuildSelectionTest(unittest.TestCase):
         spec.loader.exec_module(policy)
         all_names = ['consumer', 'eternal-release', 'glibc-2.44']
         for path, selection, invalidated in [
+                ('scripts/build-transaction.py', [], []),
+                ('scripts/planner/readiness.py', [], []),
                 ('scripts/planner/graph.py', [], []),
+                ('scripts/planner/repository.py', all_names, all_names),
                 ('scripts/planner/model.py', [], []),
                 ('scripts/transaction-artifacts.py', [], []),
                 ('scripts/planner/fingerprints.py', all_names, all_names),

@@ -133,11 +133,12 @@ The package cache key includes `.cache-generation`; bump that file to force
 every package through a rebuild. This is how the whole repository is moved to
 a new release-counter format without touching individual recipes.
 
-`scripts/affected.sh` selects directly changed packages. A profile, build
-script or `rpmx-defaults.yaml` change selects every package. A
-`.rpmx-revision` change selects the `eternal-release` canary. Regular builds
-consume published RPMs and do not build other changed recipes first; the
-bootstrap ladder and Python bootstrap helper manage their own build order.
+`scripts/planner/inputs.py` defines the rules shared by PR selection, package
+hashes and candidate reuse. Recipe and context changes affect their owner.
+Profiles, compiler policy, defaults, RPM production helpers and unknown scripts
+affect every package. Scheduling, transport and publication changes leave RPM
+inputs unchanged. A builder revision alone selects the `eternal-release` canary
+on PRs and invalidates all package hashes and reusable candidates.
 
 CI uses the same hash as a cache key. The release matrix still covers every
 package so the published repository is complete, but unchanged packages are
