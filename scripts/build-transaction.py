@@ -31,6 +31,7 @@ if str(ROOT / 'scripts') not in sys.path:
 
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
 from planner.inputs import tree_inputs
+from planner.readiness import resolve_targets
 from planner.graph import (
     ARCHES, architectures, build_dependencies, decide_wave, dependencies, eligible_packages, next_packages,
     planned_provides, previous_inputs, published_inputs, ready_packages,
@@ -408,21 +409,25 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
     state['blocked'] = {}
     if not waiting:
         return []
-    results = {}
     artifacts = getattr(args, 'artifacts', Path('.work/candidates'))
     cache = getattr(args, 'cache', Path(os.environ.get('RPMX_CACHE', Path.home() / '.cache/rpmx/cas')))
     with tempfile.TemporaryDirectory(prefix='eternal-readiness-') as temporary:
         repository = Path(temporary) / 'repository'
         view(argparse.Namespace(state=args.state, artifacts=artifacts, output=repository), state=state)
-        for package in eligible:
-            for arch in architectures(state):
-                evidence = args.state.parent / 'readiness' / f'wave-{state["wave"]}' / package / arch
-                if evidence.exists():
-                    shutil.rmtree(evidence)
-                print(f'Checking inputs for {package}/{arch}', file=sys.stderr, flush=True)
-                results[package, arch] = recipe_inputs.resolve(RPMX, ROOT / 'packages' / package / 'package.yaml',
-                    arch, repository.resolve().as_uri(), cache, evidence,
-                    state['build_release'] + state['wave'])
+        snapshot = repository.resolve().as_uri()
+        release = state['build_release'] + state['wave']
+        directory = args.state.parent / 'readiness' / f'wave-{state["wave"]}'
+
+        def probe(package: str, arch: str):
+            evidence = directory / package / arch
+            if evidence.exists():
+                shutil.rmtree(evidence)
+            print(f'Checking inputs for {package}/{arch}', file=sys.stderr, flush=True)
+            return recipe_inputs.resolve(RPMX, ROOT / 'packages' / package / 'package.yaml',
+                                         arch, snapshot, cache, evidence, release)
+
+        workers = int(os.environ.get('ETERNAL_RESOLVE_WORKERS', '8'))
+        results = resolve_targets(eligible, architectures(state), probe, workers)
     ready, state['blocked'] = decide_wave(state, eligible, results)
     if not ready:
         details = json.dumps(state['blocked'], sort_keys=True, indent=2)
