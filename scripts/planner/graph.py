@@ -144,9 +144,7 @@ def rebuild_reasons(state: Transaction, package: str, arch: str) -> set[str]:
         if locked is None or before is None or after is None or package in policy or '*' in policy:
             reasons.add(f'{provider} changed build inputs on {arch}')
             continue
-        rules = [rule for rule in state.get('future_tools', [])
-                 if rule['provider'] == provider and rule['arch'] == arch]
-        changes = affected_inputs(before, after, set(locked.get(provider, [])), runtime, rules)
+        changes = affected_inputs(before, after, set(locked.get(provider, [])), runtime)
         reasons.update(f'{provider} changed {change} on {arch}' for change in changes)
     return reasons
 

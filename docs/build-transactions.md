@@ -75,51 +75,17 @@ with the current snapshot, even if the provider reverted to its published state.
   Missing or ambiguous ELF evidence falls back to file content.
 - Headers, static libraries, linker scripts and startup objects can become part
   of the output. Changes trigger a rebuild when their binary RPM was locked.
-- Compilers, generators, plugins and other data including pkg-config and CMake
-  files also use content comparisons for locked binaries. Locks show which
-  tools were available, without proving execution. An unused alternative
-  compiler or a sibling RPM outside the lock does not trigger this rule.
+- Routine updates to compilers, generators and interpreters apply to future
+  builds. A changed tool digest alone does not invalidate existing consumers.
+  Explicit relationships in `rebuild-policy.yaml`, portable provider changes
+  and provenance repairs still take precedence. A compiler correctness fix
+  that invalidates existing binaries needs an explicit repair requirement.
+  The planner cannot infer that requirement from changed executable bytes.
 
-Use explicit rebuild policy for providers requiring whole-source comparison,
-including system libraries whose implementation affects generated output.
 Ordinary packages exclude documentation, man pages, info pages and licenses.
 Explicit policy and portable providers include those files too. Receipts,
 SBOMs and local release changes on self-provides and exact sibling pins are
 excluded from comparison. Version floors still participate.
-
-### Tool changes for future builds
-
-A tool update can change the output of a future build while leaving already
-published packages valid. For example, deterministic archive timestamps can
-take effect the next time each package builds. A compiler correctness fix can
-require rebuilding existing packages immediately. Neither a matching SONAME
-nor an installed tool alone distinguishes those cases.
-
-The default is to rebuild consumers of a changed tool. To apply a reviewed
-change only to future builds, add a `$future-tools` list to
-`rebuild-policy.yaml`. Each entry names a source `provider`, binary `rpm`,
-`arch`, the exact `before` and `after` SHA-256 digests of its tool files and a
-`reason` explaining why existing packages remain valid. The transaction
-records the decision and its evidence. Use one direction per binary and
-architecture. Remove obsolete entries after rollout.
-
-To inspect a pair of native RPMs locally, run the following command.
-
-```sh
-python3 scripts/build-transaction.py compare-tools old.rpm new.rpm \
-  --reason 'Deterministic archive timestamps only affect future builds.'
-```
-
-It lists changed files on stderr and prints a proposed YAML block on stdout.
-Review the actual changes and check the source recipe name before adding the
-entry. The command never edits policy. It declines to propose a rule for mixed
-ABI, header or contract changes, added or removed files, or changed permissions.
-
-The rule suppresses only the tool-content reason for that transition. It
-cannot bypass missing locks, changed RPM contracts, ABI or incorporated code,
-explicit rebuild policy, portable provider repairs or final acceptance.
-A rollback or any other tool update uses the default. Changed policy requires
-a fresh transaction.
 
 A continuation dispatch starts the next wave. Each run has its own job time
 limits; there is no long-running job waiting for the entire transaction.
