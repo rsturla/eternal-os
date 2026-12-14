@@ -1,0 +1,28 @@
+name: Warm pinned rpmx binaries
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .rpmx-revision
+      - scripts/install-rpmx.sh
+      - .github/actions/setup-rpmx/action.yml
+      - .github/workflows/warm-rpmx.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-26.04, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rpmx
+        with:
+          host-tools: 'false'

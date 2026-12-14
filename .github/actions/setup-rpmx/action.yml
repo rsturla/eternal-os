@@ -2,6 +2,10 @@ name: Setup rpmx
 description: Install the pinned rpmx revision and the host tools it needs.
 
 inputs:
+  host-tools:
+    description: Install the RPM build and test environment as well as rpmx.
+    required: false
+    default: "true"
   artifact:
     description: >-
       Name of an uploaded rpmx artifact to unpack instead of building the
@@ -13,6 +17,7 @@ runs:
   using: composite
   steps:
     - name: Install host tools
+      if: inputs.host-tools == 'true'
       shell: bash
       run: |
         # Keep the runner's Ubuntu URIs, architecture, suites and signing keys.
@@ -27,30 +32,53 @@ runs:
         # which rootless podman needs for root resolution.
         sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
-    - name: Install Rust
+    # Cache entries are immutable. Read the newest matching build and
+    # publish a fresh entry only after a miss or failed verification.
+    - name: Identify compatible rpmx builds
+      id: cache
       if: inputs.artifact == ''
+      shell: bash
+      run: echo "prefix=rpmx-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.rpmx-revision', 'scripts/install-rpmx.sh', '.github/actions/setup-rpmx/action.yml') }}-" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the pinned rpmx executable
+      id: binary
+      if: inputs.artifact == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.local/share/rpmx/bin/rpmx
+          ~/.local/share/rpmx/binary.sha256
+        key: ${{ steps.cache.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ steps.cache.outputs.prefix }}
+
+    - name: Check the cached binary and revision
+      id: verify
+      if: inputs.artifact == '' && steps.binary.outputs.cache-matched-key != ''
+      shell: bash
+      run: |
+        root="$HOME/.local/share/rpmx"
+        if [[ -x "$root/bin/rpmx" ]] &&
+            sha256sum .rpmx-revision "$root/bin/rpmx" | cmp -s - "$root/binary.sha256" &&
+            "$root/bin/rpmx" --version; then
+          echo "valid=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::Invalid rpmx cache entry. Rebuilding the pinned revision."
+          rm -f "$root/bin/rpmx" "$root/binary.sha256"
+        fi
+
+    - name: Install Rust
+      if: inputs.artifact == '' && steps.verify.outputs.valid != 'true'
       uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       with:
         toolchain: stable
 
-    - name: Cache cargo and rpmx
-      if: inputs.artifact == ''
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          ~/.local/share/rpmx
-        key: rpmx-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.rpmx-revision') }}
-
     - name: Install rpmx
-      if: inputs.artifact == ''
+      if: inputs.artifact == '' && steps.verify.outputs.valid != 'true'
       shell: bash
       run: |
         root="$HOME/.local/share/rpmx"
-        if [ ! -x "$root/bin/rpmx" ]; then
-          ./scripts/install-rpmx.sh --root "$root"
-        fi
+        ./scripts/install-rpmx.sh --root "$root" --force
+        sha256sum .rpmx-revision "$root/bin/rpmx" > "$root/binary.sha256"
 
     - name: Download rpmx
       if: inputs.artifact != ''
@@ -69,4 +97,15 @@ runs:
 
     - name: Add rpmx to PATH
       shell: bash
-      run: echo "$HOME/.local/share/rpmx/bin" >> "$GITHUB_PATH"
+      run: |
+        "$HOME/.local/share/rpmx/bin/rpmx" --version
+        echo "$HOME/.local/share/rpmx/bin" >> "$GITHUB_PATH"
+
+    - name: Cache the verified rpmx build
+      if: inputs.artifact == '' && steps.verify.outputs.valid != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.local/share/rpmx/bin/rpmx
+          ~/.local/share/rpmx/binary.sha256
+        key: ${{ steps.binary.outputs.cache-primary-key }}
