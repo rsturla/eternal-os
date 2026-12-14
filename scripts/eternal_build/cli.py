@@ -112,6 +112,11 @@ def github_commands(parser):
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
         if name == 'sources':
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
+    command = commands.add_parser('preflight')
+    command.add_argument('--base', required=True)
+    command.add_argument('--published', required=True)
+    command.add_argument('--queue', action='store_true')
+    command.set_defaults(function=github.preflight)
     command = commands.add_parser('source-cache')
     command.add_argument('--recipe', type=Path, required=True)
     command.set_defaults(function=github.source_cache)
