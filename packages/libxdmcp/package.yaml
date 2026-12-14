@@ -1,0 +1,87 @@
+schema: 2
+
+package:
+  name: libxdmcp
+  version: "1.1.5"
+  release: 1
+  summary: X display manager control protocol library
+  license: MIT
+  upstream: https://gitlab.freedesktop.org/xorg/lib/libxdmcp
+
+sources:
+  # Upstream tag libXdmcp-1.1.5
+  - name: libxdmcp-1.1.5
+    kind: git
+    digest: sha512:746299d8710403f002841a56133cf1cac1e5375068aaa6349fcbc8dc5058771030532a91172d8237cd3ae4396c1a613068654b8718ee37ea0a07b4e7824bae4b
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/lib/libxdmcp.git
+        commit: 1192d3bc407348ff316bd3bffc791b3ac73f591b
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [pkgconf-devel, autoconf, automake, m4, libtool, perl, gcc, make, bash, coreutils, pkgconf, xorg-macros-devel]
+  sysroot: [xorgproto-devel]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args: [--disable-static]
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [libxdmcp, libxdmcp-devel]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep]
+      argv: [make, check]
+
+outputs:
+  - name: libxdmcp
+    summary: X display manager control protocol library
+    files:
+      license: [/usr/share/licenses/libxdmcp/COPYING]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libXdmcp.so.6")'
+
+  - name: libxdmcp-devel
+    summary: X display manager control protocol library development files
+    files:
+      include: ['@dev', /usr/share/licenses/libxdmcp-devel/COPYING]
+      license: [/usr/share/licenses/libxdmcp-devel/COPYING]
+    dependencies:
+      run:
+        - libxdmcp = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <X11/Xdmcp.h>
+          #include <stdlib.h>
+          int main(void) {
+              ARRAY8 a = {0};
+              if (!XdmcpAllocARRAY8(&a, 4)) return 1;
+              XdmcpDisposeARRAY8(&a);
+              return 0;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs xdmcp) -o /tmp/test
+          /tmp/test
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
