@@ -49,7 +49,7 @@ jobs:
         run: |
           args=(--commit "$TARGET_SHA")
           if [ -n "$CANDIDATE_RUN" ]; then args+=(--run "$CANDIDATE_RUN"); fi
-          python3 ./scripts/actions-build.py candidate "${args[@]}"
+          ./scripts/eternal-build github candidate "${args[@]}"
 
       - name: Download accepted candidate
         if: steps.candidate.outputs.skip != 'true'
@@ -90,7 +90,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/signing/rpmx.asc" ]; then
             args+=(--signing-key "$RUNNER_TEMP/signing/rpmx.asc")
           fi
-          python3 ./scripts/transaction-artifacts.py release "${args[@]}"
+          ./scripts/eternal-build publish "${args[@]}"
 
       - name: Publish repository
         if: steps.candidate.outputs.skip != 'true'

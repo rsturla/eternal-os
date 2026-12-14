@@ -55,7 +55,7 @@ jobs:
         run: |
           args=(--package "$PACKAGE" --output .work/prepared
             --transaction .work/transaction/state.json --candidates .work/candidates)
-          python3 ./scripts/package-artifacts.py prepare "${args[@]}"
+          ./scripts/eternal-build worker prepare "${args[@]}"
       - name: Upload shared source
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

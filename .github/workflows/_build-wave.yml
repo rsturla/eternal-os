@@ -43,7 +43,7 @@ jobs:
           run-id: ${{ inputs.snapshot_run }}
           github-token: ${{ github.token }}
       - id: plan
-        run: python3 ./scripts/actions-build.py describe
+        run: ./scripts/eternal-build github describe
 
   build:
     name: Build ${{ matrix.package }}
@@ -97,12 +97,12 @@ jobs:
         id: advance
         run: |
           args=(--state .work/transaction/state.json --artifacts .work/candidates)
-          python3 ./scripts/build-transaction.py advance "${args[@]}"
-          python3 ./scripts/actions-build.py record
-          python3 ./scripts/transaction-artifacts.py pool --state .work/transaction/state.json \
+          ./scripts/eternal-build advance "${args[@]}"
+          ./scripts/eternal-build github record
+          ./scripts/eternal-build candidate pool --state .work/transaction/state.json \
             --artifacts .work/candidates --output .work/pool
           if jq -e '.pending == []' .work/transaction/state.json >/dev/null; then
-            python3 ./scripts/build-transaction.py seal --state .work/transaction/state.json \
+            ./scripts/eternal-build seal --state .work/transaction/state.json \
               --artifacts .work/candidates --output .work/repository
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -124,7 +124,7 @@ jobs:
         if: hashFiles('.work/repository/**/repomd.xml') != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ./scripts/actions-build.py sources --artifacts .work/pool
+        run: ./scripts/eternal-build github sources --artifacts .work/pool
       - name: Upload sealed acceptance inputs
         if: hashFiles('.work/repository/**/repomd.xml') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -140,7 +140,7 @@ jobs:
       - name: Dispatch continuation
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ./scripts/actions-build.py dispatch
+        run: ./scripts/eternal-build github dispatch
 
   accept:
     name: Accept batch ${{ matrix.batch }} (${{ matrix.arch }})
@@ -181,7 +181,7 @@ jobs:
           merge-multiple: true
       - name: Export verified source and accepted artifacts
         run: |
-          python3 ./scripts/transaction-artifacts.py pack --state .work/acceptance/transaction/state.json \
+          ./scripts/eternal-build candidate pack --state .work/acceptance/transaction/state.json \
             --artifacts .work/acceptance/pool --output .work/release-candidate
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -194,7 +194,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ inputs.source_sha }}
-        run: python3 ./scripts/actions-build.py status --sha "$SOURCE_SHA" --result success
+        run: ./scripts/eternal-build github status --sha "$SOURCE_SHA" --result success
 
   failure:
     name: Report transaction failure
@@ -210,4 +210,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ inputs.source_sha }}
-        run: python3 ./scripts/actions-build.py status --sha "$SOURCE_SHA" --result failure
+        run: ./scripts/eternal-build github status --sha "$SOURCE_SHA" --result failure

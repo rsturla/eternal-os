@@ -41,7 +41,7 @@ jobs:
           TARGET_ARCH: ${{ inputs.arch }}
           PACKAGES: ${{ inputs.packages }}
         run: |
-          python3 ./scripts/package-artifacts.py accept-batch \
+          ./scripts/eternal-build worker accept-batch \
             --state .work/acceptance/transaction/state.json \
             --artifacts .work/acceptance/pool --packages "$PACKAGES" \
             --arch "$TARGET_ARCH" --repository .work/acceptance/repository --output out

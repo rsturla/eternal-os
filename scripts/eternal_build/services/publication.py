@@ -270,33 +270,3 @@ def prepare_release(args):
         from eternal_build.evidence.generation import publish
         publish(args.output, state['arches'], build_state, args.signing_key)
     artifacts.write_json(args.output / 'build-state.json', build_state)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(required=True)
-    collect_parser = commands.add_parser('collect')
-    collect_parser.add_argument('--states', type=Path, required=True)
-    collect_parser.set_defaults(function=collect)
-    stage_parser = commands.add_parser('stage')
-    stage_parser.add_argument('--state', type=Path, required=True)
-    stage_parser.add_argument('--artifacts', type=Path, required=True)
-    stage_parser.set_defaults(function=stage)
-    pack_parser = commands.add_parser('pack')
-    pack_parser.add_argument('--state', type=Path, required=True)
-    pack_parser.add_argument('--artifacts', type=Path, required=True)
-    pack_parser.set_defaults(function=pack)
-    pool_parser = commands.add_parser('pool')
-    pool_parser.add_argument('--state', type=Path, required=True)
-    pool_parser.add_argument('--artifacts', type=Path, required=True)
-    pool_parser.set_defaults(function=pool)
-    release_parser = commands.add_parser('release')
-    release_parser.add_argument('--candidate', type=Path, required=True)
-    release_parser.add_argument('--source-sha', required=True)
-    release_parser.add_argument('--base-url', required=True)
-    release_parser.add_argument('--signing-key', type=Path)
-    release_parser.set_defaults(function=prepare_release)
-    for command in (collect_parser, stage_parser, pack_parser, pool_parser, release_parser):
-        command.add_argument('--output', type=Path, required=True)
-    args = parser.parse_args()
-    args.function(args)

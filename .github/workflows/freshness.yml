@@ -42,4 +42,4 @@ jobs:
             fi
             args+=(--pr-number "${BASH_REMATCH[1]}")
           fi
-          python3 ./scripts/actions-build.py freshness "${args[@]}"
+          ./scripts/eternal-build github freshness "${args[@]}"

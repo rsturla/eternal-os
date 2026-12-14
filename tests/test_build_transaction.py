@@ -927,7 +927,7 @@ class OfflineReport(unittest.TestCase):
             before = path.read_bytes()
 
             def run(*args):
-                return json.loads(subprocess.check_output([sys.executable, ROOT / 'scripts/build-transaction.py', *args, '--state', path], cwd=tmp))
+                return json.loads(subprocess.check_output([sys.executable, ROOT / 'scripts/eternal-build', *args, '--state', path], cwd=tmp))
 
             plans = run('plan')['packages']
             self.assertEqual(plans, run('dry-run')['packages'])

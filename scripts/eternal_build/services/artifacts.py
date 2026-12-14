@@ -19,6 +19,7 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 
 from eternal_build.adapters import rpmx as recipe_inputs
+from eternal_build.adapters.repository import frozen_view
 from eternal_build.domain.requests import Acceptance, Prepare, Rebuild
 
 
@@ -140,7 +141,6 @@ def prepare(args: Prepare) -> None:
         if recipe_hash != transaction['catalog'][args.package]['hash']:
             raise ValueError('recipe inputs differ from the transaction snapshot')
         build_release = str(transaction['build_release'] + transaction['wave'])
-        from eternal_build.adapters.repository import frozen_view
         shutil.copy2(args.transaction, bundle / 'transaction.json')
         repository_path = frozen_view(transaction, args.transaction, args.candidates, args.cache,
                                       expected=transaction.get('snapshot'))
@@ -382,41 +382,3 @@ def verify(args):
         destination = sources / source['file']
         if original.resolve() != destination.resolve():
             shutil.copy2(original, destination)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    subparsers = parser.add_subparsers(dest='operation', required=True)
-    for name, function in [('prepare', prepare), ('rebuild', rebuild), ('accept', accept),
-                           ('accept-batch', accept_batch), ('verify', verify)]:
-        command = subparsers.add_parser(name)
-        command.set_defaults(function=function)
-        command.add_argument('--output', type=Path, required=True)
-        if name == 'prepare':
-            command.add_argument('--package', required=True)
-            command.add_argument('--build-release')
-            command.add_argument('--repository-snapshot')
-            command.add_argument('--transaction', type=Path)
-            command.add_argument('--candidates', type=Path)
-        elif name != 'accept-batch':
-            command.add_argument('--bundle', type=Path, required=True)
-        if name == 'rebuild':
-            command.add_argument('--arch', choices=['x86_64', 'aarch64'], required=True)
-            command.add_argument('--inputs', type=Path, required=True)
-            command.add_argument('--transaction', type=Path)
-        if name == 'accept':
-            command.add_argument('--arch', choices=['x86_64', 'aarch64'], required=True)
-            command.add_argument('--binaries', type=Path, required=True)
-            command.add_argument('--repository', type=Path, required=True)
-        if name == 'accept-batch':
-            command.add_argument('--state', type=Path, required=True)
-            command.add_argument('--artifacts', type=Path, required=True)
-            command.add_argument('--packages', type=json.loads, required=True, help='JSON array of source package names')
-            command.add_argument('--arch', choices=['x86_64', 'aarch64'], required=True)
-            command.add_argument('--repository', type=Path, required=True)
-        if name in ('prepare', 'rebuild'):
-            command.add_argument('--cache', type=Path, default=Path.home() / '.cache/rpmx/cas')
-            command.add_argument('--rpmx', default=os.environ.get('RPMX', 'rpmx'))
-            command.add_argument('--signing-key', type=Path)
-    args = parser.parse_args()
-    args.function(args)

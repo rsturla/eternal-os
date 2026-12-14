@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-from eternal_build.services.bootstrap import main
+import sys
+from eternal_build.cli import main
 
 if __name__ == '__main__':
-    main()
+    main(['bootstrap', *sys.argv[1:]])

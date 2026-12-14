@@ -5,7 +5,6 @@ package-artifacts.py. This adapter only moves their files, dispatches workers,
 and reports the transaction status on its source commit.
 """
 
-import argparse
 import hashlib
 import io
 import json
@@ -295,49 +294,3 @@ def dispatch(args):
     status(state['commit'], 'pending', f'RPM {"build" if state["pending"] else "acceptance"} wave {state["wave"]}',
            url=response['html_url'])
     print(response['html_url'])
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest='operation', required=True)
-    for name, function in [('restore', restore), ('init', initialise), ('describe', describe), ('sources', sources),
-                           ('record', record), ('dispatch', dispatch)]:
-        command = commands.add_parser(name)
-        command.add_argument('--transaction', type=Path, default=Path('.work/transaction'))
-        command.set_defaults(function=function)
-        if name == 'init':
-            command.add_argument('--ref', required=True)
-            command.add_argument('--pr-number', type=int)
-            command.add_argument('--previous-context', type=Path)
-        if name == 'restore':
-            command.add_argument('--run', type=int)
-            command.add_argument('--previous-sha')
-            command.add_argument('--published')
-            command.add_argument('--ref', required=True)
-            command.add_argument('--pr-number', type=int)
-            command.add_argument('--base', help='Allow a settled candidate with the exact merged base tree')
-            command.add_argument('--output', type=Path, default=Path('.work/previous'))
-            command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
-        if name == 'sources':
-            command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
-    command = commands.add_parser('candidate')
-    command.add_argument('--commit', required=True)
-    command.add_argument('--run', type=int)
-    command.add_argument('--pr-number', type=int)
-    command.set_defaults(function=candidate)
-    command = commands.add_parser('freshness')
-    command.add_argument('--commit', required=True)
-    command.add_argument('--base', required=True)
-    command.add_argument('--pr-number', type=int)
-    command.set_defaults(function=freshness, run=None)
-    command = commands.add_parser('import-pr')
-    command.add_argument('--number', type=int, required=True)
-    command.add_argument('--sha', required=True, help='Exact fork head SHA that a maintainer reviewed')
-    command.set_defaults(function=import_pr)
-    command = commands.add_parser('status')
-    command.add_argument('--sha', required=True)
-    command.add_argument('--result', choices=['success', 'failure'], required=True)
-    command.set_defaults(function=lambda args: status(args.sha, args.result,
-                         'RPM closure and acceptance passed' if args.result == 'success' else 'RPM transaction failed'))
-    args = parser.parse_args()
-    args.function(args)
