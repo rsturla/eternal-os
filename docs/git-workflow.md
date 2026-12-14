@@ -104,6 +104,19 @@ make: split development and documentation outputs
 dx: hash every graph member before selected closures
 ```
 
+## Pull request titles
+
+Use the same `scope: summary` form and 72-character limit for the title.
+For a single package, use its directory name. For related changes across
+packages, use the main package or a repository area such as `deps`. Start with a lowercase verb.
+The lint checks the initial letter and spacing. Reviewers check the wording.
+
+Run `./scripts/check-commits.sh --title "ci: validate rpm builds in the merge queue"`
+to check a title locally. Add `--base origin/main` to check its package scope. The `PR title` job runs on pushes and title edits.
+Editing the title alone does not restart the RPM build. The merge queue checks
+the current title at admission and immediately before reporting RPM success.
+A later edit can still occur between the final check and the merge.
+
 ## One package per commit
 
 Enforced for `packages/`: a commit may change files under at most one

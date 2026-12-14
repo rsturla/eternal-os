@@ -104,6 +104,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      pull-requests: read
       statuses: write
     uses: ./.github/workflows/_start-transaction.yml
     with:
@@ -119,6 +120,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      pull-requests: read
       statuses: write
     uses: ./.github/workflows/_build-wave.yml
     with:
