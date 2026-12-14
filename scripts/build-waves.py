@@ -82,7 +82,12 @@ def build(args, executor=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ['--empty-baseline']:
+        # An explicit bootstrap cannot inherit a published URL or release destination.
+        load('bootstrap-waves').main(sys.argv[2:])
+        return
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     epilog='Clean bootstrap: build-waves.py --empty-baseline [--plan-only]')
     parser.add_argument('--state', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)

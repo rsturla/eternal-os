@@ -57,6 +57,7 @@ class BuildSelectionTest(unittest.TestCase):
         all_names = ['consumer', 'eternal-release', 'glibc-2.44']
         for path, selection, invalidated in [
                 ('scripts/build-transaction.py', [], []),
+                ('scripts/bootstrap-waves.py', [], []),
                 ('scripts/planner/readiness.py', [], []),
                 ('scripts/planner/graph.py', [], []),
                 ('scripts/planner/repository.py', all_names, all_names),

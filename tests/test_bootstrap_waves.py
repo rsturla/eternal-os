@@ -89,3 +89,32 @@ class BootstrapWaves(unittest.TestCase):
             self.assertEqual(built, {})
             decision = json.loads((root / 'wave/wave.json').read_text())
             self.assertEqual(decision['ready'], ['gzip', 'scdoc'])
+
+
+class EmptyBaseline(unittest.TestCase):
+    def test_standard_entry_point_drops_seed_before_native_pass(self):
+        spec = importlib.util.spec_from_file_location('driver', ROOT / 'scripts/build-waves.py')
+        driver = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(driver)
+        arch = 'x86_64'
+        catalog = {'consumer': {'targets': {arch: {'build_requires': []}}}}
+        phases = []
+
+        def run(target, directory, profile, targets, waiting, built, seed, cache, plan_only):
+            phases.append((directory.name, list(seed), set(waiting)))
+            return set(waiting)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'profiles').mkdir()
+            (base / 'profiles/rhel.profile.yaml').write_text('packages: {install: []}')
+            with (patch.object(waves.ladder, 'BASE', base),
+                  patch.object(waves.platform, 'machine', return_value=arch),
+                  patch.object(waves, 'initial_outputs', return_value=({}, ['seed'], set())),
+                  patch.object(waves.transaction, 'catalog', return_value=catalog),
+                  patch.object(driver, 'load', return_value=waves) as load,
+                  patch.object(sys, 'argv', ['build-waves.py', '--empty-baseline']),
+                  patch.object(waves, 'wave', side_effect=run)):
+                driver.main()
+                load.assert_called_once_with('bootstrap-waves')
+        self.assertEqual(phases, [('initial-0', ['seed'], {'consumer'}), ('native-0', [], {'consumer'})])
