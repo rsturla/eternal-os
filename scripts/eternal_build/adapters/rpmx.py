@@ -10,6 +10,10 @@ import subprocess
 import yaml
 
 
+def executable() -> str:
+    return os.environ.get('RPMX', 'rpmx')
+
+
 def snapshot_profile(recipe, repository, destination):
     document = yaml.safe_load(recipe.read_text())
     path = (recipe.parent / document['build']['root']['profile']).resolve()

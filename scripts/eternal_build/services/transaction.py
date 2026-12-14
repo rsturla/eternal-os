@@ -28,6 +28,7 @@ from eternal_build.planner.graph import (
     ARCHES, architectures, build_dependencies, decide_wave, dependencies, eligible_packages, next_packages,
     planned_provides, previous_inputs, published_inputs, published_locks, ready_packages,
 )
+from eternal_build.domain.requests import Advance, Export
 from eternal_build.domain.model import (
     BuildTarget, Package, Published, Target, Transaction,
 )
@@ -51,7 +52,7 @@ def catalog(arches=ARCHES, *, root_packages=None) -> dict[str, Package]:
                                      if repository['id'] == 'eternal'), None)
         targets: dict[str, Target] = {}
         for arch in arches:
-            plan = json.loads(capture(RPMX, 'plan', recipe, '--arch', arch, '--json'))['plan']
+            plan = json.loads(capture(recipe_inputs.executable(), 'plan', recipe, '--arch', arch, '--json'))['plan']
             cells = plan['cells']
             outputs = [output for cell in cells for output in cell['outputs']]
             targets[arch] = {
@@ -241,7 +242,7 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
         if evidence.exists():
             shutil.rmtree(evidence)
         print(f'Checking inputs for {package}/{arch}', file=sys.stderr, flush=True)
-        return recipe_inputs.resolve(RPMX, ROOT / 'packages' / package / 'package.yaml',
+        return recipe_inputs.resolve(recipe_inputs.executable(), ROOT / 'packages' / package / 'package.yaml',
                                      arch, snapshot, cache, evidence, release)
 
     results = resolve_targets(eligible, architectures(state), probe)
@@ -254,7 +255,7 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
     return ready
 
 
-def advance(args: argparse.Namespace) -> None:
+def advance(args: Advance) -> None:
     state = load_state(args.state)
     if not state['pending']:
         emit(state)
@@ -304,7 +305,7 @@ def emit(state: Transaction) -> None:
                       'complete': not state['pending'], 'built': sorted(state['builds'])}, separators=(',', ':')))
 
 
-def seal(args: argparse.Namespace) -> None:
+def seal(args: Export) -> None:
     state = load_state(args.state)
     if state['pending']:
         raise ValueError('cannot accept an unfinished rebuild closure')
