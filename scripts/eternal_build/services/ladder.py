@@ -139,23 +139,37 @@ def go_version(value):
 
 def check_go_chain(plan, snapshot, cache):
     """Check the compiler visible to each Go recipe before building any stage."""
-    seed, = snapshot.glob('golang-bin-*.rpm')
-    version = subprocess.check_output(['rpm', '-qp', '--qf', '%{VERSION}', seed], text=True)
+    # A self-host stage declares the external compiler replaced by its parent.
+    replacements = {(parent, name): names for stage in plan['stages'] for parent in stage['inputs']
+                    for name, names in stage['replaces'].items()}
     outputs: dict[str, dict[str, str]] = {}
     chain = []
     for stage in plan['stages']:
-        tools = {'golang-bin': version}
-        for parent in stage['inputs']:
-            tools.update(outputs[parent])
+        tools = {name: version for parent in stage['inputs'] for name, version in outputs[parent].items()}
         outputs[stage['name']] = {}
         for path in stage['recipes']:
             recipe = yaml.safe_load(Path(path).read_text())
             target = recipe['package']
-            if not re.fullmatch(r'golang-1\.\d+', target['name']):
+            # Recognize the upstream toolchain even if the distribution renames its RPM.
+            if (target.get('cpe', {}).get('product') != 'go'
+                    and not any(source['name'] == f"go{target['version']}.src.tar.gz"
+                                for source in recipe.get('sources', []))):
                 continue
-            tool, = [p for p in recipe['build']['packages'] if p.startswith('golang-')]
+            packages = set(recipe['build']['packages'])
+            external = replacements.get((stage['name'], target['name']), [])
+            candidates = packages.intersection(tools.keys() | set(external))
+            if len(candidates) != 1:
+                raise ValueError(f'{path}: cannot identify bootstrap compiler')
+            tool, = candidates
+            if tool in tools:
+                compiler = tools[tool]
+            else:
+                seeds = [rpm for rpm in snapshot.glob('*.rpm') if rpm.name.rsplit('-', 2)[0] == tool]
+                if len(seeds) != 1:
+                    raise ValueError(f'{path}: expected one seed compiler RPM for {tool}')
+                seed, = seeds
+                compiler = subprocess.check_output(['rpm', '-qp', '--qf', '%{VERSION}', seed], text=True)
             minimum = go_minimum(path, cache)
-            compiler = tools.get(tool)
             if not compiler or go_version(compiler) < go_version(minimum):
                 raise ValueError(f'{path} requires Go >= {minimum}, found {tool} {compiler}. '
                                  'Add a compatible intermediate compiler stage or update the seed.')

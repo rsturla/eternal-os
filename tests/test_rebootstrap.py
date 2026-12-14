@@ -172,19 +172,24 @@ class Rebootstrap(unittest.TestCase):
     @patch.object(bootstrap.subprocess, 'check_output', return_value='1.24.5')
     def test_go_bootstrap_minimum_includes_patch_version(self, rpm, minimum):
         plan = {'stages': [
-            {'name': 'seed', 'inputs': [], 'recipes': [
+            {'name': 'seed', 'inputs': [], 'replaces': {}, 'recipes': [
                 bootstrap.BASE / 'recipes/golang-1.26/package.yaml']},
-            {'name': 'next', 'inputs': ['seed'], 'recipes': [
+            {'name': 'next', 'inputs': ['seed'], 'replaces': {'golang-1.26': ['golang-bin']}, 'recipes': [
                 ROOT / 'packages/golang-1.27/package.yaml']},
         ]}
         with tempfile.TemporaryDirectory() as tmp:
             snapshot = Path(tmp)
-            (snapshot / 'golang-bin-test.rpm').touch()
+            (snapshot / 'golang-bin-1.24.6-1.x86_64.rpm').touch()
             with self.assertRaisesRegex(ValueError, 'intermediate compiler'):
                 bootstrap.check_go_chain(plan, snapshot, snapshot / 'cache')
             rpm.return_value = '1.24.6'
             seed, production = bootstrap.check_go_chain(plan, snapshot, snapshot / 'cache')
             self.assertEqual(seed['target'], production['version'])
+            self.assertEqual(seed['compiler'], 'golang-bin')
+            self.assertEqual(production['compiler'], 'golang-1.26')
+            with patch.dict(plan['stages'][1], inputs=[]):
+                with self.assertRaisesRegex(ValueError, 'cannot identify bootstrap compiler'):
+                    bootstrap.check_go_chain(plan, snapshot, snapshot / 'cache')
             minimum.side_effect = ['1.24.6', '1.28.1']
             with self.assertRaisesRegex(ValueError, '1.28.1'):
                 bootstrap.check_go_chain(plan, snapshot, snapshot / 'cache')
