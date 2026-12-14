@@ -9,8 +9,8 @@ RUN_RPM_INTEGRATION=1 python3 -m unittest discover -s tests -p test_build_waves_
 
 Set `RPMX` to select the rpmx executable. Set `RPM_WAVE_TEST_OUTPUT` to a new,
 absolute directory to retain all evidence. Otherwise temporary files are
-removed when the tests finish. Initial toolchain resolution needs the Fedora
-44 repository and builder image. The RPM fixtures use temporary local
+removed when the tests finish. Initial toolchain resolution needs the Eternal rolling
+repository and the pinned builder image. The RPM fixtures use temporary local
 repositories and do not publish anything.
 
 The test creates four recipes, A through D, from `main.c`. Each package ships

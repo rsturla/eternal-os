@@ -1,7 +1,7 @@
 document: rpmx-profile
 version: 1
 name: build-wave-fixture
-releasever: "44"
+releasever: "rolling"
 dist-tag: .wave
 archs: [x86_64, aarch64]
 builder:
@@ -9,10 +9,10 @@ builder:
 repositories:
   - id: eternal
     baseurl: file:///unused/$basearch
-  - id: fedora
-    baseurl: https://dl.fedoraproject.org/pub/fedora/linux/releases/$releasever/Everything/$basearch/os/
+  - id: eternal-tools
+    baseurl: https://packages.eternal.sturla.tech/$releasever/$basearch
 packages:
-  install: [bash, coreutils]
+  install: [bash, bash-binsh, coreutils]
 options:
   weak_deps: false
   docs: false
