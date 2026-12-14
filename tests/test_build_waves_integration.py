@@ -118,7 +118,7 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
                             'summary': 'Dependency wave fixture', 'license': 'MIT'},
                 'context': 'files',
                 'build': {'root': {'profile': '../../profiles/bootstrap.profile.yaml'},
-                          'packages': ['gcc', 'glibc-static', *([PACKAGES[index - 1]] if index else [])],
+                          'packages': ['gcc-16-default', 'glibc-2.44-static', *([PACKAGES[index - 1]] if index else [])],
                           'pipeline': [{'runs': pipeline}],
                           'tests': [{'name': 'source-inputs', 'packages': ['diffutils'],
                                      'script': 'cmp main.c main.c'}]},
