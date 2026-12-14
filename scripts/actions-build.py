@@ -98,7 +98,7 @@ def restore(args):
     elif args.previous_sha:
         if not re.fullmatch('[0-9a-f]{40}', args.previous_sha):
             raise ValueError('invalid previous commit SHA')
-        runs = api(f'actions/runs?head_sha={args.previous_sha}&status=success&per_page=100')['workflow_runs']
+        runs = api(f'actions/runs?head_sha={args.previous_sha}&per_page=100')['workflow_runs']
     else:
         runs = []
     if not args.run and getattr(args, 'base', None):
@@ -107,7 +107,9 @@ def restore(args):
             sha = pull['head']['sha']
             runs.extend(api(f'actions/workflows/ci.yml/runs?head_sha={sha}&status=success&per_page=100')['workflow_runs'])
     for run in runs:
-        if run['status'] != 'completed' or run['conclusion'] != 'success':
+        if run['status'] != 'completed' or run.get('path') != '.github/workflows/ci.yml':
+            continue
+        if run['conclusion'] not in ('success', 'failure', 'cancelled', 'timed_out'):
             continue
         indexes = {run['id']: []}
         page = 1
@@ -122,7 +124,7 @@ def restore(args):
                      if re.fullmatch(r'transaction-w[0-9]+', name)]
         if not snapshots or 'candidate-pool' not in names:
             continue
-        _, name = max(snapshots)
+        wave, name = max(snapshots)
         with tempfile.TemporaryDirectory(prefix='eternal-reuse-') as temporary:
             source = Path(temporary) / 'transaction'
             download(run['id'], name, source, indexes)
@@ -143,10 +145,26 @@ def restore(args):
                 if args.run:
                     raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
                 continue
-            if state['pending']:
-                if args.run:
-                    raise ValueError('requested reuse transaction has not settled')
-                continue
+            if state['pending'] or run['conclusion'] != 'success':
+                # A start run can contain a copied pool. Only the run that
+                # finished this wave can checkpoint it for another transaction.
+                completed = (same_pr and args.pr_number is not None and wave > 0
+                             and state.get('wave') == wave and state.get('builds')
+                             and context['runs'].get(str(wave - 1)) == run['id']
+                             and all(0 <= build['wave'] < wave and str(build['wave']) in context['runs']
+                                     for build in state['builds'].values()))
+                if not completed:
+                    if args.run:
+                        raise ValueError('incomplete or foreign wave checkpoint')
+                    continue
+            if getattr(args, 'published', None):
+                from planner.evidence import authenticate
+                from planner.repository import read_remote
+                current = read_remote(args.published.rstrip('/') + '/build-state.json', json.load)
+                authenticate(args.published, current)
+                if current != state.get('published'):
+                    print('Published generation moved, planning from the new baseline')
+                    continue
             shutil.copytree(source, args.output)
         subprocess.run(['git', 'fetch', '--no-tags', 'origin', state['commit']], check=True)
         download(run['id'], 'candidate-pool', args.artifacts, indexes)
@@ -295,6 +313,7 @@ def main():
         if name == 'restore':
             command.add_argument('--run', type=int)
             command.add_argument('--previous-sha')
+            command.add_argument('--published')
             command.add_argument('--ref', required=True)
             command.add_argument('--pr-number', type=int)
             command.add_argument('--base', help='Allow a settled candidate with the exact merged base tree')

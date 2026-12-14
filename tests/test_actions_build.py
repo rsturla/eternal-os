@@ -151,7 +151,7 @@ class SnapshotReuse(unittest.TestCase):
 
     def api(self, path, **kwargs):
         if path == 'actions/runs/13':
-            return {'id': 13, 'status': 'completed', 'conclusion': 'success', 'head_sha': SHA}
+            return {'id': 13, 'status': 'completed', 'conclusion': 'success', 'head_sha': SHA, 'path': '.github/workflows/ci.yml'}
         return {'artifacts': [{'name': 'transaction-w4', 'expired': False},
                               {'name': 'candidate-pool', 'expired': False}]}
 
@@ -173,6 +173,33 @@ class SnapshotReuse(unittest.TestCase):
             self.assertEqual(ACTIONS.read(args.output)[1]['runs'], {'3': 13})
             self.assertIn(SHA, fetch.call_args.args[0])
             outputs.assert_called_once_with({'restored': True})
+
+    def test_cancelled_run_can_only_restore_its_own_completed_wave(self):
+        for owner in (13, 12):
+            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as tmp:
+                args = self.args(Path(tmp))
+
+                def api(path):
+                    data = self.api(path)
+                    return dict(data, conclusion='cancelled') if path == 'actions/runs/13' else data
+
+                def download(run, name, destination, indexes):
+                    self.download(run, name, destination, indexes)
+                    if name.startswith('transaction-w'):
+                        state, context = ACTIONS.read(destination)
+                        state.update(wave=4, pending=['next'], builds={'done': {'wave': 3}})
+                        (destination / 'state.json').write_text(json.dumps(state))
+                        ACTIONS.save(destination, dict(context, runs={'3': owner}))
+
+                with patch.object(ACTIONS, 'api', side_effect=api), patch.object(ACTIONS, 'download', side_effect=download), \
+                     patch.object(ACTIONS.subprocess, 'run'), patch.object(ACTIONS, 'outputs'):
+                    if owner == 13:
+                        ACTIONS.restore(args)
+                        self.assertEqual(ACTIONS.read(args.output)[0]['pending'], ['next'])
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'foreign wave'):
+                            ACTIONS.restore(args)
+                        self.assertFalse(args.output.exists())
 
     def test_automatic_restore_skips_incompatible_fingerprints(self):
         with tempfile.TemporaryDirectory() as temporary:

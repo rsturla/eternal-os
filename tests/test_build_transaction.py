@@ -650,7 +650,8 @@ class TransactionReuse(unittest.TestCase):
                 path = directory / (name + '.rpm')
                 path.write_bytes((name + arch).encode())
                 TX.write(directory / 'source-manifest.json', {
-                    'package': name, 'arch': arch, 'binaries': {path.name: TX.digest(path)}})
+                    'package': name, 'arch': arch, 'view': build['view'], 'consumed': [],
+                    'binaries': {path.name: TX.digest(path)}})
                 build['targets'][arch]['rpms'] = [{'file': path.name, 'sha256': TX.digest(path),
                                                      'name': name, 'source': name, 'provides': [name + '-devel']}]
         state.update(schema=2, commit='old', tree='old-tree', wave=4, build_release=100,
@@ -733,8 +734,26 @@ class TransactionReuse(unittest.TestCase):
                     path.write_text('original')
                     commit()
 
+    def test_resume_retries_pending_without_selecting_every_unbuilt_recipe(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state, args = self.snapshot(Path(temporary))
+            del state['builds']['unrelated'], state['interfaces']['unrelated'], state['repositories']
+            state.update(pending=['z'], reasons={'z': ['stale input']}, requested=['x', 'y', 'z'], wave_start=1)
+            TX.write(args.previous, state)
+            with (patch.object(TX, 'capture', side_effect=self.capture),
+                  patch.object(TX, 'catalog', return_value=state['catalog']),
+                  patch.object(TX, 'build_inputs', return_value='same'),
+                  patch.object(TX, 'baseline_packages', return_value=[]), patch.object(TX, 'emit'),
+                  patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting: sorted(waiting))):
+                TX.reuse(args)
+            restored = TX.load_state(args.state)
+            self.assertEqual(restored['pending'], ['z'])
+            self.assertEqual(restored['wave_start'], 1)
+            self.assertEqual(restored['wave'], 4)
+            self.assertEqual(restored['builds'], state['builds'])
+
     def test_unsettled_or_misbound_snapshots_cannot_be_reused(self):
-        for field, value, message in [('schema', 1, 'incompatible transaction'), ('pending', ['x'], 'settled'),
+        for field, value, message in [('schema', 1, 'incompatible transaction'), ('pending', ['x'], 'inconsistent pending'),
                                       ('tree', 'wrong-tree', 'source tree'),
                                       ('baseline', {'x86_64': ['wrong'], 'aarch64': []}, 'baseline metadata')]:
             with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
