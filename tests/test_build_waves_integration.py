@@ -246,6 +246,43 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
                        '--artifacts', '.work/artifacts', '--output', '.work/candidate', '--cache', self.cache,
                        '--rpmx', self.rpmx, '--max-waves', maximum, success=success)
 
+    def test_queue_revalidates_original_locks_and_accepts_without_rebuilding(self):
+        project = self.project('queue')
+        recipe = project / 'packages/wave-d/package.yaml'
+        recipe.write_text(recipe.read_text().replace('new/a', 'old/a'))
+        self.initialise(project, self.published, ['wave-d'])
+        self.build(project)
+        old = json.loads((project / '.work/transaction/state.json').read_text())
+        # A newer manifest triggers fresh resolution. Keep the locked RPM bytes.
+        base = project / '.work/base'
+        shutil.copytree(self.published, base)
+        planner = load(project, 'build-transaction')
+        (base / 'rolling/build-state.json').write_text(json.dumps({
+            'hashes': {}, 'commit': old['commit'], 'consumed': planner.published_inputs(self.baseline),
+        }))
+        (project / 'README.md').write_text('independent change')
+        command(project, 'git', 'add', 'README.md')
+        command(project, 'git', '-c', 'user.name=RPM wave test', '-c', 'user.email=wave-test@example.invalid',
+                '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'docs: unrelated change')
+        pool = project / '.work/queued-pool'
+        for path in (project / '.work/artifacts').iterdir():
+            if path.name.startswith(('source-w', 'binary-w')):
+                shutil.copytree(path, pool / path.name)
+        state = project / '.work/queued/state.json'
+        command(project, 'scripts/eternal-build', 'init', '--queue-base', old['commit'],
+                '--published', (base / 'rolling').as_uri(), '--base-url', base.as_uri(),
+                '--arch', self.arch, '--state', state, '--cache', self.cache, '--build-release', 300,
+                '--packages', '["wave-d"]', '--checkpoint', '.work/transaction/state.json', '--artifacts', pool)
+        queued = json.loads(state.read_text())
+        self.assertEqual(queued['pending'], [])
+        self.assertEqual(queued['builds'], old['builds'])
+        self.assertNotEqual(queued['tree'], old['tree'])
+        self.assertNotIn('repositories', queued)
+        candidate = project / '.work/queued-candidate'
+        command(project, 'scripts/eternal-build', 'execute', '--state', state, '--artifacts', pool,
+                '--output', candidate, '--cache', self.cache, '--rpmx', self.rpmx)
+        load(project, 'transaction-artifacts').verify_candidate(candidate, queued['tree'], queued['commit'])
+
     def test_unchanged_chain_rebuilds_against_one_published_snapshot(self):
         project = self.project('parallel')
         for name in PACKAGES:
