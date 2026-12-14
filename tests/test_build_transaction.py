@@ -74,6 +74,35 @@ class DependencyLookup(unittest.TestCase):
         self.assertEqual(index.build_dependencies('unrelated'), {'x', 'z'})
         self.assertNotIn('x', index.build_dependencies('z'))
 
+    def test_invalidations_and_readiness_share_one_inventory_pass_per_arch(self):
+        class Inventory(list):
+            scans = 0
+
+            def __iter__(self):
+                self.scans += 1
+                return super().__iter__()
+
+        state = fixture()
+        state['baseline'] = {arch: Inventory() for arch in TX.ARCHES}
+        built(state, 'x', 'new')
+        state['published']['consumed'] = {'unrelated': {arch: ['x'] for arch in TX.ARCHES}}
+        indexes = TX.dependency_indexes(state)
+        for index in indexes:
+            self.assertEqual(index.consumers(), {'x': {'y', 'unrelated'}})
+        reasons = TX.next_packages(state, indexes)
+        self.assertEqual(set(reasons), {'y', 'unrelated'})
+        self.assertEqual(TX.ready_packages(state, set(reasons), indexes), ['unrelated', 'y'])
+        _, blocked = TX.decide_wave(state, ['y'], {('y', a): {'error': 'missing'} for a in TX.ARCHES}, indexes)
+        self.assertEqual(blocked['y']['providers'], ['x'])
+        self.assertEqual([entries.scans for entries in state['baseline'].values()], [1, 1])
+
+    def test_refuse_foreign_or_incomplete_indexes(self):
+        state = fixture()
+        indexes = TX.dependency_indexes(state)
+        for invalid in [[], indexes[:1], TX.dependency_indexes(fixture())]:
+            with self.assertRaisesRegex(ValueError, 'dependency indexes'):
+                TX.next_packages(state, invalid)
+
 
 class RebuildClosure(unittest.TestCase):
     def test_binary_locks_survive_publication_and_are_replaced_per_target(self):
@@ -207,7 +236,7 @@ class RebuildClosure(unittest.TestCase):
                     }
                 with patch.object(TX, 'inspect_rpm', side_effect=rpms.__getitem__), \
                      patch.object(TX, 'baseline_interface', return_value='old'), \
-                     patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting: TX.ready_packages(state, waiting)):
+                     patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting, indexes=None: TX.ready_packages(state, waiting)):
                     TX.advance(args)
                 state = json.loads(args.state.read_text())
                 self.assertEqual(state['pending'], following)
@@ -283,7 +312,7 @@ class RebuildClosure(unittest.TestCase):
                 patch.object(TX, 'capture', return_value='tree'), patch.object(TX, 'emit'), \
                 patch.object(TX, 'baseline_packages', return_value=baseline), \
                 patch.object(TX.provenance, 'load', return_value=[]), patch('yaml.safe_load', return_value={}), \
-                patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting: sorted(waiting)):
+                patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting, indexes=None: sorted(waiting)):
             def plan(label, selected):
                 path = Path(temporary) / label / 'state.json'
                 TX.initialise(argparse.Namespace(state=path, published='rolling', base_url='repo',
@@ -311,7 +340,7 @@ class RebuildClosure(unittest.TestCase):
               patch.object(TX.recovery, 'audited', return_value=True),
               patch.object(TX, 'changed_recipes', return_value=['x']) as changes,
               patch.object(TX.recovery, 'recover', return_value=locks) as recover,
-              patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting: sorted(waiting))):
+              patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting, indexes=None: sorted(waiting))):
             def plan(label, packages='changed'):
                 path = Path(tmp) / label / 'state.json'
                 TX.initialise(TX.Initialise(state=path, published='rolling', base_url='repo', arch='all',
@@ -482,7 +511,7 @@ class RebuildClosure(unittest.TestCase):
                    'provides': ['x-devel'], 'requires': [],
                    'contract': [['PROVIDE', 'libx.so.2', '0', '']], 'payload': []}
             with patch.object(TX, 'checked_binaries', return_value=record), patch.object(TX, 'inspect_rpm', return_value=rpm), \
-                 patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting: TX.ready_packages(state, waiting)):
+                 patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting, indexes=None: TX.ready_packages(state, waiting)):
                 with self.assertRaisesRegex(ValueError, 'did not settle'):
                     TX.advance(args)
             self.assertEqual(path.read_bytes(), original)
@@ -770,7 +799,7 @@ class TransactionReuse(unittest.TestCase):
                  patch.object(TX, 'catalog', return_value=before['catalog']), \
                  patch.object(TX, 'build_inputs', side_effect=inputs), \
                  patch.object(TX, 'baseline_packages', return_value=[]), patch.object(TX, 'emit'), \
-                 patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting: TX.ready_packages(state, waiting)):
+                 patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting, indexes=None: TX.ready_packages(state, waiting)):
                 TX.reuse(args)
             state = json.loads(args.state.read_text())
             self.assertEqual(state['pending'], ['z'])
@@ -869,7 +898,7 @@ class TransactionReuse(unittest.TestCase):
                   patch.object(TX, 'catalog', return_value=state['catalog']),
                   patch.object(TX, 'build_inputs', return_value='same'),
                   patch.object(TX, 'baseline_packages', return_value=[]), patch.object(TX, 'emit'),
-                  patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting: sorted(waiting))):
+                  patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting, indexes=None: sorted(waiting))):
                 TX.reuse(args)
             restored = TX.load_state(args.state)
             self.assertEqual(restored['pending'], ['z'])

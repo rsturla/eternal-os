@@ -27,7 +27,7 @@ from eternal_build.planner.inputs import CHECKPOINT_INPUTS, selected as changed_
 from eternal_build.planner.report import report
 from eternal_build.planner.readiness import bootstrap_wave, resolve_targets
 from eternal_build.planner.graph import (
-    ARCHES, architectures, decide_wave, eligible_packages, next_packages,
+    ARCHES, architectures, decide_wave, dependency_indexes, eligible_packages, next_packages,
     DependencyIndex, previous_inputs, published_inputs, published_locks, ready_packages,
 )
 from eternal_build.domain.requests import Advance, Export, Initialise, Resume
@@ -234,14 +234,15 @@ def reuse(args: Resume) -> None:
     state['build_release'] = max(args.build_release, state['build_release'] + state['wave'] + 1)
     state.pop('repositories', None)
     state['requested'] = sorted(set(state['requested']) | set(changed))
-    state['reasons'] = next_packages(state)
+    indexes = dependency_indexes(state)
+    state['reasons'] = next_packages(state, indexes)
     # Only roll back a directory we created. A retry must never merge an old
     # baseline with the one just verified against the previous checkpoint.
     baseline = args.state.parent / 'baseline'
     baseline.mkdir(parents=True)
     try:
         shutil.copytree(args.previous.parent / 'baseline', baseline, dirs_exist_ok=True)
-        state['pending'] = select_wave(state, args, set(state['reasons']))
+        state['pending'] = select_wave(state, args, set(state['reasons']), indexes)
         save_state(args.state, state)
     except BaseException:
         if not args.state.exists():
@@ -250,9 +251,8 @@ def reuse(args: Resume) -> None:
     emit(state)
 
 
-def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
+def select_wave(state: Transaction, args, waiting: set[str], indexes: list[DependencyIndex] | None = None) -> list[str]:
     """Try the frozen snapshot first. Order repairs to avoid repeated work."""
-    eligible = eligible_packages(state, waiting)
     state.pop('snapshot', None)
     if not waiting:
         state['blocked'] = {}
@@ -263,6 +263,8 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
     repository = frozen_view(state, args.state, artifacts, cache, tool=tool)
     snapshot = repository.resolve().as_uri()
     release = state['build_release'] + state['wave']
+    indexes = dependency_indexes(state, indexes)
+    eligible = eligible_packages(state, waiting, indexes)
     directory = args.state.parent / 'readiness' / f'wave-{state["wave"]}'
 
     def probe(package: str, arch: str):
@@ -276,7 +278,7 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
     with operation('resolve', **identity(state), packages=len(eligible), arches=architectures(state)):
         results = resolve_targets(eligible, architectures(state), probe)
     state['snapshot'] = repository.name
-    ready, state['blocked'] = decide_wave(state, eligible, results)
+    ready, state['blocked'] = decide_wave(state, eligible, results, indexes)
     if not ready:
         details = json.dumps(state['blocked'], sort_keys=True, indent=2)
         raise ValueError(f'no buildable package in the dependency closure; '
@@ -320,9 +322,10 @@ def advance(args: Advance) -> None:
     for package in state['pending']:
         state['interfaces'][package] = {arch: state['builds'][package]['targets'][arch]['fingerprint'] for arch in architectures(state)}
     state['invalidated'] = sorted(set(state.get('invalidated', [])) - set(state['pending']))
-    state['reasons'] = next_packages(state)
+    indexes = dependency_indexes(state)
+    state['reasons'] = next_packages(state, indexes)
     state['wave'] += 1
-    state['pending'] = select_wave(state, args, set(state['reasons']))
+    state['pending'] = select_wave(state, args, set(state['reasons']), indexes)
     if state['pending'] and (args.final or state['wave'] - state.get('wave_start', 0) >= 32):
         raise InvalidTransition(f'rebuild closure did not settle: {state["reasons"]}')
     save_state(args.state, state)

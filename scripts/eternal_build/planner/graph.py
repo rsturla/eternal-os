@@ -1,9 +1,11 @@
 """Package invalidation and ordering over a frozen transaction."""
 
+from collections import defaultdict
+
 from eternal_build.planner.index import DependencyIndex, input_history, previous_inputs
 from eternal_build.evidence.fingerprints import RPM_COMPARISON
 from eternal_build.planner.impact import affected_inputs
-from eternal_build.domain.model import Blocked, Consumed, Locked, LockHistory, Target, Transaction, input_view
+from eternal_build.domain.model import Blocked, Consumed, InputView, Locked, LockHistory, Target, Transaction, input_view
 
 
 ARCHES = ('x86_64', 'aarch64')
@@ -11,6 +13,15 @@ ARCHES = ('x86_64', 'aarch64')
 
 def architectures(state: Transaction) -> list[str] | tuple[str, ...]:
     return state.get('arches', ARCHES)
+
+
+def dependency_indexes(state: Transaction, indexes: list[DependencyIndex] | None = None) -> list[DependencyIndex]:
+    if indexes is None:
+        return [DependencyIndex(state, arch) for arch in architectures(state)]
+    if (any(index.state is not state for index in indexes)
+            or [index.arch for index in indexes] != list(architectures(state))):
+        raise ValueError('dependency indexes do not match transaction targets')
+    return indexes
 
 
 def published_inputs(state: Transaction) -> Consumed:
@@ -51,8 +62,11 @@ def locked_inputs(state: Transaction, package: str, arch: str) -> Locked | None:
 
 def published_locks(state: Transaction) -> LockHistory:
     result: LockHistory = {}
-    for package in state['catalog']:
-        for arch in architectures(state):
+    for arch in architectures(state):
+        binaries: dict[str, set[str]] = defaultdict(set)
+        for rpm in state['baseline'][arch]:
+            binaries[rpm['source']].add(rpm['name'])
+        for package in state['catalog']:
             locked = locked_inputs(state, package, arch)
             if locked is None:
                 continue
@@ -61,7 +75,7 @@ def published_locks(state: Transaction) -> LockHistory:
                 # by this transaction. Check both inventories before export.
                 for provider, names in locked.items():
                     sources = state['catalog'][provider]['targets'][arch]['sources']
-                    available = {rpm['name'] for rpm in state['baseline'][arch] if rpm['source'] in sources}
+                    available = set().union(*(binaries[source] for source in sources))
                     if provider in state['builds']:
                         available.update(rpm['name'] for rpm in state['builds'][provider]['targets'][arch]['rpms'])
                     if not available.issuperset(names):
@@ -70,10 +84,12 @@ def published_locks(state: Transaction) -> LockHistory:
     return result
 
 
-def rebuild_reasons(index: DependencyIndex, package: str) -> set[str]:
+def rebuild_reasons(index: DependencyIndex, package: str, changed: dict[str, InputView]) -> set[str]:
     """Prefer verified binary locks over inferred build requirements after resolution."""
     state, arch = index.state, index.arch
     locked = locked_inputs(state, package, arch)
+    if not changed:
+        return set()
     build = state['builds'].get(package)
     runtime = index.runtime(package)
     history = state.get('surfaces', {})
@@ -89,10 +105,7 @@ def rebuild_reasons(index: DependencyIndex, package: str) -> set[str]:
         consumers = {f'{name}:{path}': obj for name, record in records.items()
                      for path, obj in record['objects'].items()}
     reasons = set()
-    for provider in index.dependencies(package):
-        view = input_view(state, package, provider, arch)
-        if not view.changed:
-            continue
+    for provider, view in changed.items():
         policy = state['policy'].get(provider, [])
         before = history.get(view.consumed) if view.consumed else None
         after = history.get(view.current) if view.current else None
@@ -104,22 +117,28 @@ def rebuild_reasons(index: DependencyIndex, package: str) -> set[str]:
     return reasons
 
 
-def next_packages(state: Transaction) -> dict[str, list[str]]:
+def next_packages(state: Transaction, indexes: list[DependencyIndex] | None = None) -> dict[str, list[str]]:
     reasons = {name: {'recipe inputs changed'} for name in state.get('requested', []) if name not in state['builds']}
     for name in state.get('invalidated', []):
         reasons.setdefault(name, set()).add('recipe inputs changed')
-    for arch in architectures(state):
-        index = DependencyIndex(state, arch)
+    for index in dependency_indexes(state, indexes):
+        changed: dict[str, dict[str, InputView]] = defaultdict(dict)
+        for provider, consumers in index.consumers().items():
+            for package in consumers:
+                # A consumer may have used an intermediate version that reverted.
+                view = input_view(state, package, provider, index.arch)
+                if view.changed:
+                    changed[package][provider] = view
         for package in state['catalog']:
-            changes = rebuild_reasons(index, package)
+            changes = rebuild_reasons(index, package, changed.get(package, {}))
             if changes:
                 reasons.setdefault(package, set()).update(changes)
     return {package: sorted(values) for package, values in sorted(reasons.items())}
 
 
-def ready_packages(state: Transaction, waiting: set[str]) -> list[str]:
+def ready_packages(state: Transaction, waiting: set[str], indexes: list[DependencyIndex] | None = None) -> list[str]:
     """Find dependency-closed graph candidates; readiness is checked separately."""
-    indexes = [DependencyIndex(state, arch) for arch in architectures(state)]
+    indexes = dependency_indexes(state, indexes)
     edges = {package: set().union(*(index.build_dependencies(package) for index in indexes)) & waiting
              for package in waiting}
     # A package is ready if everything it waits for can reach it. Those edges
@@ -137,11 +156,11 @@ def ready_packages(state: Transaction, waiting: set[str]) -> list[str]:
                   if all(package in closures[provider] for provider in providers))
 
 
-def eligible_packages(state: Transaction, waiting: set[str]) -> list[str]:
+def eligible_packages(state: Transaction, waiting: set[str], indexes: list[DependencyIndex]) -> list[str]:
     """Try the frozen snapshot first. Provenance repairs require provider order."""
     if state['wave'] == state.get('wave_start', 0) and not state.get('repairs'):
         return sorted(waiting)
-    return ready_packages(state, waiting)
+    return ready_packages(state, waiting, indexes)
 
 
 Probe = tuple[str, str]
@@ -168,12 +187,12 @@ def partition(eligible: list[str], arches: list[str] | tuple[str, ...], results:
     return ready, unresolved
 
 
-def decide_wave(state: Transaction, eligible: list[str], results: dict[Probe, Resolution]
-                ) -> tuple[list[str], dict[str, Blocked]]:
+def decide_wave(state: Transaction, eligible: list[str], results: dict[Probe, Resolution],
+                indexes: list[DependencyIndex] | None = None) -> tuple[list[str], dict[str, Blocked]]:
     arches = architectures(state)
     ready, unresolved = partition(eligible, arches, results)
     blocked: dict[str, Blocked] = {}
-    indexes = [DependencyIndex(state, arch) for arch in arches] if unresolved else []
+    indexes = dependency_indexes(state, indexes)
     for name, failures in unresolved.items():
         providers = set().union(*(index.build_dependencies(name) for index in indexes))
         blocked[name] = {'providers': sorted(providers), 'targets': failures}
