@@ -130,6 +130,8 @@ jobs:
 
       - name: Setup rpmx
         uses: ./.github/actions/setup-rpmx
+        with:
+          host-tools: 'false'
 
       - name: Package rpmx
         run: |
