@@ -220,7 +220,14 @@ class Rebootstrap(unittest.TestCase):
         for arch in ('x86_64', 'aarch64'):
             lock = bootstrap.BASE / 'seeds' / f'client-{arch}.sha256'
             names = set()
-            for line in lock.read_text().splitlines():
+            lines = lock.read_text().splitlines()
+            for role, prefix in (('# layout', 'filesystem-'),
+                                 ('# release /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release', 'redhat-release-')):
+                self.assertEqual(lines.count(role), 1)
+                self.assertTrue(Path(lines[lines.index(role) + 1].split()[1]).name.startswith(prefix))
+            for line in lines:
+                if line.startswith('#'):
+                    continue
                 self.assertRegex(line, rf'^[0-9a-f]{{64}}  (baseos|appstream|codeready-builder)'
                                        rf'/os/Packages/\w/[\w.+-]+\.(noarch|{arch})\.rpm$')
                 name = Path(line.split()[1]).name

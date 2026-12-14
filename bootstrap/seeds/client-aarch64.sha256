@@ -26,6 +26,7 @@ ad70dcbc4ef60e731182b55a80036404b5535a4ae4aedc25755b8546b67207ab  baseos/os/Pack
 65a73a97847ae06c6d29c22644abdafa5866f2bd3f9607fcc2d5f4e238b5a470  baseos/os/Packages/e/elfutils-libs-0.195-1.el10.aarch64.rpm
 cf0fe8dbae89e5e61df5b601bf0bb930f5039ac59adc7cf950c10bff5aaba016  baseos/os/Packages/e/expat-2.7.3-2.el10_3.8.aarch64.rpm
 1841d3010dc2368ea40f5a20d4249e8ff7ccd1814dfefc1d2e8c568312619d44  baseos/os/Packages/f/file-libs-5.45-12.el10.aarch64.rpm
+# layout
 c95d485c8c1b64ff848ead07465353ddeb58d75dfef21454da1f2930c96db43b  baseos/os/Packages/f/filesystem-3.18-17.el10.aarch64.rpm
 78c0cc979ad41e7a7935dd2b98a5a798b35d4e8310521857896105271b9838df  baseos/os/Packages/f/findutils-4.10.0-5.el10.aarch64.rpm
 6659fb24eabac74b7f9a1f4af2cad52c64bc22bde535aa1363c3c6c75752f0b6  baseos/os/Packages/g/gawk-5.3.0-7.el10.aarch64.rpm
@@ -140,6 +141,7 @@ ddd95f53ad13aae9eff5919e32415d926d080ee02ad3e2af2b328ec2482926fd  baseos/os/Pack
 fb0664da295756b321502bdf9c6b877290d871c2bb67a53d665349b79ba5cc16  baseos/os/Packages/p/python3-systemd-235-11.el10.aarch64.rpm
 f363ebd61c09e50ba6ec95916b7073a3faddb1c213e4f9bbe17e91bc429d8ab2  baseos/os/Packages/p/python3-urllib3-1.26.19-7.el10_3.noarch.rpm
 978725dca1a3fe7886452ded4bcc984578fbab16a5dde1e3fafd1aa066d6eee8  baseos/os/Packages/r/readline-8.2-11.el10.aarch64.rpm
+# release /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release
 40755d6e5a6a953fff585b34c01a6db36f8afcbb63c120428fd0f64a538d65f1  baseos/os/Packages/r/redhat-release-10.3-15.el10.aarch64.rpm
 82ff2304a85d6886b7593f7389d0b0b63771c397fa847a52b1c417711a99caf2  baseos/os/Packages/r/rpm-4.19.1.1-31.el10_3.aarch64.rpm
 22b090799ecc6f5d0c454b6491f7e073e4cf2e15a0892ddb09d70da2b09ac88c  baseos/os/Packages/r/rpm-build-libs-4.19.1.1-31.el10_3.aarch64.rpm

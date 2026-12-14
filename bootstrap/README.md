@@ -23,6 +23,10 @@ The Go minimum-version check uses each recipe's compiler requirement.
 The self-host stage's `replaces` mapping identifies the seed compiler.
 Later builds can use compiler outputs from their declared parents.
 
+When refreshing either client checksum list, keep the `# layout` marker
+immediately above the filesystem RPM and `# release <key-path>` above the
+release RPM. These client roles are independent of the build seed.
+
 After a forced shutdown, check for stale registrations prefixed with `eternal-`.
 
 ## Run locally
