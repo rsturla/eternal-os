@@ -86,7 +86,7 @@ The transaction publishes an `RPM transaction` commit status. It stays pending
 across worker runs and passes only after the dependency closure settles, all
 installed tests pass against the final repository, and the tested candidate is
 uploaded. The initial CI run starting successfully does not mean the RPM
-transaction has passed. Repository protection requires this status and `RPM freshness`, with up-to-date branches.
+transaction has passed. Repository protection requires this status and `RPM freshness`, on the PR and again in the merge queue.
 
 Each CI continuation dispatch calls `_build-wave.yml` to execute one wave.
 Its dynamic package matrix calls `_build-package.yml`, which creates one SRPM and complete input records
@@ -253,7 +253,8 @@ On a PR update, the adapter checks the previous commit's completed CI runs.
 It can recover a completed wave from an interrupted run of the same PR when
 the wave number, producing run, source and candidate pool agree. Pending
 recipes return to readiness checks. A moved published generation prevents
-automatic reuse. A new PR can reuse a settled snapshot whose tree exactly matches
+automatic reuse on a PR update. The merge queue can recheck the locks against
+the new generation as described below. A new PR can reuse a settled snapshot whose tree exactly matches
 its merged main base. The adapter discovers that snapshot through the merged PR. A manual start can select a completed build with `reuse_run`.
 The shared `eternal-build resume` operation verifies the old commit/tree,
 baseline metadata, binary inventories and checksums. See
@@ -309,7 +310,11 @@ The local adapter remains available for builds without GitHub dispatch.
 
 `release.yml` promotes the accepted candidate from the merged PR. It does not
 call the old parallel build matrix. Rebase merges change commit IDs, so the
-adapter compares Git trees and locates the original PR head's successful CI run.
+adapter looks up the queue run by its `queued-tree-<tree>` artifact and checks
+the run's repository, event, workflow and Git tree. The marker only identifies
+the queue commit. A successful CI run on that commit must supply the accepted
+candidate or the transaction must have reported no RPM changes. For merges
+outside the queue the adapter checks the original PR and merged commit.
 The shared `eternal-build publish` command verifies the candidate
 inventory, RPM checksums, source manifests and final acceptance repository on
 every production architecture. It rejects a different tree or rpmx revision.
@@ -364,18 +369,36 @@ compare a transaction against the final #99 archive before the archive expires.
 
 ## Merge freshness
 
-`RPM freshness` requires the PR head to contain the current base commit. Rebase
-an outdated branch and rerun CI. The planner can reuse unchanged build inputs,
-but all retained packages run acceptance against the refreshed final repository.
-Require `Commits`, `Lint / Lint`, `RPM transaction` and `RPM freshness`, with strict
-up-to-date checks in branch protection.
+An unrelated change on main can leave a PR's RPMs valid. The merge queue
+checks the exact combined tree before GitHub merges it.
 
-The freshness workflow also handles `merge_group`. It requires a successful
-candidate whose tree exactly matches the merge group's tree, including current
-main. Configure one PR per merge group when a merge queue becomes available.
-A changed group tree requires refreshed PR CI; it cannot pass with stale artifacts.
-GitHub merge queues currently require an organisation-owned repository, so this
-personally owned repository uses strict branch protection instead.
+| Change since the PR build | Queue action |
+| --- | --- |
+| Both branches changed the same recipe, even in different files | Stop and ask the author to rebase. A package's top-level README does not count. |
+| Only unrelated documentation changed | Reuse verified RPMs if the transaction still matches. |
+| Another package was published | Resolve the original builds again on each architecture. Reuse the set only if the locked inputs still match. |
+| An input lock, worker input, recipe plan or requested set changed, or the checkpoint expired | Plan fresh work for this PR and its affected consumers. |
+| A candidate checksum or manifest disagrees with its checkpoint | Stop and investigate the inconsistent evidence. |
+
+The queue accepts one open, same-repository PR targeting main. CI fetches
+its head and compares the queue tree with Git's merge of that head and the
+current base. If a prior package merge has yet to reach rolling, planning waits
+up to 15 minutes. If publication is still behind, fix the release and requeue.
+
+A reusable checkpoint must belong to that PR head and contain completed
+builds. The planner imports all those builds together or discards them together.
+It still checks for new repairs, seals the final repository and runs acceptance
+on both architectures before promotion. A PR with no RPM work needs no candidate.
+
+### Enable the queue
+
+Land the workflows on main first. Keep strict branch protection during rollout.
+Require `Commits`, `Lint / Lint`, `RPM transaction` and `RPM freshness`.
+Configure the main merge queue for rebase, one concurrent build and one PR
+per group. Allow enough time for the publication wait and a full transaction.
+Verify a queued merge and its release before relaxing the requirement for PR
+branches to be up to date. Keep the queue mandatory when relaxing that setting.
+Older PR branches may need one rebase to pick up the new workflow.
 
 ## OpenSSL bootstrap follow-up
 

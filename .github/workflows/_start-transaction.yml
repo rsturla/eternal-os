@@ -6,6 +6,12 @@ on:
       base:
         type: string
         required: true
+      queue_head:
+        type: string
+      queue_ref:
+        type: string
+      queue_pr:
+        type: string
       reuse_run:
         type: string
         default: ''
@@ -32,10 +38,18 @@ jobs:
           REUSE_RUN: ${{ inputs.reuse_run }}
           BASE_REF: ${{ inputs.base }}
           PREVIOUS_SHA: ${{ github.event.before }}
+          QUEUE_HEAD: ${{ inputs.queue_head }}
+          QUEUE_REF: ${{ inputs.queue_ref }}
+          QUEUE_PR: ${{ inputs.queue_pr }}
           SOURCE_REF: ${{ github.event.pull_request.head.ref || github.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ -n "$QUEUE_HEAD" ]; then
+            ./scripts/eternal-build github restore --queue --ref "$QUEUE_REF" \
+              --previous-sha "$QUEUE_HEAD" --pr-number "$QUEUE_PR"
+            exit 0
+          fi
           args=(--ref "$SOURCE_REF" --published "$PACKAGES_BASE_URL/rolling")
           if [ -n "$BASE_REF" ]; then args+=(--base "$BASE_REF"); fi
           if [ -n "$PR_NUMBER" ]; then args+=(--pr-number "$PR_NUMBER"); fi
@@ -51,24 +65,39 @@ jobs:
           PACKAGES_BASE_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
           GH_TOKEN: ${{ github.token }}
           RESTORED: ${{ steps.restore.outputs.restored }}
+          QUEUED: ${{ github.event_name == 'merge_group' }}
         run: |
           args=(--ref "$SOURCE_REF")
           if [ -n "$PR_NUMBER" ]; then args+=(--pr-number "$PR_NUMBER"); fi
-          if [ "$RESTORED" = true ]; then
+          if [ "$RESTORED" = true ] && [ "$QUEUED" != true ]; then
             ./scripts/eternal-build resume --state .work/transaction/state.json \
               --previous .work/previous/state.json --artifacts .work/candidates \
               --build-release "$(date -u +%s)"
-            args+=(--previous-context .work/previous/context.json)
           else
             selection=(--json)
             if [ -n "$BASE_REF" ]; then selection+=(--base "$BASE_REF"); fi
             packages=$(./scripts/affected.sh "${selection[@]}")
-            ./scripts/eternal-build init --state .work/transaction/state.json \
+            options=()
+            if [ "$QUEUED" = true ]; then
+              options+=(--queue-base "$BASE_REF")
+              if [ "$RESTORED" = true ]; then options+=(--checkpoint .work/previous/state.json); fi
+              tree=$(git rev-parse 'HEAD^{tree}')
+              echo "tree=$tree" >> "$GITHUB_OUTPUT"
+              mkdir -p .work
+              git rev-parse HEAD > .work/queue-source
+            elif [ -n "$PR_NUMBER" ]; then
+              options+=(--published-base "$BASE_REF")
+            fi
+            ./scripts/eternal-build init "${options[@]}" --state .work/transaction/state.json \
               --packages "$packages" --base-url "$PACKAGES_BASE_URL" \
               --published "$PACKAGES_BASE_URL/rolling" --build-release "$(date -u +%s)"
           fi
+          if jq -e '.reused_from != null' .work/transaction/state.json >/dev/null; then
+            args+=(--previous-context .work/previous/context.json)
+            echo 'reused=true' >> "$GITHUB_OUTPUT"
+          fi
           ./scripts/eternal-build github init "${args[@]}"
-          if [ "$RESTORED" = true ] && jq -e '.pending == []' .work/transaction/state.json >/dev/null; then
+          if jq -e '.reused_from != null and .pending == [] and (.builds | length > 0)' .work/transaction/state.json >/dev/null; then
             ./scripts/eternal-build seal --state .work/transaction/state.json \
               --artifacts .work/candidates --output .work/repository
             ./scripts/eternal-build github sources --artifacts .work/candidates
@@ -82,7 +111,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - name: Upload reused candidate pool
-        if: steps.restore.outputs.restored == 'true' && steps.plan.outputs.packages != '[]'
+        if: steps.plan.outputs.reused == 'true' && steps.plan.outputs.packages != '[]'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-pool
@@ -91,7 +120,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - name: Upload reused acceptance inputs
-        if: steps.restore.outputs.restored == 'true' && steps.plan.outputs.packages == '[]'
+        if: steps.plan.outputs.reused == 'true' && steps.plan.outputs.packages == '[]'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: acceptance-inputs
@@ -102,6 +131,15 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      - name: Record queue tree for release discovery
+        if: github.event_name == 'merge_group'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: queued-tree-${{ steps.plan.outputs.tree }}
+          path: .work/queue-source
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
       - name: Dispatch first dependency wave
         env:
           GH_TOKEN: ${{ github.token }}

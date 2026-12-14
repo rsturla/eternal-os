@@ -47,7 +47,7 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
           CANDIDATE_RUN: ${{ inputs.candidate_run }}
         run: |
-          args=(--commit "$TARGET_SHA")
+          args=(--commit "$TARGET_SHA" --include-queue)
           if [ -n "$CANDIDATE_RUN" ]; then args+=(--run "$CANDIDATE_RUN"); fi
           ./scripts/eternal-build github candidate "${args[@]}"
 
