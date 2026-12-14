@@ -381,10 +381,15 @@ def status(sha, result, description, url=None):
         raise ValueError('invalid commit SHA')
     # Admission and acceptance may be hours apart. Metadata edits do not
     # change the queue SHA, so read the live title before reporting success.
-    group = re.match(r'gh-readonly-queue/main/pr-([0-9]+)-', os.environ.get('GITHUB_REF_NAME', ''))
-    if result == 'success' and group:
+    ref = os.environ.get('GITHUB_REF_NAME', '')
+    if result == 'success' and ref.startswith('gh-readonly-queue/main/'):
+        # The PR API can still report the base from before an unrelated merge.
+        # Use the same fixed group base as the admission check.
+        group = re.fullmatch(r'gh-readonly-queue/main/pr-([1-9][0-9]*)-([0-9a-f]{40})', ref)
+        if not group:
+            raise ValueError('invalid merge group ref')
         pull = api(f'pulls/{group[1]}')
-        check_title(pull['title'], pull['base']['sha'])
+        check_title(pull['title'], group[2])
     api(f'statuses/{sha}', {'state': result, 'context': 'RPM transaction',
                           'description': description,
                           'target_url': url or f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'})
