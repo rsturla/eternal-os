@@ -8,10 +8,10 @@ A consumer is a recipe that used one of those RPMs or has a hard runtime
 requirement on it. Weak dependencies such as `Recommends` and `Suggests`
 alone do not trigger rebuilds.
 
-**Older repositories can require a full rebuild.** Every nonempty selection,
-even a builder smoke test or a provenance repair, also rebuilds recipes missing
-published provider history (`consumed`) on any target. This repeats until a
-successful release publishes the missing history. An empty selection skips it.
+**Missing history can widen the build.** For the [audited release from #99](#recovering-history-from-the-99-release),
+the planner recovers missing provider history from RPM receipts. It rebuilds
+recipes that still lack history on any target. This also applies to smoke
+tests and mandatory repairs. An empty selection skips recovery.
 
 | What changed? | What builds? |
 | --- | --- |
@@ -304,6 +304,34 @@ fail instead of rebuilding implicitly. A successful transaction with no RPM
 changes skips publication. Candidate retention remains 14 days; intermediate
 snapshots expire after seven days. These transaction artifacts need no R2 side
 repositories or R2 cleanup tasks.
+
+## Recovering history from the #99 release
+
+The release from #99 predates published input locks. A nonempty transaction
+checks the published manifest and the inventory for each target against three
+SHA-256 digests in `evidence/recovery.py`. Each inventory binds recipe ownership,
+source names, RPM names, versions, checksums and the choice of one small RPM
+per recipe. The planner checks the downloaded RPM against its checksum before
+it reads the receipt. The receipt identifies historical inputs by source and
+binary name, even if the repository now offers a newer version.
+
+This works for #99 because its archived input locks prove that all inputs came
+from Eternal and no separate test roots existed. Receipts alone omit repository
+origin and test roots. Other releases use their published history. If history
+is missing and recovery cannot establish it, the planner schedules the affected
+recipes. A checksum failure or download error stops the transaction.
+
+The planner keeps the original manifest in `published` for checkpoint checks.
+It writes recovered locks to `recovered` in the ignored transaction state.
+Unchanged recipes also receive package-local hashes in place of the old hashes
+that included shared files. A new build replaces its recovered entries.
+The next successful release stores the combined history in
+`rolling/build-state.json` in the package bucket. No generated locks go into Git.
+Recovery repeats until publication. Remove the migration code and pins when
+#99 is no longer a supported baseline for new transactions or rollback.
+
+To [repeat the audit](../tests/fixtures/planner/README.md#receipt-recovery),
+compare a transaction against the final #99 archive before the archive expires.
 
 ## Merge freshness
 

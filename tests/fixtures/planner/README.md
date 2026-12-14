@@ -80,3 +80,19 @@ with `99-` or `100-` as indicated. Each binary set needs both architectures.
 With PyYAML, rpm, rpm2archive and GNU readelf installed, run
 `python3 tests/fixtures/planner/capture_tools.py DIRECTORY` from the checkout.
 Compare stdout with `tools.yaml`. Recapture after changing file classification.
+
+## Receipt recovery
+
+Use the final `99-w24.zip` above (SHA-256
+`232a7e46775518889053513313410461b251433c848ee7f8bc55123f1d8718fb`).
+Run a nonempty two-architecture plan against the #99 release, then run
+
+```sh
+python3 tests/fixtures/planner/audit_recovery.py .work/transaction/state.json 99-w24.zip
+```
+
+The audit checks the published release identity and all 910 RPM inventory
+checksums against the candidate. It compares the recovered provider and binary
+names with all 238 final readiness locks and rejects external inputs or separate
+test roots. This archive is only for independent verification. The planner
+needs only the published manifest, repository metadata and RPMs.
