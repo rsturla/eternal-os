@@ -121,6 +121,18 @@ class BuildSelectionTest(unittest.TestCase):
         self.assertNotEqual(moved['glibc-2.44'], self.hashes()['glibc-2.44'])
         self.assertEqual(self.selected(), ['glibc-2.44'])
 
+    def test_recipe_deletion_and_rename_cannot_silently_retain_published_rpms(self):
+        for operation in [('rm', 'packages/consumer/package.yaml'),
+                          ('mv', 'packages/consumer', 'packages/replacement')]:
+            with self.subTest(operation=operation):
+                self.run_git(*operation)
+                result = subprocess.run([self.root / 'scripts/affected.sh', '--base', 'HEAD', '--json'],
+                                        cwd=self.root, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('deleting or renaming recipes: consumer', result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.run_git('reset', '--hard', 'HEAD')
+
     def test_recipe_change_selects_only_its_source(self):
         (self.root / 'packages/glibc-2.44/package.yaml').write_text('changed\n')
         self.assertEqual(self.selected(), ['glibc-2.44'])
