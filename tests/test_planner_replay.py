@@ -185,7 +185,7 @@ class BootstrapReplay(unittest.TestCase):
         self.assertIn('rpm', state['blocked']['dnf5']['providers'])
         target = state['catalog']['dnf5']['targets'][self.arch]
         target['build_requires'] = [cap for cap in target['build_requires'] if cap != 'rpm-devel']
-        self.assertNotIn('rpm', TX.build_dependencies(state, 'dnf5', self.arch))
+        self.assertNotIn('rpm', TX.DependencyIndex(state, self.arch).build_dependencies('dnf5'))
 
     def test_smoke_run_progress_then_stall(self):
         arch = self.arch

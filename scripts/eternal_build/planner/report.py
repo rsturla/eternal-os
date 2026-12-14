@@ -5,11 +5,11 @@ import json
 from eternal_build.adapters.storage import read_json
 from eternal_build.domain.requests import Report
 from eternal_build.domain.state import validate
-from eternal_build.planner.graph import architectures, build_dependencies, dependencies, locked_inputs
+from eternal_build.planner.graph import architectures, DependencyIndex, locked_inputs
 from eternal_build.domain.model import Transaction, input_view
 
 
-def decision(state: Transaction, package: str) -> dict:
+def decision(state: Transaction, package: str, indexes: list[DependencyIndex]) -> dict:
     reasons = state['reasons'].get(package, [])
     build = state['builds'].get(package)
     if package in state['pending']:
@@ -23,15 +23,16 @@ def decision(state: Transaction, package: str) -> dict:
     else:
         action = 'retain'
     targets = {}
-    for arch in architectures(state):
+    for index in indexes:
+        arch = index.arch
         providers = {}
         locks = locked_inputs(state, package, arch)
-        for name in sorted(dependencies(state, package, arch)):
+        for name in sorted(index.dependencies(package)):
             view = input_view(state, package, name, arch)
             if view.changed:
                 providers[name] = {'consumed': view.consumed, 'current': view.current,
                                    'locked': locks.get(name, []) if locks is not None else None}
-        waiting = build_dependencies(state, package, arch) & state['reasons'].keys()
+        waiting = index.build_dependencies(package) & state['reasons'].keys()
         targets[arch] = {'changed': providers, 'waiting_for': sorted(waiting) if action == 'defer' else []}
     return {'action': action, 'reasons': reasons, 'targets': targets,
             'built_wave': build['wave'] if build else None,
@@ -46,7 +47,8 @@ def report(args: Report) -> None:
         names = set(state['catalog'])
         if package and package not in names:
             raise ValueError(f'unknown recipe: {package}')
-        plans = {name: decision(transaction, name) for name in ([package] if package else sorted(names))}
+        indexes = [DependencyIndex(transaction, arch) for arch in architectures(transaction)]
+        plans = {name: decision(transaction, name, indexes) for name in ([package] if package else sorted(names))}
         result = {'wave': state['wave'], 'checkpoint': state.get('reused_from'), 'packages': plans}
     else:
         names = set(state['candidates']) | state['missing'].keys()

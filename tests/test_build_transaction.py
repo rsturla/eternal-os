@@ -42,6 +42,39 @@ def built(state, name, fingerprint, view=None):
         arch: {'requires': [], 'provides': [name + '-devel'], 'consumed': [], 'rpms': [], 'fingerprint': fingerprint} for arch in TX.ARCHES}}
 
 
+class DependencyLookup(unittest.TestCase):
+    def test_index_separates_architectures_and_removed_and_filtered_outputs(self):
+        state = fixture()
+        arch = 'x86_64'
+        state['baseline'][arch].extend([
+            dict(source='x', name='x-retired', provides=['gone'], requires=[]),
+            dict(source='x', name='x', provides=['hidden'], requires=[]),
+            dict(source='y', name='y', provides=['hidden'], requires=[]),
+        ])
+        target = state['catalog']['unrelated']['targets'][arch]
+        target.update(build_requires=['gone', 'hidden'], candidate_repository={'exclude': ['x']})
+        index = TX.DependencyIndex(state, arch)
+        self.assertEqual(index.dependencies('unrelated'), {'x', 'y'})
+        self.assertEqual(index.build_dependencies('unrelated'), {'y'})
+        self.assertEqual(TX.DependencyIndex(state, 'aarch64').dependencies('unrelated'), set())
+
+    def test_index_includes_candidate_capabilities_and_recorded_indirect_edges(self):
+        state = fixture()
+        arch = 'x86_64'
+        built(state, 'x', 'new')
+        state['builds']['x']['targets'][arch]['rpms'] = [
+            dict(source='x', name='x', provides=['compiler']),
+            dict(source='other', name='x', provides=['foreign'])]
+        state['catalog']['unrelated']['targets'][arch]['build_requires'] = ['compiler']
+        state['catalog']['z']['targets'][arch]['build_requires'] = ['foreign']
+        state['published']['consumed'] = {'unrelated': {arch: ['y', 'unknown']}}
+        state['policy'] = {'z': ['unrelated']}
+        index = TX.DependencyIndex(state, arch)
+        self.assertEqual(index.dependencies('unrelated'), {'x', 'y', 'z'})
+        self.assertEqual(index.build_dependencies('unrelated'), {'x', 'z'})
+        self.assertNotIn('x', index.build_dependencies('z'))
+
+
 class RebuildClosure(unittest.TestCase):
     def test_binary_locks_survive_publication_and_are_replaced_per_target(self):
         state = fixture()
@@ -106,7 +139,7 @@ class RebuildClosure(unittest.TestCase):
             # y's output has a runtime edge to z; it does not build with z.
             state['catalog']['y']['targets'][arch]['build_requires'] = []
             state['catalog']['y']['targets'][arch]['requires'] = ['z-devel']
-        self.assertEqual(TX.build_dependencies(state, 'z', 'x86_64'), {'y'})
+        self.assertEqual(TX.DependencyIndex(state, 'x86_64').build_dependencies('z'), {'y'})
         self.assertEqual(TX.ready_packages(state, {'x', 'y', 'z'}), ['x', 'y'])
 
     def test_seed_only_root_cannot_wait_for_candidates_it_does_not_use(self):
@@ -115,7 +148,7 @@ class RebuildClosure(unittest.TestCase):
             target = state['catalog']['x']['targets'][arch]
             target.update(build_requires=['y-devel'], candidate_repository=None,
                           outputs=[{'name': 'x', 'provides': ['x-devel']}])
-        self.assertEqual(TX.build_dependencies(state, 'x', 'x86_64'), set())
+        self.assertEqual(TX.DependencyIndex(state, 'x86_64').build_dependencies('x'), set())
         self.assertEqual(TX.ready_packages(state, {'x', 'y'}), ['x'])
 
     def test_excluded_alternative_provider_does_not_invalidate_consumers(self):
@@ -302,7 +335,7 @@ class RebuildClosure(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'invalid recovered lock'):
                 TX.load_state(Path(tmp) / 'broken.json')
             self.assertEqual(state['requested'], ['x'])
-            self.assertIn('x', TX.dependencies(state, 'unrelated', 'x86_64'))
+            self.assertIn('x', TX.DependencyIndex(state, 'x86_64').dependencies('unrelated'))
             self.assertEqual(publication_state(state)['hashes']['x'], 'legacy')
             built(state, 'x', 'new-x')
             for target in state['builds']['x']['targets'].values():
