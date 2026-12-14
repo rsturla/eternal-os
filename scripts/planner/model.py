@@ -18,7 +18,17 @@ class Provider(Output):
     requires: list[str]
 
 
+class Surface(TypedDict):
+    provides: list[str]
+    contract: str
+    abi: str
+    incorporated: str
+    tools: str
+    full: str
+
+
 class Candidate(Provider):
+    exports: NotRequired[dict[str, str]]
     arch: str
     evr: list[str]
     contract: list[list[str]]
@@ -109,6 +119,7 @@ class Transaction(TypedDict):
     policy: dict[str, list[str]]
     builds: dict[str, Build]
     baseline_interfaces: Interfaces
+    surfaces: NotRequired[dict[str, dict[str, Surface]]]
     interfaces: Interfaces
     requested: list[str]
     invalidated: NotRequired[list[str]]

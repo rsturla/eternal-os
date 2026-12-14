@@ -24,7 +24,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 
-from .fingerprints import archive_fingerprint, dependency_contract, fingerprint
+from .impact import dynamic_interface, remember, shared_library
+from .fingerprints import archive_fingerprint, dependency_contract
 from .graph import architectures
 from .model import Candidate, Transaction
 
@@ -121,22 +122,45 @@ def baseline_packages(repository):
     return records
 
 
-def static_archives(path, names):
+def library_interface(path: Path) -> str | None:
+    # Never load or execute a library from an RPM. A missing reader, warnings
+    # or unexpected output must retain the original file digest.
+    try:
+        report = subprocess.run(['readelf', '-W', '--file-header', '--dyn-syms', '--dynamic', path],
+                                env={**os.environ, 'LC_ALL': 'C'}, capture_output=True, text=True)
+    except (OSError, UnicodeError):
+        return None
+    if report.returncode or report.stderr:
+        return None
+    return dynamic_interface(report.stdout)
+
+
+def payload_interfaces(path, names):
     if not names:
-        return {}
-    result = {}
+        return {}, {}
+    result, exports = {}, {}
     with path.open('rb') as source, subprocess.Popen(
             ['rpm2archive', '-n', '-'], stdin=source, stdout=subprocess.PIPE) as process:
         with tarfile.open(fileobj=process.stdout, mode='r|') as payload:
             for entry in payload:
                 name = '/' + entry.name.removeprefix('./').lstrip('/')
-                if name in names and entry.isfile():
-                    result[name] = archive_fingerprint(payload.extractfile(entry))
+                if name not in names or not entry.isfile():
+                    continue
+                stream = payload.extractfile(entry)
+                if name.endswith('.a'):
+                    result[name] = archive_fingerprint(stream)
+                    continue
+                with tempfile.NamedTemporaryFile() as library:
+                    shutil.copyfileobj(stream, library)
+                    library.flush()
+                    abi = library_interface(Path(library.name))
+                    if abi:
+                        exports[name] = abi
         # Consume tar padding before waiting for the producer.
         process.stdout.read()
         if process.wait():
             raise subprocess.CalledProcessError(process.returncode, process.args)
-    return result
+    return result, exports
 
 
 def inspect_rpm(path: Path) -> Candidate:
@@ -150,13 +174,14 @@ def inspect_rpm(path: Path) -> Candidate:
     payload = []
     files = [shlex.split(line) for line in capture('rpm', '-qp', '--dump', path).splitlines()
              if not line.startswith(('/usr/share/sbom/', '/usr/share/rpmx/buildinfo/'))]
-    archives = static_archives(path, {fields[0] for fields in files if fields[0].endswith('.a')})
+    archives, exports = payload_interfaces(path, {row[0] for row in files
+                                                   if row[0].endswith('.a') or shared_library(row[0])})
     for fields in files:
         filename = fields[0]
         payload.append([filename, archives.get(filename, fields[3]), fields[4], fields[-1]])
     return {'name': name, 'source': source_name(source), 'arch': arch, 'evr': evr,
             'provides': provides, 'requires': query('[%{REQUIRENAME}\n]'),
-            'contract': dependency_contract(query, evr),
+            'contract': dependency_contract(query, evr), 'exports': exports,
             'payload': sorted(payload), 'sha512': digest(path, 'sha512'), 'sha256': digest(path), 'file': path.name}
 
 
@@ -215,7 +240,7 @@ def baseline_interface(state: Transaction, package: str, arch: str, directory: P
             continue
         path = baseline_rpm(entry, directory)
         records.append(inspect_rpm(path))
-    return fingerprint(records, package in state['policy'])
+    return remember(state, package, records)
 
 
 def snapshot_key(state: Transaction) -> str:
