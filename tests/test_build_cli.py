@@ -29,6 +29,21 @@ class BuildCLI(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn('unrecognized arguments', result.stderr)
 
+    def test_timing_and_failure_type_are_separate_from_json_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'state.json'
+            path.write_text('{"schema":1,"catalog":{}}')
+            result = subprocess.run([SCRIPTS / 'eternal-build', 'plan', '--state', path],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, '')
+            start, end = [json.loads(line) for line in result.stderr.splitlines() if line.startswith('{')]
+            self.assertEqual(start, {'event': 'started', 'operation': 'plan'})
+            self.assertEqual(end['event'], 'failed')
+            self.assertEqual(end['error_type'], 'IncompatibleState')
+            self.assertGreaterEqual(end['duration_ms'], 0)
+            self.assertNotIn(tmp, json.dumps(end))
+
     def test_offline_and_legacy_commands_agree(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'wave.json'

@@ -24,7 +24,7 @@ PLANNING = {
     'scripts/eternal_build/services/transaction.py', 'scripts/eternal_build/services/publication.py',
     'scripts/eternal_build/services/execution.py', 'scripts/eternal_build/services/bootstrap.py',
     'scripts/eternal_build/adapters/local.py', 'scripts/eternal_build/adapters/storage.py',
-    'scripts/eternal_build/domain/state.py',
+    'scripts/eternal_build/domain/state.py', 'scripts/eternal_build/adapters/events.py',
     'scripts/eternal_build/services/ladder.py', 'scripts/eternal_build/adapters/github.py',
 }
 

@@ -13,6 +13,7 @@ import urllib.error
 ROOT = Path(__file__).resolve().parents[3]
 
 from eternal_build.evidence import generation as evidence
+from eternal_build.adapters.events import event, identity, operation
 from eternal_build.adapters.storage import save_state
 from eternal_build.domain.state import InvalidTransition
 from eternal_build.adapters import repository
@@ -246,7 +247,8 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
         return recipe_inputs.resolve(tool, ROOT / 'packages' / package / 'package.yaml',
                                      arch, snapshot, cache, evidence, release)
 
-    results = resolve_targets(eligible, architectures(state), probe)
+    with operation('resolve', **identity(state), packages=len(eligible), arches=architectures(state)):
+        results = resolve_targets(eligible, architectures(state), probe)
     state['snapshot'] = repository.name
     ready, state['blocked'] = decide_wave(state, eligible, results)
     if not ready:
@@ -302,6 +304,8 @@ def advance(args: Advance) -> None:
 
 
 def emit(state: Transaction) -> None:
+    event('decision', **identity(state), pending=len(state['pending']), blocked=len(state.get('blocked', {})),
+          built=len(state['builds']), reused=len(state.get('reused_from', {}).get('packages', [])))
     print(json.dumps({'packages': state['pending'], 'wave': state['wave'],
                       'complete': not state['pending'], 'built': sorted(state['builds'])}, separators=(',', ':')))
 
@@ -313,6 +317,7 @@ def seal(args: Export) -> None:
     verify_capabilities(state)
     verify_linkage(state)
     verify_repairs(state, args.artifacts)
-    view(args)
+    with operation('seal.repository', **identity(state)):
+        view(args)
     state['repositories'] = {arch: digest(args.output / arch / 'repodata/repomd.xml') for arch in architectures(state)}
     save_state(args.state, state)
