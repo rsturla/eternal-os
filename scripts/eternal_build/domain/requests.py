@@ -90,6 +90,7 @@ class Initialise:
     checkpoint: Path | None = None
     artifacts: Path = Path('.work/candidates')
     published_base: str | None = None
+    queue_base: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

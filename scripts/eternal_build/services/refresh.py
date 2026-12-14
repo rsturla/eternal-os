@@ -2,14 +2,36 @@
 
 import json
 from pathlib import Path
+import sys
 import tempfile
+import time
 
 from eternal_build.adapters import repository, rpmx
 from eternal_build.adapters.storage import load_state
-from eternal_build.domain.model import Transaction
+from eternal_build.domain.model import Published, Transaction
+from eternal_build.evidence import generation
 from eternal_build.domain.requests import Initialise
-from eternal_build.planner.inputs import CHECKPOINT_INPUTS, git
+from eternal_build.planner.inputs import CHECKPOINT_INPUTS, entries, git, owner
 from eternal_build.planner.readiness import resolve_targets
+
+
+def queue_baseline(root: Path, url: str, base: str) -> Published:
+    """Wait for the previous package merge, ignoring commits that publish no RPMs."""
+    for attempt in range(31):
+        manifest: Published = repository.read_remote(url.rstrip('/') + '/build-state.json', json.load)
+        generation.authenticate(url, manifest)
+        commit = manifest.get('commit')
+        if not commit:
+            raise ValueError('queue requires a published rolling generation')
+        git(root, 'merge-base', '--is-ancestor', commit, base)
+        paths = entries(git(root, 'diff', '--no-renames', '--name-only', '-z',
+                            commit, base, '--', 'packages', '.rpmx-revision'))
+        if not any(path == '.rpmx-revision' or owner(path) for path in paths):
+            return manifest
+        if attempt < 30:
+            print(f'Waiting for rolling publication of {base} (currently {commit})', file=sys.stderr, flush=True)
+            time.sleep(30)
+    raise ValueError('rolling publication is behind the merge group base')
 
 
 def compatible(old: Transaction, current: Transaction) -> bool:
