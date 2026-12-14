@@ -8,7 +8,7 @@ schema: 2
 package:
   name: filesystem
   version: "3.18"
-  release: 1
+  release: 2
   summary: Eternal Linux filesystem layout
   description: |
     The top-level directory layout and merged-/usr symlinks for Eternal Linux.
@@ -34,7 +34,7 @@ build:
           "$STAGE/usr/local/bin" "$STAGE/usr/local/include" \
           "$STAGE/usr/local/lib" "$STAGE/usr/local/lib64" \
           "$STAGE/usr/local/sbin" "$STAGE/usr/local/share" \
-          "$STAGE/var" "$STAGE/var/cache" "$STAGE/var/lib" \
+          "$STAGE/var" "$STAGE/var/cache" "$STAGE/var/empty" "$STAGE/var/lib" \
           "$STAGE/var/log" "$STAGE/var/spool" "$STAGE/var/tmp"
         install -d -m 0555 "$STAGE/proc" "$STAGE/sys"
         install -d -m 0700 "$STAGE/root"
@@ -43,6 +43,7 @@ build:
         ln -s usr/sbin "$STAGE/sbin"
         ln -s usr/lib "$STAGE/lib"
         ln -s usr/lib64 "$STAGE/lib64"
+        ln -s /proc/mounts "$STAGE/etc/mtab"
         ln -s ../run "$STAGE/var/run"
         ln -s ../run/lock "$STAGE/var/lock"
         install -d -m 0755 "$STAGE/usr/share/licenses/filesystem"
@@ -86,6 +87,7 @@ outputs:
         - { path: /usr/share, mode: "0755", user: root, group: root }
         - { path: /var, mode: "0755", user: root, group: root }
         - { path: /var/cache, mode: "0755", user: root, group: root }
+        - { path: /var/empty, mode: "0755", user: root, group: root }
         - { path: /var/lib, mode: "0755", user: root, group: root }
         - { path: /var/log, mode: "0755", user: root, group: root }
         - { path: /var/spool, mode: "0755", user: root, group: root }
@@ -110,3 +112,5 @@ tests:
       test -d "$TEST_PACKAGE_ROOT/usr/bin" && test -d "$TEST_PACKAGE_ROOT/usr/lib64"
       test "$(stat -c %a "$TEST_PACKAGE_ROOT/tmp")" = 1777
       test "$(stat -c %a "$TEST_PACKAGE_ROOT/root")" = 700
+      test "$(stat -c %a "$TEST_PACKAGE_ROOT/var/empty")" = 755
+      test "$(readlink "$TEST_PACKAGE_ROOT/etc/mtab")" = /proc/mounts
