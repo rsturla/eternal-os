@@ -1,0 +1,142 @@
+schema: 2
+
+package:
+  name: libpng
+  version: "1.6.59"
+  release: 1
+  summary: PNG image library
+  license: libpng-2.0
+  upstream: https://libpng.org/pub/png/libpng.html
+
+sources:
+  # Upstream tag v1.6.59
+  - name: libpng-1.6.59
+    kind: git
+    digest: sha512:b014a3078ce498a68215d1fd9f1cace59579c152ded3044bd8b4e6b781f797d53b0800e6930635a4afda2e7f8b6b667f741c44ff9b69211fa1de6bc6059f5918
+    locators:
+      - kind: git
+        url: https://github.com/pnggroup/libpng.git
+        commit: cd952f49f95bb27154ae77dbb103032d95f6e580
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, pkgconf]
+  sysroot: [zlib-devel]
+  pipeline:
+    - uses: autotools/configure
+      with:
+        args:
+          - --enable-static
+          - --enable-tools
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        # rpmx discovers pkg-config capabilities from regular files only.
+        pc="$STAGE$LIBDIR/pkgconfig"
+        rm "$pc/libpng.pc"
+        cp "$pc/libpng16.pc" "$pc/libpng.pc"
+        find "$STAGE" -name '*.la' -delete
+        rm -f "$STAGE/usr/share/info/dir"
+    - uses: license/copy
+      with:
+        files: [LICENSE]
+        outputs: [libpng, libpng-devel, libpng-doc, libpng-libs, libpng-static]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep]
+      argv: [make, check]
+
+outputs:
+  - name: libpng
+    files:
+      license: [/usr/share/licenses/libpng/**]
+    dependencies:
+      run: ['libpng-libs = ${package.version}-${package.release}']
+    tests:
+      - name: process-image
+        packages: [coreutils]
+        script: |
+          echo 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGP4z8DwnwGM/zMwAAAf7gP9NRsAMwAAAABJRU5ErkJggg==' | base64 -d > /tmp/red.png
+          png-fix-itxt < /tmp/red.png > /tmp/fixed.png
+          pngfix /tmp/fixed.png
+
+  - name: libpng-libs
+    files:
+      include: ['/usr/lib*/lib*.so.*', /usr/share/licenses/libpng-libs/**]
+      license: [/usr/share/licenses/libpng-libs/**]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libpng16.so.16")'
+
+  - name: libpng-devel
+    files:
+      include: ['@dev', /usr/bin/libpng*-config, /usr/share/licenses/libpng-devel/**]
+      license: [/usr/share/licenses/libpng-devel/**]
+    dependencies:
+      run:
+        - libpng-libs = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          pkg-config --exists libpng libpng16
+          test "$(pkg-config --modversion libpng)" = "$(pkg-config --modversion libpng16)"
+          cat > /tmp/test.c <<'EOF'
+          #include <png.h>
+          #include <string.h>
+          int main(void) {
+              if (png_access_version_number() != PNG_LIBPNG_VER) return 1;
+              png_image image = {.version = PNG_IMAGE_VERSION, .width = 2, .height = 1,
+                                 .format = PNG_FORMAT_RGBA};
+              unsigned char pixels[] = {255, 0, 0, 255, 0, 0, 255, 128};
+              unsigned char encoded[1024], decoded[sizeof pixels];
+              png_alloc_size_t size = sizeof encoded;
+              if (!png_image_write_to_memory(&image, encoded, &size, 0, pixels, 0, NULL)) return 2;
+              png_image readback = {.version = PNG_IMAGE_VERSION};
+              if (!png_image_begin_read_from_memory(&readback, encoded, size)) return 3;
+              if (readback.width != 2 || readback.height != 1) return 4;
+              readback.format = PNG_FORMAT_RGBA;
+              if (!png_image_finish_read(&readback, NULL, decoded, 0, NULL)) return 5;
+              return memcmp(pixels, decoded, sizeof pixels) != 0;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs libpng) -o /tmp/test
+          /tmp/test
+
+  - name: libpng-doc
+    files:
+      include: ['@doc', '@man', '@info', /usr/share/licenses/libpng-doc/**]
+      license: [/usr/share/licenses/libpng-doc/**]
+
+  - name: libpng-static
+    files:
+      include: ['@static', /usr/share/licenses/libpng-static/**]
+      license: [/usr/share/licenses/libpng-static/**]
+    dependencies:
+      run: ['libpng-devel = ${package.version}-${package.release}']
+    tests:
+      - name: archives
+        packages: [binutils]
+        script: |
+          for lib in libpng16; do
+            ar t /usr/lib*/"$lib".a > /tmp/members
+            test -s /tmp/members
+          done
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
+        with:
+          # png-fix-itxt uses byte I/O without fortifiable calls.
+          skip: [fortify]
+      - uses: test/hardening-check
+        with:
+          paths: [/usr/bin/pngfix, /usr/lib64, /usr/lib]
