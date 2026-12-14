@@ -43,7 +43,7 @@ sources:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   # The repository PATH looks in /usr/sbin before /usr/bin, and on a merged
   # /usr the two spell the same interpreter. `configure` records the path it
   # finds into the texi2any shebang, so pin it to the path Perl actually owns.

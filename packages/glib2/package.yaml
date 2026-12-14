@@ -35,7 +35,7 @@ sources:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [meson, ninja, gcc, bash, coreutils, pkgconf, python3]
   sysroot: [libffi-devel, libmount-devel, pcre2-devel, zlib-devel]
   pipeline:

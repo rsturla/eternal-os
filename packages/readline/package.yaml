@@ -39,7 +39,7 @@ sources:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   # Fedora's ncurses-devel carries a libtermcap compatibility symlink, so the
   # upstream probe would pick `-ltermcap` and write `Requires.private: termcap`
   # into readline.pc. Nothing ships termcap.pc; pin the probe to libtinfo so

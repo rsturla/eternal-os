@@ -30,7 +30,7 @@ context: files
 
 build:
   root:
-    profile: ../../profiles/bootstrap-toolchain.profile.yaml
+    profile: ../../profiles/compiler-policy.profile.yaml
   packages: [bash, coreutils]
   pipeline:
     - runs: |

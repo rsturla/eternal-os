@@ -48,7 +48,7 @@ sources:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [gcc, make, bash, coreutils, pkgconf, sed, grep, diffutils, findutils]
   sysroot:
     - bzip2-devel

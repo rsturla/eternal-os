@@ -39,7 +39,7 @@ sources:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [gcc, make, bash, coreutils, m4, sed, grep, diffutils]
   pipeline:
     - uses: autotools/configure

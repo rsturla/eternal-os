@@ -41,7 +41,7 @@ sources:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [gcc, make, bash, coreutils, findutils, sed, gawk]
   pipeline:
     # The tarball carries no configuration, so the tree is cleaned instead of

@@ -1,15 +1,4 @@
-# The build root used to produce Eternal packages.
-#
-# Eternal Linux is greenfield, but a distribution still needs a working
-# toolchain before it can build itself. This profile borrows Fedora 44 to run
-# rpmx build steps and to provide the packages the first recipes need. The root
-# uses Eternal's release package and filesystem alongside adopted Eternal tools
-# and Fedora build dependencies. Eternal's release package supplies
-# system-release for setup's account data.
-#
-# As packages are brought in-tree, remove them from `packages.install` here and
-# add them to `eternal-base` instead. The bootstrap root should shrink over
-# time; it must never become the definition of the distribution.
+# Only the initial ladder in bootstrap/bootstrap.yaml uses Fedora seed RPMs.
 document: rpmx-profile
 version: 1
 name: bootstrap

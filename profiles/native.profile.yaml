@@ -1,0 +1,40 @@
+# Production builds use the previous Eternal generation or its candidate overlay.
+document: rpmx-profile
+version: 1
+name: native
+releasever: "rolling"
+dist-tag: .eternal
+archs: [x86_64, aarch64]
+builder:
+  image: registry.fedoraproject.org/fedora@sha256:f08613fffc95f5c85c019b2f4ac9e9fb9bb84b9cfd59275671b84169567b157e
+repositories:
+  - id: eternal
+    priority: 10
+    baseurl: https://packages.eternal.sturla.tech/$releasever/$basearch
+packages:
+  install:
+    - openssf-compiler-options
+    - bash
+    - bash-binsh
+    - binutils
+    - coreutils
+    - findutils
+    - gcc-16-default
+    - glibc-2.44
+    - glibc-2.44-devel
+    - make
+    - patch
+    - tar
+    - gzip
+    - sed
+    - grep
+    - gawk
+    - diffutils
+    - pkgconf
+sbom: true
+options:
+  weak_deps: false
+  docs: false
+paths:
+  prefix: /usr
+  libdir: /usr/lib64

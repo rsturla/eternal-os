@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Write local package.lock.json files for every recipe.
-# They are gitignored while the bootstrap root follows live Fedora.
+# They are gitignored while the native root follows rolling.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

@@ -37,7 +37,7 @@ patches:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [gcc, make, bash, coreutils]
   environment:
     DEFS: "NO_ASM"

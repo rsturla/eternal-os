@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start a recipe from the rpmx template and point it at the repository's
-# bootstrap profile.
+# native profile.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -54,7 +54,7 @@ fi
 rm -rf "$directory/profiles" "$directory/.gitignore" "$directory/README.md"
 
 sed -i \
-  's|profile: fedora-44|profile: ../../profiles/bootstrap.profile.yaml|' \
+  's|profile: fedora-44|profile: ../../profiles/native.profile.yaml|' \
   "$directory/package.yaml"
 # Maintainers are repository defaults; keep the generated recipe lean.
 sed -i '/^  maintainers:$/,/^      email:/d' "$directory/package.yaml"

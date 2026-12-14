@@ -46,7 +46,7 @@ matrix:
   release-suffix: true
 build:
   root:
-    profile: ../../profiles/bootstrap-python.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages:
   - bash
   - coreutils

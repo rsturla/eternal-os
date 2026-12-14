@@ -37,7 +37,7 @@ patches:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [gcc, make, bash, coreutils, pkgconf, pkgconf-devel, autoconf, automake, gettext, gettext-devel, libtool]
   sysroot:
     - audit-libs-devel

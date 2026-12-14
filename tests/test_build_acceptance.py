@@ -120,9 +120,9 @@ elif args[0] == 'repo':
         self.assertTrue((self.root / "out/demo/evidence/source.log").exists())
 
     def python_build(self, *extra, env=None):
-        profile = self.root / "profiles/bootstrap-python.profile.yaml"
+        profile = self.root / "profiles/native.profile.yaml"
         profile.parent.mkdir(exist_ok=True)
-        profile.write_text(yaml.safe_dump({"repositories":[{"id":"fedora", "baseurl":"https://example.invalid"}]}))
+        profile.write_text(yaml.safe_dump({"repositories":[{"id":"eternal", "baseurl":"https://example.invalid"}]}))
         return subprocess.run(["python3", str(self.root / "scripts/build-python.py"), "python-demo",
                                "--arch", "x86_64", "--output", str(self.root / "out"), *extra],
                               env=env or self.env, capture_output=True, text=True)

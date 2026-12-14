@@ -36,7 +36,7 @@ sources:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [gcc, make, bash, coreutils]
   sysroot: [gmp-devel, libacl-devel, libattr-devel, libcap-devel, libselinux-devel]
   pipeline:

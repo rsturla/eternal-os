@@ -24,7 +24,7 @@ context: files
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [bash, coreutils]
   pipeline:
     - runs: |
