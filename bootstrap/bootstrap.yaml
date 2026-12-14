@@ -3,7 +3,7 @@
 # Stage 0 builds the first in-tree userspace packages inside the Fedora 44
 # seed. Stage 1 rebuilds them with the stage 0 repository in the root, so the
 # build itself uses Eternal make and coreutils. The Go stages first build
-# Fedora-seeded compilers, then rebuild both production streams with Eternal
+# a Fedora-seeded Go 1.26 compiler, then rebuild both production streams with Eternal
 # Go 1.26. The C compiler and C library still come from Fedora.
 document: rpmx-bootstrap
 version: 1
@@ -51,7 +51,7 @@ stages:
   - name: go-seed
     profile: ../profiles/bootstrap.profile.yaml
     inputs: [stage1]
-    packages: [golang-1.26, golang-1.27]
+    packages: [golang-1.26]
     output: .work/out/go-seed
     seed: true
 
