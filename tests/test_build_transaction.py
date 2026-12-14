@@ -914,3 +914,31 @@ class WaveReadiness(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OfflineReport(unittest.TestCase):
+    def test_explain_and_dry_run_preserve_the_saved_decision(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'state.json'
+            state = fixture()
+            state.update(wave=1, pending=['x'], reasons={'x': ['recipe inputs changed'], 'y': ['repair']})
+            TX.write(path, state)
+            before = path.read_bytes()
+
+            def run(*args):
+                return json.loads(subprocess.check_output([sys.executable, TX.__file__, *args, '--state', path], cwd=tmp))
+
+            plans = run('plan')['packages']
+            self.assertEqual(plans, run('dry-run')['packages'])
+            self.assertEqual(plans['x']['action'], 'build')
+            self.assertEqual(plans['y']['action'], 'defer')
+            self.assertIn('x', plans['y']['targets']['x86_64']['waiting_for'])
+            self.assertEqual(plans['unrelated']['action'], 'retain')
+            self.assertEqual(run('explain', 'y')['packages'], {'y': plans['y']})
+            self.assertEqual(path.read_bytes(), before)
+            TX.write(path, {'arch': 'x86_64', 'candidates': [], 'ready': [], 'unresolved': {},
+                            'missing': {'rpm': ['cmake'], 'dnf5': ['rpm-devel']}, 'available': {'rpm': ['scdoc']}})
+            self.assertEqual(run('explain', 'rpm')['packages']['rpm']['available'], ['scdoc'])
+            self.assertEqual(run('explain', 'dnf5')['packages']['dnf5']['missing'], ['rpm-devel'])
