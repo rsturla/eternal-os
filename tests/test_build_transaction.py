@@ -96,6 +96,28 @@ class DependencyLookup(unittest.TestCase):
         self.assertEqual(blocked['y']['providers'], ['x'])
         self.assertEqual([entries.scans for entries in state['baseline'].values()], [1, 1])
 
+    def test_checkpoint_reindexes_secondary_sources_without_persisting_the_index(self):
+        state = fixture()
+        arch = 'x86_64'
+        state['catalog']['x']['targets'][arch]['sources'].append('x-extra')
+        state['baseline'][arch] = [
+            dict(source='x-extra', name='x', provides=['extra'], requires=[]),
+            dict(source='unrelated', name='app', provides=[], requires=['extra']),
+        ]
+        before = copy.deepcopy(state)
+        indexes = TX.dependency_indexes(state)
+        index = next(i for i in indexes if i.arch == arch)
+        self.assertEqual(index.dependencies('unrelated'), {'x'})
+        self.assertEqual(index.build_dependencies('unrelated'), set())
+        with tempfile.TemporaryDirectory() as tmp:
+            checkpoint = Path(tmp) / 'state.json'
+            TX.save_state(checkpoint, state)
+            restored = TX.load_state(checkpoint)
+        self.assertEqual(restored, before)
+        restored['catalog']['unrelated']['targets'][arch]['candidate_repository']['exclude'] = ['x*']
+        self.assertEqual(TX.DependencyIndex(restored, arch).dependencies('unrelated'), set())
+        self.assertEqual(index.dependencies('unrelated'), {'x'})
+
     def test_refuse_foreign_or_incomplete_indexes(self):
         state = fixture()
         indexes = TX.dependency_indexes(state)

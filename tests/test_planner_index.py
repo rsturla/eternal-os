@@ -36,7 +36,7 @@ class DistributionIndex(unittest.TestCase):
                 provides = [name + '-headers'] if i else ['compiler', name + '-headers']
                 records.append(dict(name=name, source=name, provides=provides, requires=[]))
                 targets[a] = dict(sources=[name], requires=[], build_requires=requires,
-                                  outputs=[dict(name=name, provides=[name])], candidate_repository={})
+                                  outputs=[dict(name=name, provides=[name])], candidate_repository={'exclude': []})
             catalog[name] = dict(targets=targets)
         build = {'targets': {a: dict(rpms=[baseline[a][2500]], consumed=[], requires=[])
                              for a in graph.ARCHES}, 'view': {}}
