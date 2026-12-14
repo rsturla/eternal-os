@@ -1,0 +1,134 @@
+schema: 2
+
+package:
+  name: brotli
+  version: "1.2.1"
+  release: 1
+  summary: Brotli compression tools and libraries
+  license: MIT
+  cpe: {vendor: google, product: brotli}
+  upstream: https://github.com/google/brotli
+
+sources:
+  # Upstream tag v1.2.1
+  - name: brotli-1.2.1
+    kind: git
+    digest: sha512:93f6f1829283a5fbf3d06d57adc49dac161d88bb7b32cae0db62a4f416311de474b3628b142823d2256778467bbfd4f4137aaeca0bb2825712f7913868b23553
+    locators:
+      - kind: git
+        url: https://github.com/google/brotli.git
+        commit: db24a98aed38a16de78cc05ca15cdd8dc2a0d92d
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, pkgconf, cmake]
+  pipeline:
+    - uses: cmake/configure
+      with:
+        args:
+          - -DBROTLI_BUILD_FOR_PACKAGE=ON
+          - -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+    - uses: cmake/build
+    - uses: cmake/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+        rm -f "$STAGE/usr/share/info/dir"
+    - uses: license/copy
+      with:
+        files: [LICENSE]
+        outputs: [brotli, brotli-libs, brotli-devel, brotli-static, brotli-doc]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep]
+      argv: [ctest, --test-dir, build, --output-on-failure, --no-tests=error]
+
+outputs:
+  - name: brotli
+    files:
+      license: [/usr/share/licenses/brotli/**]
+    dependencies:
+      run: ['brotli-libs = ${package.version}-${package.release}']
+    tests:
+      - name: round-trip
+        script: |
+          printf 'compress me' | brotli -c > /tmp/test.br
+          test "$(brotli -dc /tmp/test.br)" = 'compress me'
+
+  - name: brotli-libs
+    files:
+      include: ['/usr/lib*/libbrotli*.so.*', /usr/share/licenses/brotli-libs/**]
+      license: [/usr/share/licenses/brotli-libs/**]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libbrotlidec.so.1")'
+
+  - name: brotli-devel
+    files:
+      include: ['@dev', /usr/share/licenses/brotli-devel/**]
+      license: [/usr/share/licenses/brotli-devel/**]
+    dependencies:
+      run:
+        - brotli-libs = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <brotli/encode.h>
+          #include <brotli/decode.h>
+          #include <string.h>
+          int main(void) {
+              const unsigned char input[] = "Eternal Linux";
+              unsigned char packed[128], plain[sizeof input];
+              size_t size = sizeof packed, len = sizeof plain;
+              if (!BrotliEncoderCompress(5, 22, BROTLI_MODE_GENERIC, sizeof input,
+                                         input, &size, packed)) return 1;
+              if (BrotliDecoderDecompress(size, packed, &len, plain) != BROTLI_DECODER_RESULT_SUCCESS) return 2;
+              return len != sizeof input || memcmp(input, plain, len);
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs libbrotlienc libbrotlidec) -o /tmp/test
+          /tmp/test
+
+  - name: brotli-static
+    files:
+      include: ['@static', /usr/share/licenses/brotli-static/**]
+      license: [/usr/share/licenses/brotli-static/**]
+    dependencies:
+      run: ['brotli-devel = ${package.version}-${package.release}']
+    tests:
+      - name: archives
+        packages: [binutils]
+        script: |
+          for lib in libbrotlicommon-static libbrotlidec-static libbrotlienc-static; do
+            ar t /usr/lib*/"$lib".a > /tmp/members
+            test -s /tmp/members
+          done
+
+  - name: brotli-doc
+    files:
+      include: ['@man', /usr/share/licenses/brotli-doc/**]
+      license: [/usr/share/licenses/brotli-doc/**]
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
+        with:
+          # The common tables lack eligible stack objects and fortified calls.
+          skip: [stack-protector, fortify]
+      - uses: test/hardening-check
+        with:
+          paths:
+            - /usr/bin/brotli
+            - /usr/lib/libbrotlidec.so.${package.version}
+            - /usr/lib/libbrotlienc.so.${package.version}
+            - /usr/lib64/libbrotlidec.so.${package.version}
+            - /usr/lib64/libbrotlienc.so.${package.version}
