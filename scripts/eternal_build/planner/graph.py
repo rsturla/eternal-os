@@ -1,10 +1,9 @@
 """Package invalidation and ordering over a frozen transaction."""
 
-import fnmatch
-
+from eternal_build.planner.index import DependencyIndex, input_history, previous_inputs
 from eternal_build.evidence.fingerprints import RPM_COMPARISON
 from eternal_build.planner.impact import affected_inputs
-from eternal_build.domain.model import Blocked, Consumed, Locked, LockHistory, Published, Repository, Target, Transaction, input_view
+from eternal_build.domain.model import Blocked, Consumed, Locked, LockHistory, Target, Transaction, input_view
 
 
 ARCHES = ('x86_64', 'aarch64')
@@ -12,40 +11,6 @@ ARCHES = ('x86_64', 'aarch64')
 
 def architectures(state: Transaction) -> list[str] | tuple[str, ...]:
     return state.get('arches', ARCHES)
-
-
-def planned_provides(state: Transaction, provider: str, arch: str, repository: Repository | None,
-                     *, include_removed=False) -> set[str]:
-    """Potential providers for graph edges, including outputs not yet built."""
-    if repository is None:
-        return set()
-    target = state['catalog'][provider]['targets'][arch]
-    records = list(state['baseline'][arch])
-    if provider in state['builds']:
-        records += state['builds'][provider]['targets'][arch]['rpms']
-    outputs: dict[str, set[str]] = {}
-    for output in target['outputs']:
-        outputs.setdefault(output['name'], set()).update(output['provides'])
-    for record in records:
-        if record['source'] in target['sources'] and (include_removed or record['name'] in outputs):
-            outputs.setdefault(record['name'], set()).update(record['provides'])
-    return {value for name, values in outputs.items()
-            if not any(fnmatch.fnmatchcase(name, pattern) for pattern in repository.get('exclude', []))
-            for value in values}
-
-
-def input_history(state: Transaction) -> Published:
-    """Keep the actual remote manifest intact for checkpoint generation checks."""
-    return state.get('recovered', state.get('published', {'hashes': {}}))
-
-
-def previous_inputs(state: Transaction, package: str, arch: str) -> list[str]:
-    # The published lock is authoritative for indirect inputs until this
-    # recipe rebuilds, even if the new recipe no longer declares them.
-    providers = input_history(state).get('consumed', {}).get(package, {}).get(arch, [])
-    if not isinstance(providers, list) or not all(isinstance(p, str) for p in providers):
-        raise ValueError(f'invalid published inputs for {package}/{arch}')
-    return sorted(set(providers).intersection(state['catalog']))
 
 
 def published_inputs(state: Transaction) -> Consumed:
@@ -105,39 +70,12 @@ def published_locks(state: Transaction) -> LockHistory:
     return result
 
 
-def dependencies(state: Transaction, package: str, arch: str) -> set[str]:
-    target = state['catalog'][package]['targets'][arch]
-    requires = set(target['requires']) | set(target['build_requires'])
-    input_capabilities: set[str] = set()
-    for record in state['baseline'][arch]:
-        if record['source'] in target['sources']:
-            requires.update(record['requires'])
-            input_capabilities.update('rpmx(' + value[len('buildinput('):] for value in record['provides'] if value.startswith('buildinput('))
-    build = state['builds'].get(package)
-    if build:
-        requires.update(build['targets'][arch]['requires'])
-    result = set()
-    for provider in state['catalog']:
-        provides = planned_provides(state, provider, arch, target['candidate_repository'], include_removed=True)
-        if requires & provides or input_capabilities & provides or package in state['policy'].get(provider, []) or '*' in state['policy'].get(provider, []):
-            result.add(provider)
-    if build:
-        result.update(build['targets'][arch]['consumed'])
-    else:
-        result.update(previous_inputs(state, package, arch))
-    return result - {package}
-
-
-def rebuild_reasons(state: Transaction, package: str, arch: str) -> set[str]:
+def rebuild_reasons(index: DependencyIndex, package: str) -> set[str]:
     """Prefer verified binary locks over inferred build requirements after resolution."""
+    state, arch = index.state, index.arch
     locked = locked_inputs(state, package, arch)
     build = state['builds'].get(package)
-    if build:
-        runtime = set(build['targets'][arch]['requires'])
-    else:
-        sources = state['catalog'][package]['targets'][arch]['sources']
-        runtime = {value for entry in state['baseline'][arch] if entry['source'] in sources
-                   for value in entry['requires']}
+    runtime = index.runtime(package)
     history = state.get('surfaces', {})
     key = (state['interfaces'] if build else state['baseline_interfaces']).get(package, {}).get(arch)
     records = history.get(key, {}) if key else {}
@@ -151,7 +89,7 @@ def rebuild_reasons(state: Transaction, package: str, arch: str) -> set[str]:
         consumers = {f'{name}:{path}': obj for name, record in records.items()
                      for path, obj in record['objects'].items()}
     reasons = set()
-    for provider in dependencies(state, package, arch):
+    for provider in index.dependencies(package):
         view = input_view(state, package, provider, arch)
         if not view.changed:
             continue
@@ -170,38 +108,19 @@ def next_packages(state: Transaction) -> dict[str, list[str]]:
     reasons = {name: {'recipe inputs changed'} for name in state.get('requested', []) if name not in state['builds']}
     for name in state.get('invalidated', []):
         reasons.setdefault(name, set()).add('recipe inputs changed')
-    for package in state['catalog']:
-        for arch in architectures(state):
-            changes = rebuild_reasons(state, package, arch)
+    for arch in architectures(state):
+        index = DependencyIndex(state, arch)
+        for package in state['catalog']:
+            changes = rebuild_reasons(index, package)
             if changes:
                 reasons.setdefault(package, set()).update(changes)
     return {package: sorted(values) for package, values in sorted(reasons.items())}
 
 
-def build_dependencies(state: Transaction, package: str, arch: str) -> set[str]:
-    """Order builds by inputs available through their candidate repository.
-
-    Runtime dependencies still invalidate consumers, but do not define build
-    order. A recipe using only seed repositories cannot consume candidates.
-    Apply the same profile filters as the resolver before matching providers.
-    """
-    target = state['catalog'][package]['targets'][arch]
-    repository = target['candidate_repository']
-    if repository is None:
-        return set()
-    requires = set(target['build_requires'])
-    result = set()
-    for provider in state['catalog']:
-        if package in state['policy'].get(provider, []) or '*' in state['policy'].get(provider, []):
-            result.add(provider)
-        if requires & planned_provides(state, provider, arch, repository):
-            result.add(provider)
-    return result - {package}
-
-
 def ready_packages(state: Transaction, waiting: set[str]) -> list[str]:
     """Find dependency-closed graph candidates; readiness is checked separately."""
-    edges = {package: set().union(*(build_dependencies(state, package, arch) for arch in architectures(state))) & waiting
+    indexes = [DependencyIndex(state, arch) for arch in architectures(state)]
+    edges = {package: set().union(*(index.build_dependencies(package) for index in indexes)) & waiting
              for package in waiting}
     # A package is ready if everything it waits for can reach it. Those edges
     # form a cycle. select_wave checks which members can use existing RPMs.
@@ -254,8 +173,9 @@ def decide_wave(state: Transaction, eligible: list[str], results: dict[Probe, Re
     arches = architectures(state)
     ready, unresolved = partition(eligible, arches, results)
     blocked: dict[str, Blocked] = {}
+    indexes = [DependencyIndex(state, arch) for arch in arches] if unresolved else []
     for name, failures in unresolved.items():
-        providers = set().union(*(build_dependencies(state, name, arch) for arch in arches))
+        providers = set().union(*(index.build_dependencies(name) for index in indexes))
         blocked[name] = {'providers': sorted(providers), 'targets': failures}
     return ready, blocked
 

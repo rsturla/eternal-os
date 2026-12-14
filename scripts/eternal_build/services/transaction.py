@@ -27,8 +27,8 @@ from eternal_build.planner.inputs import CHECKPOINT_INPUTS, selected as changed_
 from eternal_build.planner.report import report
 from eternal_build.planner.readiness import bootstrap_wave, resolve_targets
 from eternal_build.planner.graph import (
-    ARCHES, architectures, build_dependencies, decide_wave, dependencies, eligible_packages, next_packages,
-    planned_provides, previous_inputs, published_inputs, published_locks, ready_packages,
+    ARCHES, architectures, decide_wave, eligible_packages, next_packages,
+    DependencyIndex, previous_inputs, published_inputs, published_locks, ready_packages,
 )
 from eternal_build.domain.requests import Advance, Export, Initialise, Resume
 from eternal_build.domain.model import (
