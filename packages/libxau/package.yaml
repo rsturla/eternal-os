@@ -1,0 +1,90 @@
+schema: 2
+
+package:
+  name: libxau
+  version: "1.0.12"
+  release: 1
+  summary: X11 authorization library
+  license: MIT
+  upstream: https://gitlab.freedesktop.org/xorg/lib/libxau
+
+sources:
+  # Upstream tag libXau-1.0.12
+  - name: libXau-1.0.12
+    kind: git
+    digest: sha512:d759b1fef77e2f2d8ae0cbec37e9d52febb6774fed0453b58a9c3d3387cb6ef389575ba2a948119ded83550ab7c55e714c783cce1526721ebc31716ec992ef62
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/lib/libxau.git
+        commit: a9c65683e68b3a4349afee5d7673b393fb924d2e
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [pkgconf-devel, autoconf, automake, m4, libtool, perl, gcc, make, bash, coreutils, pkgconf, xorg-macros-devel]
+  sysroot: [xorgproto-devel]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args: [--disable-static]
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [libxau, libxau-devel, libxau-doc]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep]
+      argv: [make, check]
+
+outputs:
+  - name: libxau
+    summary: X11 authorization library
+    files:
+      license: [/usr/share/licenses/libxau/COPYING]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libXau.so.6")'
+
+  - name: libxau-devel
+    summary: X11 authorization library development files
+    files:
+      include: ['@dev', /usr/share/licenses/libxau-devel/COPYING]
+      license: [/usr/share/licenses/libxau-devel/COPYING]
+    dependencies:
+      run:
+        - libxau = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <X11/Xauth.h>
+          int main(void) {
+              char *name = XauFileName();
+              return name == 0;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs xau) -o /tmp/test
+          XAUTHORITY=/tmp/test.auth /tmp/test
+
+  - name: libxau-doc
+    summary: X11 authorization library documentation
+    files:
+      include: ['@man', '@doc', /usr/share/licenses/libxau-doc/COPYING]
+      license: [/usr/share/licenses/libxau-doc/COPYING]
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
