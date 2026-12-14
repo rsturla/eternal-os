@@ -1,0 +1,87 @@
+schema: 2
+
+package:
+  name: libsm
+  version: "1.2.6"
+  release: 1
+  summary: X session management library
+  license: MIT
+  upstream: https://gitlab.freedesktop.org/xorg/lib/libsm
+
+sources:
+  # Upstream tag libSM-1.2.6
+  - name: libsm-1.2.6
+    kind: git
+    digest: sha512:f666496831f7a04a0ae9236f15a3c76ce7666c8200fee2f72185e3addc2f0de3f006a87e739849197e0eb6ad16cc1774648036483beb8792a4c519cd00083820
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/lib/libsm.git
+        commit: 5f6da959a34bcefc425b6e37462553acf44369a3
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [pkgconf-devel, autoconf, automake, m4, libtool, perl, gcc, make, bash, coreutils, pkgconf, xorg-macros-devel]
+  sysroot: [xorgproto-devel, xtrans-devel, libice-devel, libuuid-devel]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args: [--disable-static, --with-libuuid]
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [libsm, libsm-devel]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep]
+      argv: [make, check]
+
+outputs:
+  - name: libsm
+    summary: X session management library
+    files:
+      license: [/usr/share/licenses/libsm/COPYING]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libSM.so.6")'
+
+  - name: libsm-devel
+    summary: X session management library development files
+    files:
+      include: ['@dev', /usr/share/licenses/libsm-devel/COPYING]
+      license: [/usr/share/licenses/libsm-devel/COPYING]
+    dependencies:
+      run:
+        - libsm = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <X11/SM/SMlib.h>
+          #include <stdlib.h>
+          int main(void) {
+              SmProp *prop = calloc(1, sizeof *prop);
+              if (!prop) return 1;
+              SmFreeProperty(prop);
+              return 0;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs sm) -o /tmp/test
+          /tmp/test
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
