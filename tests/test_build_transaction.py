@@ -29,7 +29,9 @@ def fixture():
                                           'candidate_repository': {'exclude': []},
                                           'outputs': [{'name': name, 'provides': [name, name + '-devel']}]}
                                     for arch in TX.ARCHES}}
-    return {'catalog': catalog, 'baseline': baseline, 'builds': {}, 'interfaces': {},
+    return {'schema': 2, 'commit': 'commit', 'tree': 'tree', 'arches': list(TX.ARCHES),
+            'wave': 0, 'build_release': 1, 'pending': [], 'reasons': {},
+            'catalog': catalog, 'baseline': baseline, 'builds': {}, 'interfaces': {},
             'baseline_interfaces': {}, 'policy': {}}
 
 
@@ -147,7 +149,7 @@ class RebuildClosure(unittest.TestCase):
 
     def test_each_wave_records_the_previous_waves_as_its_build_inputs(self):
         state = fixture()
-        state.update(schema=2, requested=['x', 'y', 'z'], pending=['x'], wave=0)
+        state.update(schema=2, requested=['x', 'y', 'z'], pending=['x'], reasons={'x': ['selected']}, wave=0)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = argparse.Namespace(state=root / 'state.json', artifacts=root, final=False)
@@ -185,9 +187,9 @@ class RebuildClosure(unittest.TestCase):
     def test_advance_rejects_a_pending_build_without_architectures(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'state.json'
-            path.write_text(json.dumps(dict(arches=[], pending=['x'], wave=0, builds={})))
+            path.write_text(json.dumps(dict(fixture(), arches=[], pending=['x'])))
             original = path.read_bytes()
-            with self.assertRaisesRegex(ValueError, 'no architecture build view'):
+            with self.assertRaisesRegex(ValueError, 'invalid transaction architectures'):
                 TX.advance(argparse.Namespace(state=path))
             self.assertEqual(path.read_bytes(), original)
 
@@ -376,8 +378,9 @@ class RebuildClosure(unittest.TestCase):
 
     def test_last_wave_refuses_an_unsettled_closure_without_advancing_state(self):
         state = fixture()
-        state.update(pending=['x'], wave=7)
+        state.update(pending=['x'], reasons={'x': ['selected']}, wave=7)
         built(state, 'x', 'new-x')
+        state['builds']['x']['wave'] = 6
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'state.json'
             TX.write(path, state)
@@ -654,7 +657,7 @@ class TransactionReuse(unittest.TestCase):
                 build['targets'][arch]['rpms'] = [{'file': path.name, 'sha256': TX.digest(path),
                                                      'name': name, 'source': name, 'provides': [name + '-devel']}]
         state.update(schema=2, commit='old', tree='old-tree', wave=4, build_release=100,
-                     pending=[], requested=list(state['catalog']), repositories={'x86_64': 'old'})
+                     pending=[], requested=list(state['catalog']), repositories=dict.fromkeys(TX.ARCHES, 'old'))
         previous = root / 'previous/state.json'
         for arch in TX.ARCHES:
             (previous.parent / 'baseline' / arch).mkdir(parents=True)

@@ -17,6 +17,9 @@ import subprocess
 import tempfile
 import zipfile
 
+from eternal_build.adapters.storage import load_state, read_json, write
+from eternal_build.domain.state import IncompatibleState
+
 
 def api(path, body=None, binary=False):
     command = ['gh', 'api', '-H', 'X-GitHub-Api-Version: 2026-03-10',
@@ -58,12 +61,12 @@ def download(run, name, destination, indexes=None):
 
 
 def read(directory):
-    return (json.loads((directory / 'state.json').read_text()),
-            json.loads((directory / 'context.json').read_text()))
+    return (load_state(directory / 'state.json'),
+            read_json(directory / 'context.json'))
 
 
 def save(directory, context):
-    (directory / 'context.json').write_text(json.dumps(context, sort_keys=True, indent=2) + '\n')
+    write(directory / 'context.json', context)
 
 
 def outputs(values):
@@ -76,7 +79,7 @@ def outputs(values):
 
 
 def initialise(args):
-    state = json.loads((args.transaction / 'state.json').read_text())
+    state = load_state(args.transaction / 'state.json')
     context = {'root_run': int(os.environ['GITHUB_RUN_ID']), 'runs': {},
                'source_ref': args.ref.removeprefix('refs/heads/'), 'source_sha': state['commit'], 'pr_number': args.pr_number}
     previous = getattr(args, 'previous_context', None)
@@ -126,7 +129,12 @@ def restore(args):
         with tempfile.TemporaryDirectory(prefix='eternal-reuse-') as temporary:
             source = Path(temporary) / 'transaction'
             download(run['id'], name, source, indexes)
-            state, context = read(source)
+            try:
+                state, context = read(source)
+            except IncompatibleState:
+                if args.run:
+                    raise
+                continue
             same_pr = (context['source_ref'].removeprefix('refs/heads/') == args.ref.removeprefix('refs/heads/')
                        and context.get('pr_number') == args.pr_number)
             base = getattr(args, 'base', None)
@@ -136,12 +144,6 @@ def restore(args):
                     or not (same_pr or merged_base)):
                 if args.run:
                     raise ValueError('reused artifacts belong to another source or pull request')
-                continue
-            # Old snapshots record only library interfaces. Their digests
-            # cannot be compared with the new build-input fingerprints.
-            if state.get('schema') != 2:
-                if args.run:
-                    raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
                 continue
             if state['pending'] or run['conclusion'] != 'success':
                 # A start run can contain a copied pool. Only the run that

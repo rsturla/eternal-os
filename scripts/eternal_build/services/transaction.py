@@ -13,6 +13,8 @@ import urllib.error
 ROOT = Path(__file__).resolve().parents[3]
 
 from eternal_build.evidence import generation as evidence
+from eternal_build.adapters.storage import save_state
+from eternal_build.domain.state import InvalidTransition
 from eternal_build.adapters import repository
 from eternal_build.adapters.repository import (
     RPMX, baseline_interface, baseline_packages, baseline_rpm, binary_directory, capture,
@@ -145,7 +147,7 @@ def initialise(args: argparse.Namespace) -> None:
     if args.published:
         evidence.restore(state, args.published)
     state['pending'] = select_wave(state, args, set(selected))
-    write(args.state, state)
+    save_state(args.state, state)
     emit(state)
 
 
@@ -161,8 +163,6 @@ def reuse(args: argparse.Namespace) -> None:
             'git', '-C', ROOT, 'status', '--porcelain', '--untracked-files=normal').strip():
         raise ValueError('reuse requires a clean checkout of the new commit')
     state = load_state(args.previous)
-    if state.get('schema') != 2:
-        raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
     if not state['builds'] or any(not 0 <= build['wave'] < state['wave'] for build in state['builds'].values()):
         raise ValueError('reuse needs a completed wave')
     if state['pending'] and (state.get('repositories') or not set(state['pending']) <= state.get('reasons', {}).keys()):
@@ -219,7 +219,7 @@ def reuse(args: argparse.Namespace) -> None:
     state['reasons'] = next_packages(state)
     shutil.copytree(args.previous.parent / 'baseline', args.state.parent / 'baseline')
     state['pending'] = select_wave(state, args, set(state['reasons']))
-    write(args.state, state)
+    save_state(args.state, state)
     emit(state)
 
 
@@ -296,8 +296,8 @@ def advance(args: Advance) -> None:
     state['wave'] += 1
     state['pending'] = select_wave(state, args, set(state['reasons']))
     if state['pending'] and (args.final or state['wave'] - state.get('wave_start', 0) >= 32):
-        raise ValueError(f'rebuild closure did not settle: {state["reasons"]}')
-    write(args.state, state)
+        raise InvalidTransition(f'rebuild closure did not settle: {state["reasons"]}')
+    save_state(args.state, state)
     emit(state)
 
 
@@ -309,10 +309,10 @@ def emit(state: Transaction) -> None:
 def seal(args: Export) -> None:
     state = load_state(args.state)
     if state['pending']:
-        raise ValueError('cannot accept an unfinished rebuild closure')
+        raise InvalidTransition('cannot accept an unfinished rebuild closure')
     verify_capabilities(state)
     verify_linkage(state)
     verify_repairs(state, args.artifacts)
     view(args)
     state['repositories'] = {arch: digest(args.output / arch / 'repodata/repomd.xml') for arch in architectures(state)}
-    write(args.state, state)
+    save_state(args.state, state)

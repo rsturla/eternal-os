@@ -86,7 +86,8 @@ class ArtifactTest(unittest.TestCase):
         old.mkdir(parents=True)
         (old / 'example.rpm').write_bytes(b'obsolete candidate')
         state = self.root / 'state.json'
-        state.write_text(json.dumps({'arches': ['x86_64'], 'builds': {'example': {'wave': 2,
+        state.write_text(json.dumps({'schema': 2, 'commit': 'commit', 'tree': 'tree', 'build_release': 1, 'arches': ['x86_64'],
+            'catalog': {'example': {}}, 'wave': 3, 'pending': [], 'reasons': {}, 'builds': {'example': {'wave': 2,
             'targets': {'x86_64': {'rpms': [{'file': rpm.name, 'sha256': checksum}]}}}}}))
         args = argparse.Namespace(state=state, artifacts=self.root / 'artifacts', output=self.root / 'pool')
         pool.pool(args)
@@ -159,7 +160,8 @@ class ArtifactTest(unittest.TestCase):
         profile.parent.mkdir()
         profile.write_text('{}\n')
         transaction = self.root / 'state.json'
-        transaction.write_text(json.dumps({'pending': ['probe'], 'catalog': {'probe': {'hash': 'planned'}}}))
+        transaction.write_text(json.dumps({'schema': 2, 'commit': 'commit', 'tree': 'tree', 'build_release': 1, 'arches': ['x86_64'],
+            'builds': {}, 'wave': 0, 'pending': ['probe'], 'reasons': {'probe': ['requested']}, 'catalog': {'probe': {'hash': 'planned'}}}))
         args = artifacts.Prepare(package='probe', output=self.root / 'prepared', transaction=transaction,
                                  candidates=self.root, cache=self.root / 'cache', rpmx='rpmx')
         with patch.object(artifacts, 'ROOT', self.root), \

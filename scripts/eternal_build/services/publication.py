@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import urllib.parse
 
+from eternal_build.adapters.storage import load_state
 from eternal_build.adapters import repository as repo
 from eternal_build.planner import graph
 from eternal_build.domain.requests import Export, Verify
@@ -23,7 +24,7 @@ def collect(args):
     if not states:
         raise ValueError('no transaction state was uploaded')
     _, latest = max(states)
-    state = json.loads(latest.read_text())
+    state = load_state(latest)
     if state['pending']:
         raise ValueError(f'unfinished rebuild closure: {state["pending"]}')
     shutil.copytree(latest.parent, args.output)
@@ -35,9 +36,7 @@ def collect(args):
 
 
 def stage(args: Export) -> None:
-    state = json.loads(args.state.read_text())
-    if state.get('schema') != 2:
-        raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
+    state = load_state(args.state)
     if state['pending'] or not state.get('repositories'):
         raise ValueError('transaction has not reached acceptance')
     for package, build in state['builds'].items():
@@ -70,7 +69,7 @@ def publication_state(state):
 
 def pool(args):
     """Carry only the latest canonical binaries into the next wave."""
-    state = json.loads(args.state.read_text())
+    state = load_state(args.state)
     for package, build in state['builds'].items():
         for arch in graph.architectures(state):
             source = repo.binary_directory(args.artifacts, package, arch, build['wave'])
@@ -90,7 +89,7 @@ def pack(args):
     """Export only the final, accepted package bytes and their source records."""
     packages = args.output / 'packages'
     stage(Export(state=args.state, artifacts=args.artifacts, output=packages))
-    state = json.loads(args.state.read_text())
+    state = load_state(args.state)
     if not state['builds'] or not state.get('tree'):
         raise ValueError('candidate has no completed builds or source tree identity')
     for package, build in state['builds'].items():
@@ -109,9 +108,7 @@ def pack(args):
 def verify_candidate(directory, tree, source_sha=None):
     """Validate a portable accepted candidate before any signing or publication."""
     candidate = json.loads((directory / 'candidate.json').read_text())
-    state = json.loads((directory / 'state.json').read_text())
-    if state.get('schema') != 2:
-        raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
+    state = load_state(directory / 'state.json')
     if (candidate.get('schema') != 1 or candidate.get('tree') != tree
             or state.get('tree') != tree or candidate.get('commit') != state.get('commit')
             or (source_sha and candidate['commit'] != source_sha)
