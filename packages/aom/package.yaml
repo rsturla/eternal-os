@@ -1,0 +1,149 @@
+schema: 2
+
+package:
+  name: aom
+  version: "3.15.3"
+  release: 1
+  summary: AV1 codec library
+  description: |
+    Alliance for Open Media AV1 codec reference implementation with encoder and decoder.
+  license: BSD-2-Clause
+  upstream: https://aomedia.googlesource.com/aom
+  cpe:
+    vendor: aomedia
+    product: aom
+
+sources:
+  # Upstream tag v3.15.3
+  - name: aom-3.15.3
+    kind: git
+    digest: sha512:e2e83a52fe51deddc3f1b38f2e14468867a26fcb063dab86ee1c6f8acc1cfc8f60fdfb164faf19ee8541da8bc3163c5833d71597c94868a460d7cae4422e0034
+    locators:
+      - kind: git
+        url: https://aomedia.googlesource.com/aom
+        commit: b141d9c45db236335351c8a4b2a14b3ade27c937
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, gcc-c++, cmake, make, bash, coreutils, perl, nasm]
+  pipeline:
+    - uses: cmake/configure
+      with:
+        args:
+          - -DBUILD_SHARED_LIBS=ON
+          - -DENABLE_DOCS=OFF
+          - -DENABLE_EXAMPLES=OFF
+          - -DENABLE_TESTS=OFF
+          - -DENABLE_TESTDATA=OFF
+          - -DENABLE_TOOLS=OFF
+          - -DCONFIG_PIC=1
+          - -DCONFIG_SHARED=1
+          - -DENABLE_NASM=ON
+          - -DENABLE_APPS=ON
+          - -DCMAKE_BUILD_TYPE=Release
+    - uses: cmake/build
+    - uses: cmake/install
+    - uses: license/copy
+      with:
+        files: [LICENSE, PATENTS]
+        outputs: [aom, aom-libs, aom-devel, aom-static]
+    - uses: strip
+
+outputs:
+  - name: aom
+    files:
+      license: [/usr/share/licenses/aom/**]
+    dependencies:
+      run:
+        - aom-libs = ${package.version}-${package.release}
+    tests:
+      - name: encode-and-decode
+        packages: [coreutils]
+        script: |
+          dd if=/dev/zero of=/tmp/input.yuv bs=384 count=1
+          aomenc --width=16 --height=16 --fps=1/1 --limit=1 --cpu-used=6 --passes=1 --ivf -o /tmp/out.ivf /tmp/input.yuv
+          aomdec --rawvideo -o /tmp/output.yuv /tmp/out.ivf
+          test "$(wc -c < /tmp/output.yuv)" = 384
+
+  - name: aom-libs
+    files:
+      include:
+        - /usr/lib*/libaom.so.*
+        - /usr/share/licenses/aom-libs/**
+      license: [/usr/share/licenses/aom-libs/**]
+    tests:
+      - name: load
+        packages: [python3, binutils, grep]
+        script: |
+          # The NASM exception below applies only to x86_64.
+          if [ "$RPMX_TARGET_ARCH" = aarch64 ]; then
+            readelf -nW /usr/lib*/libaom.so.3 | grep -w BTI
+          fi
+          python3 -c 'import ctypes; ctypes.CDLL("libaom.so.3")'
+
+  - name: aom-devel
+    files:
+      include:
+        - '@dev'
+        - /usr/share/licenses/aom-devel/**
+      license: [/usr/share/licenses/aom-devel/**]
+    dependencies:
+      run:
+        - aom-libs = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <aom/aomcx.h>
+          #include <aom/aomdx.h>
+          #include <aom/aom_encoder.h>
+          #include <aom/aom_decoder.h>
+          #include <aom/aom_codec.h>
+          int main(void) {
+              aom_codec_iface_t *enc = aom_codec_av1_cx();
+              aom_codec_iface_t *dec = aom_codec_av1_dx();
+              if (!enc || !dec) return 1;
+              aom_codec_ctx_t ctx;
+              aom_codec_enc_cfg_t cfg;
+              if (aom_codec_enc_config_default(enc, &cfg, 0)) return 4;
+              if (aom_codec_enc_init(&ctx, enc, &cfg, 0)) return 2;
+              aom_codec_destroy(&ctx);
+              if (aom_codec_dec_init(&ctx, dec, NULL, 0)) return 3;
+              aom_codec_destroy(&ctx);
+              return 0;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs aom) -o /tmp/test
+          /tmp/test
+
+  - name: aom-static
+    files:
+      include: ['@static', /usr/share/licenses/aom-static/**]
+      license: [/usr/share/licenses/aom-static/**]
+    dependencies:
+      run: ['aom-devel = ${package.version}-${package.release}']
+    tests:
+      - name: archives
+        packages: [binutils]
+        script: |
+          for lib in libaom; do
+            ar t /usr/lib*/"$lib".a > /tmp/members
+            test -s /tmp/members
+          done
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
+        with:
+          # Upstream x86 NASM routines lack CET properties. Keep SIMD enabled.
+          paths: [/usr/lib64, /usr/lib]
+          skip: [cf-protection]
+      - uses: test/hardening-check
+        with:
+          paths: [/usr/bin]
