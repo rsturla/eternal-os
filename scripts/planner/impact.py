@@ -85,6 +85,31 @@ def remember(state: Transaction, provider: str, records: list[Candidate]) -> str
     return key
 
 
+def compare_tools(old: Candidate, new: Candidate, reason: str) -> tuple[ToolTransition, list[str]]:
+    """Propose only modifications to existing tool files within a single binary."""
+    if (old['name'] != new['name'] or old['source'] != new['source'] or old['arch'] != new['arch']
+            or old['arch'] == 'noarch' or not reason.strip()):
+        raise ValueError('expected matching native RPMs and a reason')
+    name = old['name']
+    before, after = (surfaces([rpm])[name] for rpm in (old, new))
+    if any(p.startswith('rpmx(') for p in old['provides'] + new['provides']):
+        raise ValueError('portable repair capabilities cannot be exempted')
+    for key in ('provides', 'contract', 'abi', 'incorporated'):
+        if before[key] != after[key]:
+            raise ValueError(f'expected a tool-only change, found changed {key}')
+    if before['tools'] == after['tools']:
+        raise ValueError('no tool changes')
+    a, b = ({row[0]: row[1:] for row in rpm['payload']} for rpm in (old, new))
+    for path in sorted(a.keys() | b.keys()):
+        if path not in a or path not in b:
+            raise ValueError(f'file inventory changed at {path}')
+        if a[path][1:] != b[path][1:]:
+            raise ValueError(f'permissions or link changed at {path}')
+    changed = sorted(path for path in a if a[path] != b[path])
+    return (ToolTransition(provider=old['source'], rpm=name, arch=old['arch'],
+                           before=before['tools'], after=after['tools'], reason=reason), changed)
+
+
 def tool_transitions(entries: object, catalog: dict[str, Package], arches: Iterable[str]) -> list[ToolTransition]:
     """A reviewed, directional change to one binary's tool content, never a wildcard."""
     if not isinstance(entries, list):
