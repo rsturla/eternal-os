@@ -104,3 +104,38 @@ def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
             if old['incorporated'] != new['incorporated']:
                 changes.add(f'incorporated input ({name})')
     return changes
+
+
+def verify_linkage(state: Transaction) -> None:
+    """Check retained and rebuilt objects against the final system library set."""
+    history = state.get('surfaces', {})
+    for arch in state['arches']:
+        objects: dict[str, Object] = {}
+        previous: dict[str, set[str]] = {}
+        libraries: dict[str, set[str]] = {}
+        for package in state['catalog']:
+            baseline = state['baseline_interfaces'].get(package, {}).get(arch, '')
+            current = state['interfaces'].get(package, {}).get(arch, baseline)
+            for key, providers in ((baseline, previous), (current, libraries)):
+                for name, surface in history.get(key, {}).items():
+                    for path, obj in surface.get('objects', {}).items():
+                        if key == current:
+                            objects[f'{name}:{path}'] = obj
+                        if shared_library(path) and obj['soname']:
+                            providers.setdefault(obj['soname'], set()).update(obj['exports'])
+        for path, obj in sorted(objects.items()):
+            for library in obj['needed']:
+                if library in previous and library not in libraries:
+                    raise ValueError(f'{arch} {path} still needs removed library {library}')
+                if library not in libraries:
+                    continue
+                missing = {name for name, owner in obj['required'].items()
+                           if owner == library and name not in libraries[library]}
+                # Unversioned symbols carry no explicit owner. Fail if the
+                # previous direct provider lost one and no direct provider remains.
+                lost = previous.get(library, set()).difference(libraries[library])
+                for name in lost.intersection(obj['imports']).difference(obj['weak']):
+                    if not any(name in libraries.get(dep, set()) for dep in obj['needed']):
+                        missing.add(name)
+                if missing:
+                    raise ValueError(f'{arch} {path} needs unavailable symbols from {library}: {sorted(missing)}')

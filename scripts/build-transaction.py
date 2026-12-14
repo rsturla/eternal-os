@@ -24,7 +24,7 @@ from planner.repository import (
     read_remote, run, snapshot_key, verify_repairs, view, write,
 )
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
-from planner.impact import remember
+from planner.impact import remember, verify_linkage
 from planner.inputs import tree_inputs
 from planner.report import report
 from planner.readiness import bootstrap_wave, resolve_targets
@@ -310,6 +310,7 @@ def seal(args: argparse.Namespace) -> None:
     state = load_state(args.state)
     if state['pending']:
         raise ValueError('cannot accept an unfinished rebuild closure')
+    verify_linkage(state)
     verify_repairs(state, args.artifacts)
     view(args)
     state['repositories'] = {arch: digest(args.output / arch / 'repodata/repomd.xml') for arch in architectures(state)}
