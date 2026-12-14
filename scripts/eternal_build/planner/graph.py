@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 
+from eternal_build.planner.cycles import ready_components
 from eternal_build.planner.index import DependencyIndex, input_history, previous_inputs
 from eternal_build.evidence.fingerprints import RPM_COMPARISON
 from eternal_build.planner.impact import affected_inputs
@@ -141,19 +142,7 @@ def ready_packages(state: Transaction, waiting: set[str], indexes: list[Dependen
     indexes = dependency_indexes(state, indexes)
     edges = {package: set().union(*(index.build_dependencies(package) for index in indexes)) & waiting
              for package in waiting}
-    # A package is ready if everything it waits for can reach it. Those edges
-    # form a cycle. select_wave checks which members can use existing RPMs.
-    def closure(start):
-        seen, pending = set(), list(edges[start])
-        while pending:
-            current = pending.pop()
-            if current not in seen:
-                seen.add(current)
-                pending.extend(edges[current] - seen)
-        return seen
-    closures = {package: closure(package) for package in waiting}
-    return sorted(package for package, providers in closures.items()
-                  if all(package in closures[provider] for provider in providers))
+    return ready_components(edges)
 
 
 def eligible_packages(state: Transaction, waiting: set[str], indexes: list[DependencyIndex]) -> list[str]:
