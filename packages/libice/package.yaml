@@ -1,0 +1,87 @@
+schema: 2
+
+package:
+  name: libice
+  version: "1.1.2"
+  release: 1
+  summary: X inter-client exchange library
+  license: X11
+  upstream: https://gitlab.freedesktop.org/xorg/lib/libice
+
+sources:
+  # Upstream tag libICE-1.1.2
+  - name: libice-1.1.2
+    kind: git
+    digest: sha512:a9c5a015bbe3a29311ad399ce741331186400606ffcf1c5981d0534f26d5324d2ec6bcff245ed551063ca1f566cf35f16c8c7c026ebcfd9f9fad16f32bc58e12
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/lib/libice.git
+        commit: adf389fc19aedbf1be077b05365d164cd6f463d8
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [pkgconf-devel, autoconf, automake, m4, libtool, perl, gcc, make, bash, coreutils, pkgconf, xorg-macros-devel]
+  sysroot: [xorgproto-devel, xtrans-devel]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args: [--disable-static]
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [libice, libice-devel]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep]
+      argv: [make, check]
+
+outputs:
+  - name: libice
+    summary: X inter-client exchange library
+    files:
+      license: [/usr/share/licenses/libice/COPYING]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libICE.so.6")'
+
+  - name: libice-devel
+    summary: X inter-client exchange library development files
+    files:
+      include: ['@dev', /usr/share/licenses/libice-devel/COPYING]
+      license: [/usr/share/licenses/libice-devel/COPYING]
+    dependencies:
+      run:
+        - libice = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <X11/ICE/ICElib.h>
+          #include <stdlib.h>
+          static void watch(IceConn c, IcePointer data, Bool opening, IcePointer *state) {}
+          int main(void) {
+              if (!IceAddConnectionWatch(watch, NULL)) return 1;
+              IceRemoveConnectionWatch(watch, NULL);
+              return 0;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs ice) -o /tmp/test
+          /tmp/test
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
