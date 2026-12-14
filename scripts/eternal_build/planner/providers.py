@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
-from eternal_build.domain.model import input_view
+from eternal_build.domain.model import Surface, input_view
 from eternal_build.planner.graph import locked_inputs
 from eternal_build.planner.index import DependencyIndex
 
@@ -23,6 +23,11 @@ class Choice:
         old = ', '.join(sorted(self.previous))
         new = ', '.join(sorted(current))
         return f'{self.capability} provider changed from {old} to {new} on {arch}'
+
+
+def contracts(records: dict[str, Surface], capability: str) -> dict[str, str]:
+    """Ignore payload-only changes when comparing alternative providers."""
+    return {name: rpm['contract'] for name, rpm in records.items() if capability in rpm['provides']}
 
 
 def choices(index: DependencyIndex, package: str) -> list[Choice]:
@@ -49,11 +54,11 @@ def choices(index: DependencyIndex, package: str) -> list[Choice]:
                 previous.update(names)
                 available.update(names)
                 continue
-            before = history.get(view.consumed or '', {})
-            after = history.get(view.current, {})
-            previous.update(name for name, rpm in before.items() if capability in rpm['provides'])
-            available.update(name for name, rpm in after.items() if capability in rpm['provides'])
-            changed |= view.changed
+            before = contracts(history.get(view.consumed or '', {}), capability)
+            after = contracts(history.get(view.current, {}), capability)
+            previous.update(before)
+            available.update(after)
+            changed |= before != after
         if not changed:
             continue
         allowed = {name for name in available

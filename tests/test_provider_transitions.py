@@ -33,7 +33,7 @@ def fixture():
     return dict(catalog=catalog, baseline=baseline, arches=list(tx.ARCHES), policy={}, published=published,
                 interfaces={'openssl4': dict.fromkeys(tx.ARCHES, 'four')}, builds=builds,
                 baseline_interfaces={'openssl4': dict.fromkeys(tx.ARCHES, 'empty')},
-                surfaces={'empty': {}, 'four': {'openssl4-devel': {'provides': ['openssl4-devel', 'openssl-devel']}}},
+                surfaces={'empty': {}, 'four': {'openssl4-devel': {'contract': 'v4', 'provides': ['openssl4-devel', 'openssl-devel']}}},
                 commit='test', wave=1, reasons={}, build_release=1)
 
 
@@ -67,6 +67,15 @@ class ProviderSelection(unittest.TestCase):
         self.assertEqual(self.candidates('pinned'), [])
         self.state['policy']['openssl4'] = ['pinned']
         self.assertIn('pinned', tx.next_packages(self.state))
+
+    def test_recheck_version_changes_but_skip_tool_payload_churn(self):
+        self.state['baseline_interfaces']['openssl4'][self.arch] = 'previous'
+        record = self.state['surfaces']['four']['openssl4-devel']
+        old = dict(record, tools='old')
+        self.state['surfaces']['previous'] = {'openssl4-devel': old}
+        self.assertEqual(self.candidates(), [])
+        old['contract'] = 'v3'
+        self.assertEqual(len(self.candidates()), 1)
 
     def test_exclusions_and_empty_and_missing_locks(self):
         target = self.state['catalog']['generic']['targets'][self.arch]
