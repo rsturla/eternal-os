@@ -157,6 +157,39 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
                 '--state', '.work/transaction/state.json', '--cache', cls.cache, '--base-url', published.as_uri(),
                 '--packages', json.dumps(selected), '--build-release', release)
 
+    def test_generic_consumer_follows_new_stream_while_pinned_consumer_stays(self):
+        project = self.project('provider-switch')
+        # Both consumers build against A before D is visible. D provides the
+        # newer virtual capability while the concrete A package stays installed.
+        for name in PACKAGES:
+            path = project / 'packages' / name / 'package.yaml'
+            recipe = yaml.safe_load(path.read_text())
+            if name in ('wave-a', 'wave-d'):
+                recipe['package']['version'] = '3' if name == 'wave-a' else '4'
+                recipe['outputs'][0]['dependencies'] = {'provides': ['wave-api = ${package.version}']}
+            if name != 'wave-a':
+                recipe['build']['packages'][-1] = {'wave-b': 'wave-api', 'wave-c': 'wave-a', 'wave-d': 'wave-b'}[name]
+                (path.parent / 'files/marker.h').write_text('#define INPUT_MARKER "stable"\n')
+            path.write_text(yaml.safe_dump(recipe, sort_keys=False))
+        self.initialise(project, self.empty, PACKAGES)
+        state = project / '.work/transaction/state.json'
+        artifacts = project / '.work/artifacts'
+        executor = load(project, 'build-waves').LocalExecutor(artifacts, self.cache, self.rpmx)
+        planner = load(project, 'build-transaction')
+        for expected in (['wave-a'], ['wave-b', 'wave-c'], ['wave-d'], ['wave-b']):
+            current = json.loads(state.read_text())
+            self.assertEqual(current['pending'], expected)
+            if expected == ['wave-b']:
+                self.assertEqual(current['builds']['wave-b']['targets'][self.arch]['locked'], {'wave-a': ['wave-a']})
+                self.assertIn('wave-api provider changed from wave-a to wave-d', current['reasons']['wave-b'][0])
+            executor.build_wave(state)
+            self.advance(planner, state, artifacts)
+        final = json.loads(state.read_text())
+        self.assertEqual(final['pending'], [])
+        locks = planner.published_locks(final)
+        self.assertEqual(locks['wave-b'][self.arch], {'wave-d': ['wave-d']})
+        self.assertEqual(locks['wave-c'][self.arch], {'wave-a': ['wave-a']})
+
     def test_new_stream_in_a_cycle_waits_for_a_compatible_candidate(self):
         project = self.project('new-stream-cycle')
         path = project / 'packages/wave-a/package.yaml'
