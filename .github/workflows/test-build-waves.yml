@@ -51,7 +51,7 @@ jobs:
           path: |
             ${{ runner.temp }}/rpm-wave-evidence/**/commands.log
             ${{ runner.temp }}/rpm-wave-evidence/**/state.json
-            ${{ runner.temp }}/rpm-wave-evidence/**/locks/*
+            ${{ runner.temp }}/rpm-wave-evidence/**/inputs/*.json
             ${{ runner.temp }}/rpm-wave-evidence/**/manifest.json
             ${{ runner.temp }}/rpm-wave-evidence/**/source-manifest.json
             ${{ runner.temp }}/rpm-wave-evidence/**/candidate.json

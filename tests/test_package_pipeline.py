@@ -104,6 +104,22 @@ class ArtifactTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
             pool.pool(args)
 
+    def test_build_receipt_must_match_locked_roots_without_test_tools(self):
+        def root(checksum):
+            return {'packages': {'x86_64': [{'checksum': checksum}]}}
+
+        inputs = {'root': root('compiler'), 'sysroot': root('headers'), 'tests': {'case': root('test-tool')}}
+        receipt = {'roots_complete': True, 'inputs': [
+            {'root': 'build', 'checksum': 'compiler'}, {'root': 'sysroot', 'checksum': 'headers'}]}
+        artifacts.verify_build_receipt('probe.rpm', receipt, inputs)
+        with self.assertRaisesRegex(ValueError, 'missing complete'):
+            artifacts.verify_build_receipt('probe.rpm', dict(receipt, roots_complete=False), inputs)
+        for field, value in [('root', 'build'), ('checksum', 'other'), ('checksum', 'test-tool')]:
+            with self.subTest(field=field, value=value):
+                changed = [receipt['inputs'][0], dict(receipt['inputs'][1], **{field: value})]
+                with self.assertRaisesRegex(ValueError, 'differ from locked'):
+                    artifacts.verify_build_receipt('probe.rpm', dict(receipt, inputs=changed), inputs)
+
     def test_seed_package_is_not_mistaken_for_a_same_named_candidate(self):
         path = self.root / 'bash.rpm'
         path.write_bytes(b'Fedora bash bytes')
