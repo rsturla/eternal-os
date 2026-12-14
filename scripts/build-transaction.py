@@ -3,7 +3,6 @@
 
 import argparse
 import ast
-import fnmatch
 import gzip
 import hashlib
 import http.client
@@ -32,11 +31,14 @@ if str(ROOT / 'scripts') not in sys.path:
     sys.path.insert(0, str(ROOT / 'scripts'))
 
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
+from planner.graph import (
+    ARCHES, architectures, build_dependencies, decide_wave, dependencies, eligible_packages, next_packages,
+    planned_provides, previous_inputs, published_inputs, ready_packages,
+)
 from planner.model import (
-    BuildTarget, Candidate, Consumed, Package, Published, Repository, Target, Transaction, input_view,
+    BuildTarget, Candidate, Package, Published, Target, Transaction,
 )
 
-ARCHES = ('x86_64', 'aarch64')
 RPMX = os.environ.get('RPMX', 'rpmx')
 _PROVENANCE_SPEC = importlib.util.spec_from_file_location('build_provenance', ROOT / 'scripts/build-provenance.py')
 if _PROVENANCE_SPEC is None or _PROVENANCE_SPEC.loader is None:
@@ -74,10 +76,6 @@ def write(path, value):
 
 def load_state(path: Path) -> Transaction:
     return json.loads(path.read_text())
-
-
-def architectures(state: Transaction) -> list[str] | tuple[str, ...]:
-    return state.get('arches', ARCHES)
 
 
 def capability(requirement):
@@ -429,157 +427,28 @@ def baseline_interface(state: Transaction, package: str, arch: str, directory: P
     return fingerprint(records, package in state['policy'])
 
 
-def planned_provides(state: Transaction, provider: str, arch: str, repository: Repository | None,
-                     *, include_removed=False) -> set[str]:
-    """Potential providers for graph edges, including outputs not yet built."""
-    if repository is None:
-        return set()
-    target = state['catalog'][provider]['targets'][arch]
-    records = list(state['baseline'][arch])
-    if provider in state['builds']:
-        records += state['builds'][provider]['targets'][arch]['rpms']
-    outputs: dict[str, set[str]] = {}
-    for output in target['outputs']:
-        outputs.setdefault(output['name'], set()).update(output['provides'])
-    for record in records:
-        if record['source'] in target['sources'] and (include_removed or record['name'] in outputs):
-            outputs.setdefault(record['name'], set()).update(record['provides'])
-    return {value for name, values in outputs.items()
-            if not any(fnmatch.fnmatchcase(name, pattern) for pattern in repository.get('exclude', []))
-            for value in values}
-
-
-def previous_inputs(state: Transaction, package: str, arch: str) -> list[str]:
-    # The published lock is authoritative for indirect inputs until this
-    # recipe rebuilds, even if the new recipe no longer declares them.
-    providers = state.get('published', {}).get('consumed', {}).get(package, {}).get(arch, [])
-    if not isinstance(providers, list) or not all(isinstance(p, str) for p in providers):
-        raise ValueError(f'invalid published inputs for {package}/{arch}')
-    return sorted(set(providers).intersection(state['catalog']))
-
-
-def published_inputs(state: Transaction) -> Consumed:
-    """Keep the last successful lock for each unmodified recipe and arch."""
-    previous = state.get('published', {}).get('consumed', {})
-    result = {name: {arch: previous_inputs(state, name, arch) for arch in targets}
-              for name, targets in previous.items() if name in state['catalog']}
-    for name, build in state['builds'].items():
-        for arch, target in build['targets'].items():
-            result.setdefault(name, {})[arch] = target['consumed']
-    return result
-
-
-def dependencies(state: Transaction, package: str, arch: str) -> set[str]:
-    target = state['catalog'][package]['targets'][arch]
-    requires = set(target['requires']) | set(target['build_requires'])
-    input_capabilities: set[str] = set()
-    for record in state['baseline'][arch]:
-        if record['source'] in target['sources']:
-            requires.update(record['requires'])
-            input_capabilities.update('rpmx(' + value[len('buildinput('):] for value in record['provides'] if value.startswith('buildinput('))
-    build = state['builds'].get(package)
-    if build:
-        requires.update(build['targets'][arch]['requires'])
-    result = set()
-    for provider in state['catalog']:
-        provides = planned_provides(state, provider, arch, target['candidate_repository'], include_removed=True)
-        if requires & provides or input_capabilities & provides or package in state['policy'].get(provider, []) or '*' in state['policy'].get(provider, []):
-            result.add(provider)
-    if build:
-        result.update(build['targets'][arch]['consumed'])
-    else:
-        result.update(previous_inputs(state, package, arch))
-    return result - {package}
-
-
-def next_packages(state: Transaction) -> dict[str, list[str]]:
-    reasons = {name: {'recipe inputs changed'} for name in state.get('requested', []) if name not in state['builds']}
-    for name in state.get('invalidated', []):
-        reasons.setdefault(name, set()).add('recipe inputs changed')
-    for package in state['catalog']:
-        for arch in architectures(state):
-            for provider in dependencies(state, package, arch):
-                if input_view(state, package, provider, arch).changed:
-                    reasons.setdefault(package, set()).add(f'{provider} changed build inputs on {arch}')
-    return {package: sorted(values) for package, values in sorted(reasons.items())}
-
-
-def build_dependencies(state: Transaction, package: str, arch: str) -> set[str]:
-    """Order builds by inputs available through their candidate repository.
-
-    Runtime dependencies still invalidate consumers, but do not define build
-    order. A recipe using only seed repositories cannot consume candidates.
-    Apply the same profile filters as the resolver before matching providers.
-    """
-    target = state['catalog'][package]['targets'][arch]
-    repository = target['candidate_repository']
-    if repository is None:
-        return set()
-    requires = set(target['build_requires'])
-    result = set()
-    for provider in state['catalog']:
-        if package in state['policy'].get(provider, []) or '*' in state['policy'].get(provider, []):
-            result.add(provider)
-        if requires & planned_provides(state, provider, arch, repository):
-            result.add(provider)
-    return result - {package}
-
-
-def ready_packages(state: Transaction, waiting: set[str]) -> list[str]:
-    """Find dependency-closed graph candidates; readiness is checked separately."""
-    edges = {package: set().union(*(build_dependencies(state, package, arch) for arch in architectures(state))) & waiting
-             for package in waiting}
-    # A package is ready if everything it waits for can reach it. Those edges
-    # form a cycle. select_wave checks which members can use existing RPMs.
-    def closure(start):
-        seen, pending = set(), list(edges[start])
-        while pending:
-            current = pending.pop()
-            if current not in seen:
-                seen.add(current)
-                pending.extend(edges[current] - seen)
-        return seen
-    closures = {package: closure(package) for package in waiting}
-    return sorted(package for package, providers in closures.items()
-                  if all(package in closures[provider] for provider in providers))
-
-
 def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
     """Try the frozen snapshot first. Order repairs to avoid repeated work."""
-    initial = state['wave'] == state.get('wave_start', 0)
-    # A repair can require a specific provider revision even when the
-    # baseline resolves and the replacement's payload is byte-identical.
-    if initial and not state.get('repairs'):
-        eligible = sorted(waiting)
-    else:
-        eligible = ready_packages(state, waiting)
+    eligible = eligible_packages(state, waiting)
     state['blocked'] = {}
     if not waiting:
         return []
-    ready = []
+    results = {}
     artifacts = getattr(args, 'artifacts', Path('.work/candidates'))
     cache = getattr(args, 'cache', Path(os.environ.get('RPMX_CACHE', Path.home() / '.cache/rpmx/cas')))
     with tempfile.TemporaryDirectory(prefix='eternal-readiness-') as temporary:
         repository = Path(temporary) / 'repository'
         view(argparse.Namespace(state=args.state, artifacts=artifacts, output=repository), state=state)
         for package in eligible:
-            failures = {}
             for arch in architectures(state):
                 evidence = args.state.parent / 'readiness' / f'wave-{state["wave"]}' / package / arch
                 if evidence.exists():
                     shutil.rmtree(evidence)
                 print(f'Checking inputs for {package}/{arch}', file=sys.stderr, flush=True)
-                failure = recipe_inputs.resolve(RPMX, ROOT / 'packages' / package / 'package.yaml',
+                results[package, arch] = recipe_inputs.resolve(RPMX, ROOT / 'packages' / package / 'package.yaml',
                     arch, repository.resolve().as_uri(), cache, evidence,
                     state['build_release'] + state['wave'])
-                if failure:
-                    failures[arch] = failure
-            if failures:
-                state['blocked'][package] = {'providers': sorted(set().union(*(
-                    build_dependencies(state, package, arch) for arch in architectures(state)))),
-                    'targets': failures}
-            else:
-                ready.append(package)
+    ready, state['blocked'] = decide_wave(state, eligible, results)
     if not ready:
         details = json.dumps(state['blocked'], sort_keys=True, indent=2)
         raise ValueError(f'no buildable package in the dependency closure; '
