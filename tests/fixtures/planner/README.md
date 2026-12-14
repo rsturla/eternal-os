@@ -47,3 +47,9 @@ to four capabilities. Its next repository contained the scdoc RPM from
 the previous wave, leaving cmake, gcc-c++ and python3 unresolved. This was
 a stall of the smoke run only. Replay supplies recorded outcomes in place
 of external repository assembly and rpmx resolution.
+
+## Fingerprint compatibility
+
+The x86_64 bash-binsh record retains the four fields read by the fingerprint
+function. Its shell symlink counts in both modes. The license counts only in
+the full policy digest. Both reference hashes were computed with fd75d1b.

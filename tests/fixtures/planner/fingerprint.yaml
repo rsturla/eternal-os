@@ -1,0 +1,18 @@
+file: bash-binsh-5.3.9-1.eternal+build1795103093.x86_64.rpm
+record:
+  name: bash-binsh
+  provides: [/bin/sh, bash-binsh, bash-binsh(x86-64)]
+  contract:
+  - [PROVIDE, /bin/sh, '0', '']
+  - [PROVIDE, bash-binsh, '8', 5.3.9]
+  - [PROVIDE, bash-binsh(x86-64), '8', 5.3.9]
+  - [REQUIRE, bash, '8', 5.3.9]
+  - [REQUIRE, filesystem, '0', '']
+  - [REQUIRE, rpmlib(CompressedFileNames), '16777226', 3.0.4-1]
+  - [REQUIRE, rpmlib(FileDigests), '16777226', 4.6.0-1]
+  - [REQUIRE, rpmlib(PayloadFilesHavePrefix), '16777226', 4.0-1]
+  payload:
+  - [/usr/bin/sh, '0000000000000000000000000000000000000000000000000000000000000000', '0120777', bash]
+  - [/usr/share/licenses/bash-binsh/COPYING, 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903, '0100644', X]
+normal: cc8f627ba707b4b96494f9e0c1a348828113e24e49812a6f344c9176d0e6308f
+policy: 631cdb2147e4f4583f4bc792e9b2e46ce0e0cdbfb9f7db3840fbb022e3bf5bb7

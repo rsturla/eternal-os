@@ -184,3 +184,10 @@ class BootstrapReplay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no buildable package'):
             replay(state, {'rpm'}, {('rpm', arch): {'missing': remaining}})
         self.assertEqual(state['blocked']['rpm']['targets'][arch]['missing'], ['cmake', 'gcc-c++', 'python3'])
+
+
+class FingerprintReplay(unittest.TestCase):
+    def test_published_shell_symlink_and_license_match_both_reference_digests(self):
+        data = yaml.safe_load((FIXTURES / 'fingerprint.yaml').read_text())
+        self.assertEqual(TX.fingerprint([data['record']]), data['normal'])
+        self.assertEqual(TX.fingerprint([data['record']], all_files=True), data['policy'])
