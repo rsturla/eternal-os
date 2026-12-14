@@ -131,6 +131,10 @@ def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
         explicit = any(value.startswith('rpmx(') for value in provides)
         if name not in locked and not runtime.intersection(provides) and not explicit:
             continue
+        # A new alternative cannot break an existing runtime requirement.
+        # Direct build requirements follow the resolver's stream choice.
+        if old is None and new is not None and name not in locked and not explicit:
+            continue
         if old is None or new is None:
             changes.add(f'RPM availability ({name})')
             continue
