@@ -12,8 +12,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from planner.impact import surfaces
-from planner.repository import inspect_rpm
+from eternal_build.planner.impact import surfaces
+from eternal_build.adapters.repository import inspect_rpm
 
 PROVIDERS = ['binutils', 'libffi', 'perl-5.44', 'python-3.15']
 input_history = runpy.run_path(str(ROOT / 'scripts/package-artifacts.py'))['input_history']

@@ -3,8 +3,8 @@
 import argparse
 import json
 
-from .graph import architectures, build_dependencies, dependencies, locked_inputs
-from .model import Transaction, input_view
+from eternal_build.planner.graph import architectures, build_dependencies, dependencies, locked_inputs
+from eternal_build.domain.model import Transaction, input_view
 
 
 def decision(state: Transaction, package: str) -> dict:

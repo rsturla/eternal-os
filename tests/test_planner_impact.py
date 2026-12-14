@@ -12,8 +12,8 @@ SPEC = importlib.util.spec_from_file_location('transaction_tests', Path(__file__
 helpers = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(helpers)
 TX = helpers.TX
-from planner.repository import library_interface
-from planner.impact import dynamic_interface, surfaces
+from eternal_build.adapters.repository import library_interface
+from eternal_build.planner.impact import dynamic_interface, surfaces
 
 
 def rpm(name, path, checksum, abi=None):
@@ -43,10 +43,10 @@ class InterfaceTests(unittest.TestCase):
         self.assertIsNone(dynamic_interface('not an ELF report'))
 
     def test_unknown_reader_or_missing_exports_uses_content(self):
-        with patch('planner.repository.subprocess.run', side_effect=FileNotFoundError):
+        with patch('eternal_build.adapters.repository.subprocess.run', side_effect=FileNotFoundError):
             self.assertIsNone(library_interface(Path('libx.so')))
-        with patch('planner.repository.subprocess.run', return_value=subprocess.CompletedProcess(
-                [], 0, stdout='partial', stderr='warning')), patch('planner.repository.dynamic_interface') as parse:
+        with patch('eternal_build.adapters.repository.subprocess.run', return_value=subprocess.CompletedProcess(
+                [], 0, stdout='partial', stderr='warning')), patch('eternal_build.adapters.repository.dynamic_interface') as parse:
             self.assertIsNone(library_interface(Path('libx.so')))
             parse.assert_not_called()
         for path in ('/usr/lib/libx.so', '/lib64/libx.so.1', '/usr/lib64/libx.so.2.1'):
@@ -57,7 +57,7 @@ class InterfaceTests(unittest.TestCase):
             self.assertNotEqual(surfaces([old])['x']['abi'], surfaces([new])['x']['abi'])
 
     def test_added_capability_and_unconstrained_version_do_not_break_consumers(self):
-        from planner.impact import contract_changed
+        from eternal_build.planner.impact import contract_changed
         record = rpm('x', '/usr/lib64/libx.so.1', 'code', 'abi')
         old = surfaces([record])['x']
         record['provides'].append('libx.so.1(API_2)')
@@ -98,7 +98,7 @@ class SelectionTests(unittest.TestCase):
         self.consumer.update(consumed=['x'], locked={'x': ['x']})
 
     def change(self, old, new):
-        from planner.impact import remember
+        from eternal_build.planner.impact import remember
         for key, records in [('baseline_interfaces', old), ('interfaces', new)]:
             self.state[key]['x'][self.arch] = remember(self.state, 'x', records)
         return TX.next_packages(self.state).get('y', [])
@@ -179,9 +179,9 @@ class SelectionTests(unittest.TestCase):
 
 class DirectionalCompatibility(unittest.TestCase):
     def test_versioned_symbol_removal_selects_its_user_only(self):
-        from planner.repository import elf_report
-        from planner.elf import parse
-        from planner.impact import affected_inputs
+        from eternal_build.adapters.repository import elf_report
+        from eternal_build.evidence.elf import parse
+        from eternal_build.planner.impact import affected_inputs
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             script = root / 'api.map'
@@ -215,7 +215,7 @@ class DirectionalCompatibility(unittest.TestCase):
             self.assertNotEqual(broken.returncode, 0)
             self.assertIn('foo', broken.stderr)
             self.assertEqual(execute('bar').returncode, 0)
-            from planner.elf import losses
+            from eternal_build.evidence.elf import losses
             obj = old['x']['objects'][path]
             self.assertIsNone(losses(dict(obj, needed=['a', 'b']), dict(obj, needed=['b', 'a'])))
             self.assertIsNone(losses(dict(obj, needed=['a']), dict(obj, needed=[])))
@@ -231,7 +231,7 @@ class DirectionalCompatibility(unittest.TestCase):
             self.assertTrue(changes(removed, {'bar': dict(users['bar'], dynamic=True)}))
             self.assertTrue(changes(removed, {'bar': dict(users['bar'], needed=[])}))
             self.assertFalse(changes(added, None))
-            from planner.impact import verify_linkage
+            from eternal_build.planner.impact import verify_linkage
             self.assertEqual(users['foo']['required']['foo@API_1'], 'libx.so.1')
             state = {'arches': ['x86_64'], 'catalog': {'x': {}, 'consumer': {}},
                      'baseline_interfaces': {'x': {'x86_64': 'old'}, 'consumer': {'x86_64': 'user'}},
@@ -249,7 +249,7 @@ class DirectionalCompatibility(unittest.TestCase):
 
 class FinalCapabilities(unittest.TestCase):
     def test_retained_consumer_needs_replacement_provider(self):
-        from planner.impact import verify_capabilities
+        from eternal_build.planner.impact import verify_capabilities
         old = dict(source='x', name='old', provides=['feature'], requires=[])
         app = dict(source='app', name='consumer', provides=[], requires=['feature'])
         replacement = dict(old, name='replacement', provides=[])
@@ -263,7 +263,7 @@ class FinalCapabilities(unittest.TestCase):
 
 class ReleaseInventory(unittest.TestCase):
     def test_final_inventory_checks_strong_imports_and_transitive_dependencies(self):
-        from planner.elf import verify_objects
+        from eternal_build.evidence.elf import verify_objects
         lib = dict(target=['ELF64'], soname='libx.so.1', needed=[], imports=[], weak=[], required={},
                    executable=False, exports={'run': 'FUNC'})
         wrapper = dict(lib, soname='libwrapper.so', needed=['libx.so.1'], exports={})

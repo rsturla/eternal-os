@@ -2,7 +2,6 @@
 """Plan dependency rebuilds and assemble fixed repository views for one main build."""
 
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -17,30 +16,27 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / 'scripts') not in sys.path:
     sys.path.insert(0, str(ROOT / 'scripts'))
 
-from planner import evidence, repository
-from planner.repository import (
+from eternal_build.evidence import generation as evidence
+from eternal_build.adapters import repository
+from eternal_build.adapters.repository import (
     RPMX, baseline_interface, baseline_packages, baseline_rpm, binary_directory, capture,
     checked_binaries, digest, frozen_view, inspect_rpm, load_state, primary, provenance,
     read_remote, run, snapshot_key, verify_repairs, view, write,
 )
-from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
-from planner.impact import remember, verify_capabilities, verify_linkage
-from planner.inputs import tree_inputs
-from planner.report import report
-from planner.readiness import bootstrap_wave, resolve_targets
-from planner.graph import (
+from eternal_build.evidence.fingerprints import archive_fingerprint, dependency_contract, fingerprint
+from eternal_build.planner.impact import remember, verify_capabilities, verify_linkage
+from eternal_build.planner.inputs import tree_inputs
+from eternal_build.planner.report import report
+from eternal_build.planner.readiness import bootstrap_wave, resolve_targets
+from eternal_build.planner.graph import (
     ARCHES, architectures, build_dependencies, decide_wave, dependencies, eligible_packages, next_packages,
     planned_provides, previous_inputs, published_inputs, published_locks, ready_packages,
 )
-from planner.model import (
+from eternal_build.domain.model import (
     BuildTarget, Package, Published, Target, Transaction,
 )
 
-_INPUTS_SPEC = importlib.util.spec_from_file_location('recipe_inputs', ROOT / 'scripts/recipe-inputs.py')
-if _INPUTS_SPEC is None or _INPUTS_SPEC.loader is None:
-    raise ImportError("cannot load inputs helper")
-recipe_inputs = importlib.util.module_from_spec(_INPUTS_SPEC)
-_INPUTS_SPEC.loader.exec_module(recipe_inputs)
+from eternal_build.adapters import rpmx as recipe_inputs
 
 
 def capability(requirement):

@@ -5,8 +5,8 @@ from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from itertools import product
 import os
 
-from .graph import Probe, Resolution, bootstrap_candidates, partition
-from .model import Target
+from eternal_build.planner.graph import Probe, Resolution, bootstrap_candidates, partition
+from eternal_build.domain.model import Target
 
 
 def resolve_targets(packages: Sequence[str], arches: Sequence[str],

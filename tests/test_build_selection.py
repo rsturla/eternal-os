@@ -20,8 +20,8 @@ class BuildSelectionTest(unittest.TestCase):
         (self.root / 'scripts').mkdir()
         for name in ('affected.sh', 'package-hash.sh', 'list-packages.sh'):
             shutil.copy2(ROOT / 'scripts' / name, self.root / 'scripts' / name)
-        (self.root / 'scripts/planner').mkdir()
-        shutil.copy2(ROOT / 'scripts/planner/inputs.py', self.root / 'scripts/planner')
+        (self.root / 'scripts/eternal_build/planner').mkdir(parents=True)
+        shutil.copy2(ROOT / 'scripts/eternal_build/planner/inputs.py', self.root / 'scripts/eternal_build/planner')
         for name in ('glibc-2.44', 'consumer', 'eternal-release'):
             path = self.root / 'packages' / name / 'package.yaml'
             path.parent.mkdir(parents=True)
@@ -51,21 +51,21 @@ class BuildSelectionTest(unittest.TestCase):
         return dict(line.split() for line in output.splitlines())
 
     def test_selection_hashes_and_reuse_share_one_policy(self):
-        spec = importlib.util.spec_from_file_location('inputs', ROOT / 'scripts/planner/inputs.py')
+        spec = importlib.util.spec_from_file_location('inputs', ROOT / 'scripts/eternal_build/planner/inputs.py')
         policy = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(policy)
         all_names = ['consumer', 'eternal-release', 'glibc-2.44']
         for path, selection, invalidated in [
                 ('scripts/build-transaction.py', [], []),
                 ('scripts/bootstrap-waves.py', [], []),
-                ('scripts/planner/readiness.py', [], []),
-                ('scripts/planner/graph.py', [], []),
-                ('scripts/planner/repository.py', all_names, all_names),
-                ('scripts/planner/model.py', [], []),
+                ('scripts/eternal_build/planner/readiness.py', [], []),
+                ('scripts/eternal_build/planner/graph.py', [], []),
+                ('scripts/eternal_build/adapters/repository.py', all_names, all_names),
+                ('scripts/eternal_build/domain/model.py', [], []),
                 ('scripts/transaction-artifacts.py', [], []),
-                ('scripts/planner/fingerprints.py', all_names, all_names),
+                ('scripts/eternal_build/evidence/fingerprints.py', all_names, all_names),
                 ('scripts/planner/unknown.py', all_names, all_names),
-                ('scripts/recipe-inputs.py', all_names, all_names),
+                ('scripts/eternal_build/adapters/rpmx.py', all_names, all_names),
                 ('profiles/bootstrap.yaml', all_names, all_names),
                 ('packages/openssf-compiler-options/files/flags', all_names, all_names),
                 ('packages/consumer/files/a b', ['consumer'], ['consumer']),

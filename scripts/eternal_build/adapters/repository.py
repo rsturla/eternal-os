@@ -4,7 +4,6 @@ import argparse
 import gzip
 import hashlib
 import http.client
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -24,19 +23,16 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 
-from .elf import parse
-from .impact import dynamic_interface, remember, shared_library
-from .fingerprints import archive_fingerprint, dependency_contract
-from .graph import architectures
-from .model import Candidate, Transaction
+from eternal_build.adapters import filtering
+from eternal_build.evidence import provenance
+from eternal_build.evidence.elf import parse
+from eternal_build.planner.impact import dynamic_interface, remember, shared_library
+from eternal_build.evidence.fingerprints import archive_fingerprint, dependency_contract
+from eternal_build.planner.graph import architectures
+from eternal_build.domain.model import Candidate, Transaction
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 RPMX = os.environ.get('RPMX', 'rpmx')
-_PROVENANCE_SPEC = importlib.util.spec_from_file_location('build_provenance', ROOT / 'scripts/build-provenance.py')
-if _PROVENANCE_SPEC is None or _PROVENANCE_SPEC.loader is None:
-    raise ImportError("cannot load provenance helper")
-provenance = importlib.util.module_from_spec(_PROVENANCE_SPEC)
-_PROVENANCE_SPEC.loader.exec_module(provenance)
 
 
 def run(*args):
@@ -399,11 +395,6 @@ def stamp_index(repository: Path, release: int) -> None:
 def view(args: argparse.Namespace, state: Transaction | None = None, *, frozen: bool = False) -> None:
     if state is None:
         state = load_state(args.state)
-    spec = importlib.util.spec_from_file_location('filter_rolling', ROOT / 'scripts/filter-rolling.py')
-    if spec is None or spec.loader is None:
-        raise ImportError('cannot load repository filter')
-    filtering = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(filtering)
     for arch in architectures(state):
         destination = args.output / arch
         if not state['builds']:

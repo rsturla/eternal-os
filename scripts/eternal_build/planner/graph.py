@@ -2,9 +2,9 @@
 
 import fnmatch
 
-from .fingerprints import RPM_COMPARISON
-from .impact import affected_inputs
-from .model import Blocked, Consumed, Locked, LockHistory, Repository, Target, Transaction, input_view
+from eternal_build.evidence.fingerprints import RPM_COMPARISON
+from eternal_build.planner.impact import affected_inputs
+from eternal_build.domain.model import Blocked, Consumed, Locked, LockHistory, Repository, Target, Transaction, input_view
 
 
 ARCHES = ('x86_64', 'aarch64')

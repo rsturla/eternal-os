@@ -5,9 +5,10 @@ import hashlib
 import json
 import re
 
-from .elf import Object, affected, parse
-from .fingerprints import DOCUMENTATION, fingerprint
-from .model import Candidate, Surface, Transaction
+from eternal_build.domain.elf import Object
+from eternal_build.evidence.elf import affected, parse
+from eternal_build.evidence.fingerprints import DOCUMENTATION, fingerprint
+from eternal_build.domain.model import Candidate, Surface, Transaction
 
 
 def digest(value: object) -> str:

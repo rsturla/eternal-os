@@ -13,10 +13,10 @@ import tempfile
 from typing import Any
 from urllib.parse import urljoin
 
-from .elf import verify_objects
-from .impact import remember
-from .model import Candidate, Transaction
-from .repository import inspect_rpm, read_remote
+from eternal_build.evidence.elf import verify_objects
+from eternal_build.planner.impact import remember
+from eternal_build.domain.model import Candidate, Transaction
+from eternal_build.adapters.repository import inspect_rpm, read_remote
 
 
 def canonical(value: object) -> bytes:

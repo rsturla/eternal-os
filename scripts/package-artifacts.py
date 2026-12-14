@@ -3,7 +3,6 @@
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -20,9 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 
-_INPUTS_SPEC = importlib.util.spec_from_file_location('recipe_inputs', ROOT / 'scripts/recipe-inputs.py')
-recipe_inputs = importlib.util.module_from_spec(_INPUTS_SPEC)
-_INPUTS_SPEC.loader.exec_module(recipe_inputs)
+if str(ROOT / 'scripts') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'scripts'))
+from eternal_build.adapters import rpmx as recipe_inputs
 
 
 def digest(path, algorithm='sha256'):
@@ -140,7 +139,7 @@ def prepare(args):
         if recipe_hash != transaction['catalog'][args.package]['hash']:
             raise ValueError('recipe inputs differ from the transaction snapshot')
         args.build_release = str(transaction['build_release'] + transaction['wave'])
-        from planner.repository import frozen_view
+        from eternal_build.adapters.repository import frozen_view
         shutil.copy2(args.transaction, bundle / 'transaction.json')
         repository_path = frozen_view(transaction, args.transaction, args.candidates, args.cache,
                                       expected=transaction.get('snapshot'))

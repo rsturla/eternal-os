@@ -279,7 +279,7 @@ def prepare_release(args):
     build_state = publication_state(state)
     build_state.update(commit=commit, candidate_commit=state['commit'], tree=tree)
     if args.signing_key:
-        from planner.evidence import publish
+        from eternal_build.evidence.generation import publish
         publish(args.output, state['arches'], build_state, args.signing_key)
     artifacts.write_json(args.output / 'build-state.json', build_state)
 

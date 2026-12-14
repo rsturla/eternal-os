@@ -709,7 +709,7 @@ class TransactionReuse(unittest.TestCase):
             git('init', '--quiet')
             for name in ['packages/x/package.yaml', 'packages/x/files/context', 'profiles/root.yaml',
                          'scripts/package-artifacts.py', 'scripts/actions-build.py', '.rpmx-revision',
-                         'scripts/planner/model.py', 'scripts/planner/fingerprints.py']:
+                         'scripts/eternal_build/domain/model.py', 'scripts/eternal_build/evidence/fingerprints.py']:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('original')
@@ -720,13 +720,13 @@ class TransactionReuse(unittest.TestCase):
                 return git('rev-parse', 'HEAD^{tree}')
             old = commit()
             (root / 'scripts/actions-build.py').write_text('new transport')
-            (root / 'scripts/planner/model.py').write_text('changed scheduling view')
+            (root / 'scripts/eternal_build/domain/model.py').write_text('changed scheduling view')
             transport = commit()
             with patch.object(TX, 'ROOT', root):
                 original = TX.build_inputs(old, 'x')
                 self.assertEqual(original, TX.build_inputs(transport, 'x'))
                 for filename in ['packages/x/files/context', 'profiles/root.yaml',
-                                 'scripts/package-artifacts.py', 'scripts/planner/fingerprints.py', '.rpmx-revision']:
+                                 'scripts/package-artifacts.py', 'scripts/eternal_build/evidence/fingerprints.py', '.rpmx-revision']:
                     path = root / filename
                     path.write_text('changed')
                     changed = commit()

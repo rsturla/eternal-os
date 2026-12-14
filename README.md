@@ -133,7 +133,7 @@ The package cache key includes `.cache-generation`; bump that file to force
 every package through a rebuild. This is how the whole repository is moved to
 a new release-counter format without touching individual recipes.
 
-`scripts/planner/inputs.py` defines the rules shared by PR selection, package
+`scripts/eternal_build/planner/inputs.py` defines the rules shared by PR selection, package
 hashes and candidate reuse. Recipe and context changes affect their owner.
 Profiles, compiler policy, defaults, RPM production helpers and unknown scripts
 affect every package. Scheduling, transport and publication changes leave RPM

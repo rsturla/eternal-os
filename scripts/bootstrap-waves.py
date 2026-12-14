@@ -20,7 +20,7 @@ transaction = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(transaction)
 
 
-from planner.graph import bootstrap_candidates as candidates
+from eternal_build.planner.graph import bootstrap_candidates as candidates
 
 
 def provides(paths):
