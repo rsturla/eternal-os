@@ -20,7 +20,7 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 from eternal_build.adapters import rpmx as recipe_inputs
 from eternal_build.planner import acceptance
 from eternal_build.evidence import seed
-from eternal_build.adapters.events import operation, identity
+from eternal_build.adapters.events import event, operation, identity
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters.repository import frozen_view
 from eternal_build.domain.requests import Accept, Acceptance, Prepare, Rebuild, Verify
@@ -274,6 +274,47 @@ def load_bundle(bundle, *, sources=True):
 verify_build_receipt = recipe_inputs.verify_build_receipt
 
 
+def log_resources(package, arch, output):
+    """Sample the host, including the filesystem rpmx uses for temporary builds."""
+    fields = {}
+    try:
+        for line in Path('/proc/meminfo').read_text().splitlines():
+            key, _, value = line.partition(':')
+            if key in ('MemTotal', 'MemAvailable', 'SwapFree'):
+                fields[key + '_MiB'] = int(value.split()[0]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    for name, directory in [('temp', os.environ.get('TMPDIR') or '/tmp'), ('output', output)]:
+        try:
+            disk = shutil.disk_usage(directory)
+        except OSError:
+            continue
+        fields[name + '_free_MiB'] = disk.free // 2**20
+        fields[name + '_total_MiB'] = disk.total // 2**20
+    event('build_resources', package=package, arch=arch, **fields)
+
+
+def run_rebuild(command, package, arch, output):
+    if package not in ('llvm-22', 'llvm-23'):
+        run(*command)
+        return
+
+    # Limit concurrent C++ compilations on AArch64 after repeated runner shutdowns.
+    if arch == 'aarch64':
+        command = [*command, '--jobs', '2']
+    log_resources(package, arch, output)
+    with subprocess.Popen(command, cwd=ROOT) as process:
+        while True:
+            try:
+                status = process.wait(timeout=60)
+                break
+            except subprocess.TimeoutExpired:
+                log_resources(package, arch, output)
+    log_resources(package, arch, output)
+    if status:
+        raise subprocess.CalledProcessError(status, command)
+
+
 def rebuild(args: Rebuild) -> None:
     data = load_bundle(args.bundle)
     recipe_hash = subprocess.check_output([str(ROOT / 'scripts/package-hash.sh'), data['package']], text=True).split()[1]
@@ -302,7 +343,7 @@ def rebuild(args: Rebuild) -> None:
                    '--arch', args.arch, '--inputs', record, '--output', output, '--cache', args.cache]
         if args.signing_key:
             command += ['--signing-key', args.signing_key]
-        run(*command)
+        run_rebuild(command, data['package'], args.arch, output)
     binaries = {rpm.name: digest(rpm) for rpm in sorted(output.glob('*.rpm'))}
     if not binaries:
         raise ValueError('rpmx produced no binary RPMs')

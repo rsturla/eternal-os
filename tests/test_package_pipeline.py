@@ -228,6 +228,34 @@ class ArtifactTest(unittest.TestCase):
                 artifacts.rebuild(rebuild)
         run.assert_not_called()
 
+    def test_llvm_rebuild_limits_only_aarch64_and_samples_until_exit(self):
+        command = ['rpmx', 'rebuild', 'source.rpm']
+        for package in ('llvm-22', 'llvm-23'):
+            for arch in ('aarch64', 'x86_64'):
+                with self.subTest(package=package, arch=arch), \
+                     patch.object(subprocess, 'Popen') as start, patch.object(artifacts, 'event') as event:
+                    process = start.return_value.__enter__.return_value
+                    process.wait.side_effect = [subprocess.TimeoutExpired(command, 60), 0]
+                    artifacts.run_rebuild(command, package, arch, self.root)
+                    expected = command + (['--jobs', '2'] if arch == 'aarch64' else [])
+                    start.assert_called_once_with(expected, cwd=ROOT)
+                    process.wait.assert_called_with(timeout=60)
+                    self.assertEqual(event.call_count, 3)
+                    self.assertIn('MemAvailable_MiB', event.call_args.kwargs)
+                    self.assertIn('output_free_MiB', event.call_args.kwargs)
+
+    def test_rebuild_preserves_failure_when_resource_data_is_unavailable(self):
+        with patch.object(artifacts.shutil, 'disk_usage', side_effect=OSError), \
+             patch.object(Path, 'read_text', side_effect=OSError), patch.object(artifacts, 'event'), \
+             self.assertRaises(subprocess.CalledProcessError) as error:
+            artifacts.run_rebuild([sys.executable, '-c', 'raise SystemExit(7)'], 'llvm-23', 'aarch64', self.root)
+        self.assertEqual(error.exception.returncode, 7)
+
+    def test_other_rebuilds_keep_rpmx_defaults(self):
+        with patch.object(artifacts, 'run') as run:
+            artifacts.run_rebuild(['rpmx', 'rebuild'], 'gcc', 'aarch64', self.root)
+        run.assert_called_once_with('rpmx', 'rebuild')
+
     def test_target_inputs_require_valid_payload_checksums(self):
         content = b'pinned dependency RPM'
         name = 'sha512/' + hashlib.sha512(content).hexdigest()
