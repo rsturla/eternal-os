@@ -1,0 +1,304 @@
+arch: x86_64
+seed: rhel
+commit: f350a9e837bbcdc5fa1e69fd386970c6439a5c5a
+rpmx: dcd7cb77e6071dae7736ff5bf29e2eabf59192c7
+source_sha256: {rhel-build/x86_64/inventory.json: c6cbd0c2a189276c2f68537cd674a125544bc0050ee500cd816edfbbcce6714e, bootstrap.yaml: 24bfe6548499fbc3a93df3af88d0410e5ac10d718645eee0411a72c1fbcb704a,
+  rhel-build/x86_64/make-seed/make/x86_64/source/source-root.lock.json: 6ee98abf3c290fa28fc300443dd46f75a3d5e0e42ef86f76f7159bc3e6aaa6b6,
+  rhel-build/x86_64/utilities/coreutils/x86_64/source/source-root.lock.json: a2d8aa1e132c9217448978f01300d6b0207a028fb492e547b830e40f67ebd4a7,
+  rhel-build/x86_64/patch/patch/x86_64/source/source-root.lock.json: 4d836af7a542d1185f6f394ffbe386e342345bb6a265f5c8b79a714e3d7b1ed6,
+  rhel-build/x86_64/go-seed/golang-1.26/x86_64/source/source-root.lock.json: eab8e07fdee5648f804b4251dda50dc07973cc5cf7645e21872566b81e2c520b,
+  rhel-build/x86_64/go-selfhost/golang-1.26/x86_64/source/source-root.lock.json: a073de882057383e5a20c228e5efe9f2b47c98f70688df60349a7793a5712acd,
+  rhel-build/x86_64/go-selfhost/golang-1.27/x86_64/source/source-root.lock.json: a073de882057383e5a20c228e5efe9f2b47c98f70688df60349a7793a5712acd,
+  verified.log: 7c9a7357ad508495c5c54c17d0cddb2ee047d7df697db5f0aee3a71602cfd689, downstream-plan/x86_64/initial-0/wave.json: d9f9cd2e03e59d725113ece2764ea48aab622b3e163e4137ad9ec3016106e436,
+  catalog.json: 67748bcc5dcc7641f4c60ef5886a5646fccaf1b2ff5c0210ab335bea3850cfa1, smoke/test-0/wave.json: 9a259347e3166e162bcef6617ea09ca68d794ee33a170cd1ca03e9929bf0a8e4,
+  smoke/test-1/wave.json: c50e4ea66734d7f8a896de518a5a492849b5c0636bf3fb7310521f2ce32698bd, smoke/test-0/builds/scdoc/x86_64/source/source-root.lock.json: f3650d9e1d20acec3cb318a2f74792ede23b21af49bc3d37ce164044f2058f16}
+stages:
+- name: make-seed
+  inputs: [rhel]
+  consumed: {}
+  additional_seed_rpms: 89
+  outputs: {make-4.4.1-1.eternal.x86_64.rpm: 'sha512:9dc6e0b5566be3bf745640a05fcaac6ec1e4c6bd49121d2021243643288047a4a8fecd88f14b5ac251c56a2cd2710e177240e05b1330be13a28de5bfdde8eefa',
+    make-devel-4.4.1-1.eternal.x86_64.rpm: 'sha512:afe72b500b3bffb601774c644b93577a91fdf81fd9d6ae7a64ddbe4cf7ab846190abc459cdd3c59f7c4f8fd75863b264acac422a360fb869c887bdd8b6a09f5c',
+    make-doc-4.4.1-1.eternal.x86_64.rpm: 'sha512:cec0adec4b81906553a85b13f2c336cda42a7b0f1d22d5fec1cfa0ca19e723fd72d67615fef7ab6e3f59f2877eb1e87b2fff4222fd45e0f38d8f887f88d88763'}
+- name: utilities
+  inputs: [make-seed, rhel]
+  consumed:
+    make: {repository: make-seed, evr: '1:4.4.1-1.eternal', checksum: 'sha512:9dc6e0b5566be3bf745640a05fcaac6ec1e4c6bd49121d2021243643288047a4a8fecd88f14b5ac251c56a2cd2710e177240e05b1330be13a28de5bfdde8eefa'}
+  additional_seed_rpms: 11
+  outputs: {coreutils-9.10-1.eternal.x86_64.rpm: 'sha512:b94571be32af47c018cfb5b95e181abcdee4c96047ac69bd4d797a03f783fc3ba5b583b569d27ac169a169d7438d30add2b466e108fd8583d06704cac551ed8d',
+    coreutils-doc-9.10-1.eternal.x86_64.rpm: 'sha512:88c92db5e93b62dbd405d116c814588092cad804a0cc6ec284c2a7c07d4b374e3b74d373839e71837ff7b5503b5830b16883e856a096030618c681cad61d3725'}
+- name: patch
+  inputs: [make-seed, rhel, utilities]
+  consumed:
+    coreutils: {repository: utilities, evr: 9.10-1.eternal, checksum: 'sha512:b94571be32af47c018cfb5b95e181abcdee4c96047ac69bd4d797a03f783fc3ba5b583b569d27ac169a169d7438d30add2b466e108fd8583d06704cac551ed8d'}
+    make: {repository: make-seed, evr: '1:4.4.1-1.eternal', checksum: 'sha512:9dc6e0b5566be3bf745640a05fcaac6ec1e4c6bd49121d2021243643288047a4a8fecd88f14b5ac251c56a2cd2710e177240e05b1330be13a28de5bfdde8eefa'}
+  additional_seed_rpms: 0
+  outputs: {patch-2.8.1-1.eternal.x86_64.rpm: 'sha512:7917c55bbf6431c79e5bfa4e15cf95b999ea6c0850840a224f2ba65197ba527c7d8f87ce3b887a02b301b12120f678dbef12c2cddc58400de9a5816f74f39442',
+    patch-doc-2.8.1-1.eternal.x86_64.rpm: 'sha512:eec0d12b9cb10177e4a5fe68498180c36d48a1962f310af6f9384e0caa45155367ac24f8cf3727a7cfc20c2c7521d80cc4ab7f8ac5e65237a4bceaad8ea67251'}
+- name: go-seed
+  inputs: [make-seed, patch, rhel, utilities]
+  consumed:
+    coreutils: {repository: utilities, evr: 9.10-1.eternal, checksum: 'sha512:b94571be32af47c018cfb5b95e181abcdee4c96047ac69bd4d797a03f783fc3ba5b583b569d27ac169a169d7438d30add2b466e108fd8583d06704cac551ed8d'}
+    make: {repository: make-seed, evr: '1:4.4.1-1.eternal', checksum: 'sha512:9dc6e0b5566be3bf745640a05fcaac6ec1e4c6bd49121d2021243643288047a4a8fecd88f14b5ac251c56a2cd2710e177240e05b1330be13a28de5bfdde8eefa'}
+    patch: {repository: patch, evr: 2.8.1-1.eternal, checksum: 'sha512:7917c55bbf6431c79e5bfa4e15cf95b999ea6c0850840a224f2ba65197ba527c7d8f87ce3b887a02b301b12120f678dbef12c2cddc58400de9a5816f74f39442'}
+  additional_seed_rpms: 5
+  outputs: {golang-1.26-1.26.11-1.eternal.x86_64.rpm: 'sha512:2aa78a6ab68164725c70d38607523db5d0d1d0d2963936522f68511e717525c710030d4c2771459eb9b99016cd86948b3ae6dc177d9ce4fd721b3338f5c6c610',
+    golang-1.26-default-1.26.11-1.eternal.x86_64.rpm: 'sha512:9531d44b27e20bb51cdd4d2718f720cae8854a60b09931efe2f8c39c2c08a1b504024e4f2976c9970e63f604650a6122964aeb4a9ef3ad5ae0806933287c102b',
+    golang-1.26-doc-1.26.11-1.eternal.x86_64.rpm: 'sha512:d2b6efb1d6b9f5439ed0e2fd22504282e346512e543ecfde7d5d4c13de70dfdd6ba1491c9d07347c5819441ae72ff0feb491c570f5f36691a0f7cd8142f2dc78'}
+- name: go-selfhost
+  inputs: [go-seed, make-seed, patch, rhel, utilities]
+  consumed:
+    coreutils: {repository: utilities, evr: 9.10-1.eternal, checksum: 'sha512:b94571be32af47c018cfb5b95e181abcdee4c96047ac69bd4d797a03f783fc3ba5b583b569d27ac169a169d7438d30add2b466e108fd8583d06704cac551ed8d'}
+    golang-1.26: {repository: go-seed, evr: 1.26.11-1.eternal, checksum: 'sha512:2aa78a6ab68164725c70d38607523db5d0d1d0d2963936522f68511e717525c710030d4c2771459eb9b99016cd86948b3ae6dc177d9ce4fd721b3338f5c6c610'}
+    make: {repository: make-seed, evr: '1:4.4.1-1.eternal', checksum: 'sha512:9dc6e0b5566be3bf745640a05fcaac6ec1e4c6bd49121d2021243643288047a4a8fecd88f14b5ac251c56a2cd2710e177240e05b1330be13a28de5bfdde8eefa'}
+    patch: {repository: patch, evr: 2.8.1-1.eternal, checksum: 'sha512:7917c55bbf6431c79e5bfa4e15cf95b999ea6c0850840a224f2ba65197ba527c7d8f87ce3b887a02b301b12120f678dbef12c2cddc58400de9a5816f74f39442'}
+  additional_seed_rpms: 0
+  outputs: {golang-1.26-1.26.11-2.eternal.x86_64.rpm: 'sha512:07b8f3da395782e0e235a59ee5a7c4fd041cd8ce28b4b0aac3dbc6af4b49846e59194e05cc481f26576a533b89067f5410d03f787e8274b23dfb45084e8e391d',
+    golang-1.26-default-1.26.11-2.eternal.x86_64.rpm: 'sha512:f834e57dac1346473f98f8c41a30412855ceb115440c19912dc98a0695efae06a14f23f180a01c0aeb065b0de954e3c39624e2caa73073f2f243fd90082d6c47',
+    golang-1.26-doc-1.26.11-2.eternal.x86_64.rpm: 'sha512:081685b0f581eba36134abef50a46744cea7f917cd6e3279264d84faf897aac676bedf8b5f9019de9a1a7e6ab8b3448a5d3bc9a8d78cb72e4fc26452b2ed7204',
+    golang-1.27-1.27.4-2.eternal.x86_64.rpm: 'sha512:2fb9b11e8b5a71730934e4bcb7b24fb812a0e6a5624a690c6eed3396e576e55fc490b843f12c50a2d460bc6e2b03c4de4b1eed623def3ee4c69dd94df098fb49',
+    golang-1.27-default-1.27.4-2.eternal.x86_64.rpm: 'sha512:f2d003bf3cf53d22381f4bfae4d370688d450f2494abdf030cde375317d910b341289420d1ae5223231f2c1d33b98a50f68107fbe11044b6d3d940e6c305a523',
+    golang-1.27-doc-1.27.4-2.eternal.x86_64.rpm: 'sha512:3feb1a126e718960a185cdcf32f29db8a3b44ee7ff97137b0725a38cf632841e0d8e48e97d0207887f3fad05eb9d5745c437124b231e6e87b756114cbd053c0d'}
+rejected_make: sha512:af8f394002e7be780d835c6caf903ddb291ed1e3102a7bc7c0ff1628d4edf0d21656d61ea0b6f8c01d7d04d30b5ab6b7ce4f99cea6fac4a14653fccafacc16c7
+ready: [basesystem, bzip2, diffutils, docbook-style-xsl, eternal-base, eternal-baselayout, eternal-release, file, filesystem,
+  findutils, grep, gzip, isl, kernel-headers, libcap, libffi, libunistring, lua-5.4, m4, ncurses, nghttp2, openssf-compiler-options,
+  pcre2, pkgconf, rhash, scdoc, sed, sqlite, tar, tzdata, xz, zlib, zstd]
+missing:
+  acl: [gettext, libtool]
+  attr: [gettext, libtool]
+  audit: [autoconf, automake, libcap-ng-devel, libtool]
+  autoconf: [m4, perl]
+  automake: [autoconf, m4, perl]
+  bash: [bison, gettext, ncurses-devel, texinfo]
+  binutils: [bison, flex, texinfo, zlib-devel]
+  bison: [m4]
+  ca-certificates: [python3]
+  cmake: [bzip2-devel, expat-devel, gcc-c++, jsoncpp-devel, libarchive-devel, libcurl-devel, libuv-devel, rhash-devel, xz-devel,
+    zlib-devel, zstd-devel]
+  curl: [libidn2-devel, libnghttp2-devel, libpsl-devel, zlib-devel, zstd-devel]
+  dnf5: [bzip2-devel, cmake, file-devel, fmt-devel, gcc-c++, glib2-devel, json-c-devel, libarchive-devel, libcurl-devel, librepo-devel,
+    libsmartcols-devel, libsolv-devel, libxml2-devel, popt-devel, python3, rpm-devel, sqlite-devel, toml11-devel, xz-devel,
+    zchunk-devel, zlib-devel, zstd-devel]
+  expat: [gcc-c++]
+  flex: [bison, flex, m4]
+  fmt: [cmake, gcc-c++]
+  gawk: [mpfr-devel]
+  gcc-13: [bison, file, flex, gcc-c++, gettext, glibc-iconv, gzip, isl-devel, libmpc-devel, libstdc++-devel, mpfr-devel, python3,
+    tar, texinfo, zlib-devel]
+  gcc-14: [bison, file, flex, gcc-c++, gettext, glibc-iconv, gzip, isl-devel, libmpc-devel, libstdc++-devel, mpfr-devel, python3,
+    tar, texinfo, zlib-devel]
+  gcc-15: [bison, file, flex, gcc-c++, gettext, glibc-iconv, gzip, isl-devel, libmpc-devel, libstdc++-devel, mpfr-devel, python3,
+    tar, texinfo, zlib-devel]
+  gcc-16: [bison, file, flex, gcc-c++, gettext, glibc-iconv, gzip, isl-devel, libmpc-devel, libstdc++-devel, mpfr-devel, python3,
+    tar, texinfo, zlib-devel]
+  gettext: [gcc-c++, gzip, libunistring-devel, libxml2-devel, ncurses-devel, perl, tar]
+  glib2: [libffi-devel, libmount-devel, meson, ninja, python3, zlib-devel]
+  glibc-2.43: [bison, flex, gettext, gzip, python3, tar, texinfo]
+  glibc-2.44: [bison, flex, gettext, gzip, python3, tar, texinfo]
+  gmp: [m4]
+  json-c: [cmake]
+  jsoncpp: [cmake, gcc-c++]
+  libarchive: [bzip2-devel, xz-devel, zlib-devel, zstd-devel]
+  libcap-ng: [autoconf, automake, libtool, pkgconf-devel]
+  libidn2: [libunistring-devel]
+  libpsl: [libidn2-devel, libunistring-devel, python3]
+  librepo: [cmake, glib2-devel, libcurl-devel, libxml2-devel, rpm-devel, zchunk-devel]
+  libselinux: [python3]
+  libsemanage: [audit-libs-devel, bison, bzip2-devel, flex]
+  libsepol: [bison, flex]
+  libsolv: [bzip2-devel, cmake, expat-devel, rpm-devel, xz-devel, zchunk-devel, zlib-devel, zstd-devel]
+  libtool: [m4, perl]
+  libuv: [cmake]
+  libxcrypt: [perl]
+  libxml2: [zlib-devel]
+  libxslt: [libxml2-devel]
+  meson: [python-3.14-build, python-3.14-pip, python-3.14-setuptools, python-3.14-wheel, python3.14]
+  mpc: [m4, mpfr-devel]
+  mpfr: [m4]
+  ninja: [cmake, gcc-c++, python3]
+  openssl3: [perl]
+  pam: [audit-libs-devel, bison, flex, meson, ninja]
+  patchelf: [gcc-c++]
+  perl-5.44: [bzip2-devel, gzip, m4, tar, zlib-devel]
+  popt: [autoconf, automake, gettext, gettext-devel, libtool]
+  python-3.11: [bzip2-devel, expat-devel, libffi-devel, ncurses-devel, readline-devel, sqlite-devel, xz-devel, zlib-devel]
+  python-3.12: [bzip2-devel, expat-devel, libffi-devel, ncurses-devel, readline-devel, sqlite-devel, xz-devel, zlib-devel]
+  python-3.13: [bzip2-devel, expat-devel, libffi-devel, ncurses-devel, readline-devel, sqlite-devel, xz-devel, zlib-devel]
+  python-3.14: [bzip2-devel, expat-devel, libffi-devel, ncurses-devel, readline-devel, sqlite-devel, xz-devel, zlib-devel,
+    zstd-devel]
+  python-3.15: [bzip2-devel, expat-devel, libffi-devel, ncurses-devel, readline-devel, sqlite-devel, xz-devel, zlib-devel,
+    zstd-devel]
+  python-build: [python-3.11, python-3.12, python-3.13, python-3.14-flit-core, python-3.14-pip, python-3.15, python3.14]
+  python-calver: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.14-setuptools, python-3.15,
+    python3.14]
+  python-editables: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-flit-core, python-3.14-pip, python-3.15,
+    python3.14]
+  python-flit-core: [python-3.11, python-3.12, python-3.13, python-3.15, python3.14]
+  python-hatch-vcs: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-hatchling, python-3.14-pip, python-3.15,
+    python3.14]
+  python-hatchling: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-packaging, python-3.14-pathspec,
+    python-3.14-pip, python-3.14-pluggy, python-3.14-tomlkit, python-3.14-trove-classifiers, python-3.15, python3.14]
+  python-installer: [python-3.11, python-3.12, python-3.13, python-3.14-flit-core, python-3.14-pip, python-3.15, python3.14]
+  python-packaging: [python-3.11, python-3.12, python-3.13, python-3.14-flit-core, python-3.14-pip, python-3.15, python3.14]
+  python-pathspec: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-flit-core, python-3.14-pip, python-3.15,
+    python3.14]
+  python-pip: [python-3.11, python-3.12, python-3.13, python-3.14-flit-core, python-3.14-pip, python-3.15, python3.14]
+  python-pluggy: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.14-setuptools, python-3.14-setuptools-scm,
+    python-3.15, python3.14]
+  python-poetry-core: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.15, python3.14]
+  python-pyproject-hooks: [python-3.11, python-3.12, python-3.13, python-3.14-flit-core, python-3.14-pip, python-3.15, python3.14]
+  python-setuptools: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.15, python3.14]
+  python-setuptools-scm: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.14-setuptools,
+    python-3.14-vcs-versioning, python-3.15, python3.14]
+  python-tomlkit: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.14-poetry-core, python-3.15,
+    python3.14]
+  python-trove-classifiers: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-calver, python-3.14-pip,
+    python-3.14-setuptools, python-3.15, python3.14]
+  python-vcs-versioning: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-packaging, python-3.14-pip,
+    python-3.14-setuptools, python-3.15, python3.14]
+  python-wheel: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-flit-core, python-3.14-pip, python-3.15,
+    python3.14]
+  readline: [ncurses-devel]
+  rpm: [bzip2-devel, cmake, file-devel, gcc-c++, libarchive-devel, lua-5.4-devel, popt-devel, python3, scdoc, sqlite-devel,
+    xz-devel, zlib-devel, zstd-devel]
+  shadow-utils: [audit-libs-devel, autoconf, automake, docbook-style-xsl, gettext, gettext-devel, libsemanage-devel, libtool,
+    libxslt, pam-devel, pkgconf-devel]
+  texinfo: [ncurses-devel, perl]
+  toml11: [cmake, gcc-c++]
+  util-linux: [ncurses-devel, pam-devel, zlib-devel]
+  zchunk: [meson, ninja, zstd-devel]
+outputs:
+  acl: [acl, libacl, libacl-devel, acl-doc]
+  attr: [attr, libattr, libattr-devel, attr-doc]
+  audit: [audit-libs, audit-devel]
+  autoconf: [autoconf, autoconf-doc]
+  automake: [automake, automake-doc]
+  basesystem: [basesystem]
+  bash: [bash, bash-binsh, bash-doc, bash-devel, bash-builtins]
+  binutils: [binutils, binutils-devel, binutils-static, binutils-doc]
+  bison: [bison, bison-doc]
+  bzip2: [bzip2, bzip2-libs, bzip2-devel, bzip2-static, bzip2-doc]
+  ca-certificates: [ca-certificates, ca-certificates-bundle]
+  cmake: [cmake, cmake-doc]
+  curl: [curl, curl-libs, curl-devel, curl-doc]
+  diffutils: [diffutils, diffutils-doc]
+  dnf5: [dnf5, libdnf5, libdnf5-devel, libdnf5-cli, libdnf5-cli-devel]
+  docbook-style-xsl: [docbook-style-xsl, docbook-style-xsl-doc]
+  eternal-base: [eternal-base]
+  eternal-baselayout: [eternal-baselayout]
+  eternal-release: [eternal-release]
+  expat: [expat, expat-libs, expat-devel, expat-doc]
+  file: [file, file-libs, file-devel, file-doc]
+  filesystem: [filesystem]
+  findutils: [findutils, findutils-locate, findutils-doc]
+  flex: [flex, flex-libs, flex-devel, flex-doc]
+  fmt: [fmt, fmt-static, fmt-devel]
+  gawk: [gawk, gawk-lang, gawk-doc]
+  gcc-13: [gcc-13, gcc-13-default, libstdc++-13, libstdc++-13-devel, libstdc++-13-static, libatomic-13, gcc-13-doc]
+  gcc-14: [gcc-14, gcc-14-default, libstdc++-14, libstdc++-14-devel, libstdc++-14-static, libatomic-14, gcc-14-doc]
+  gcc-15: [gcc-15, gcc-15-default, libstdc++-15, libstdc++-15-devel, libstdc++-15-static, libatomic-15, gcc-15-doc]
+  gcc-16: [gcc-16, libgcc, gcc-16-default, libstdc++, libstdc++-16-devel, libstdc++-16-static, libatomic, libgomp, libitm,
+    gcc-16-doc]
+  gettext: [gettext, gettext-libs, gettext-devel, gettext-doc]
+  glib2: [glib2, glib2-devel]
+  glibc-2.43: [glibc-2.43, ld-linux-2.43, libc-bin-2.43, glibc-2.43-iconv, glibc-2.43-locale-posix, glibc-2.43-locale-ca,
+    glibc-2.43-locale-de, glibc-2.43-locale-en, glibc-2.43-locale-es, glibc-2.43-locale-fr, glibc-2.43-locale-extra, glibc-2.43-locales,
+    nss-db-2.43, glibc-2.43-devel, glibc-2.43-static, glibc-2.43-doc]
+  glibc-2.44: [glibc-2.44, ld-linux-2.44, libc-bin-2.44, glibc-2.44-iconv, glibc-2.44-locale-posix, glibc-2.44-locale-ca,
+    glibc-2.44-locale-de, glibc-2.44-locale-en, glibc-2.44-locale-es, glibc-2.44-locale-fr, glibc-2.44-locale-extra, glibc-2.44-locales,
+    nss-db-2.44, glibc-2.44-devel, glibc-2.44-static, glibc-2.44-doc]
+  gmp: [gmp, gmp-devel, gmp-doc]
+  grep: [grep, grep-doc]
+  gzip: [gzip, gzip-doc]
+  isl: [isl, isl-devel]
+  json-c: [json-c, json-c-devel, json-c-static]
+  jsoncpp: [jsoncpp, jsoncpp-devel]
+  kernel-headers: [kernel-headers]
+  libarchive: [libarchive, libarchive-libs, libarchive-devel, libarchive-doc]
+  libcap: [libcap, libcap-utils, libcap-devel, libcap-static, libcap-doc]
+  libcap-ng: [libcap-ng, libcap-ng-libs, libcap-ng-devel, libcap-ng-doc]
+  libffi: [libffi, libffi-devel, libffi-doc]
+  libidn2: [libidn2, libidn2-libs, libidn2-devel, libidn2-doc]
+  libpsl: [libpsl, libpsl-libs, libpsl-devel, libpsl-doc]
+  librepo: [librepo, librepo-devel]
+  libselinux: [libselinux, libselinux-utils, libselinux-devel, libselinux-static, libselinux-doc]
+  libsemanage: [libsemanage, libsemanage-devel, libsemanage-static, libsemanage-doc]
+  libsepol: [libsepol, libsepol-devel, libsepol-static, libsepol-doc]
+  libsolv: [libsolv, libsolv-devel, libsolv-tools]
+  libtool: [libtool, libtool-libs, libtool-devel, libtool-doc]
+  libunistring: [libunistring, libunistring-devel, libunistring-doc]
+  libuv: [libuv, libuv-devel, libuv-static]
+  libxcrypt: [libxcrypt, libxcrypt-devel, libxcrypt-doc]
+  libxml2: [libxml2, libxml2-devel, libxml2-doc]
+  libxslt: [libxslt, libxslt-libs, libxslt-devel, libxslt-doc]
+  lua-5.4: [lua-5.4, lua-5.4-libs, lua-5.4-devel, lua-5.4-doc]
+  m4: [m4, m4-doc]
+  meson: [meson, meson-doc]
+  mpc: [mpc, mpc-devel, mpc-doc]
+  mpfr: [mpfr, mpfr-devel, mpfr-doc]
+  ncurses: [ncurses, ncurses-base, ncurses-term, ncurses-libs, ncurses-devel, ncurses-doc]
+  nghttp2: [nghttp2, nghttp2-devel, nghttp2-doc]
+  ninja: [ninja]
+  openssf-compiler-options: [openssf-compiler-options]
+  openssl3: [openssl3, openssl3-libs, openssl3-devel]
+  pam: [pam, pam-libs, pam-devel]
+  patchelf: [patchelf, patchelf-doc]
+  pcre2: [pcre2, pcre2-libs, pcre2-devel, pcre2-doc]
+  perl-5.44: [perl-5.44, perl-5.44-default, perl-5.44-devel, perl-5.44-utils, perl-5.44-doc]
+  pkgconf: [pkgconf, pkgconf-libs, pkgconf-devel, pkgconf-static, pkgconf-doc]
+  popt: [popt, popt-devel, popt-doc]
+  python-3.11: [python-3.11, python-3.11-libs, python-3.11-default, python-3.11-devel, python-3.11-doc]
+  python-3.12: [python-3.12, python-3.12-libs, python-3.12-default, python-3.12-devel, python-3.12-doc]
+  python-3.13: [python-3.13, python-3.13-libs, python-3.13-default, python-3.13-devel, python-3.13-doc]
+  python-3.14: [python-3.14, python-3.14-libs, python-3.14-default, python-3.14-devel, python-3.14-doc]
+  python-3.15: [python-3.15, python-3.15-libs, python-3.15-default, python-3.15-devel, python-3.15-doc]
+  python-build: [python-3.11-build, python-3.12-build, python-3.13-build, python-3.14-build, python-3.15-build]
+  python-calver: [python-3.11-calver, python-3.12-calver, python-3.13-calver, python-3.14-calver, python-3.15-calver]
+  python-editables: [python-3.11-editables, python-3.12-editables, python-3.13-editables, python-3.14-editables, python-3.15-editables]
+  python-flit-core: [python-3.11-flit-core, python-3.12-flit-core, python-3.13-flit-core, python-3.14-flit-core, python-3.15-flit-core]
+  python-hatch-vcs: [python-3.11-hatch-vcs, python-3.12-hatch-vcs, python-3.13-hatch-vcs, python-3.14-hatch-vcs, python-3.15-hatch-vcs]
+  python-hatchling: [python-3.11-hatchling, python-3.12-hatchling, python-3.13-hatchling, python-3.14-hatchling, python-3.15-hatchling]
+  python-installer: [python-3.11-installer, python-3.12-installer, python-3.13-installer, python-3.14-installer, python-3.15-installer]
+  python-packaging: [python-3.11-packaging, python-3.12-packaging, python-3.13-packaging, python-3.14-packaging, python-3.15-packaging]
+  python-pathspec: [python-3.11-pathspec, python-3.12-pathspec, python-3.13-pathspec, python-3.14-pathspec, python-3.15-pathspec]
+  python-pip: [python-3.11-pip, python-3.12-pip, python-3.13-pip, python-3.14-pip, python-3.15-pip]
+  python-pluggy: [python-3.11-pluggy, python-3.12-pluggy, python-3.13-pluggy, python-3.14-pluggy, python-3.15-pluggy]
+  python-poetry-core: [python-3.11-poetry-core, python-3.12-poetry-core, python-3.13-poetry-core, python-3.14-poetry-core,
+    python-3.15-poetry-core]
+  python-pyproject-hooks: [python-3.11-pyproject-hooks, python-3.12-pyproject-hooks, python-3.13-pyproject-hooks, python-3.14-pyproject-hooks,
+    python-3.15-pyproject-hooks]
+  python-setuptools: [python-3.11-setuptools, python-3.12-setuptools, python-3.13-setuptools, python-3.14-setuptools, python-3.15-setuptools]
+  python-setuptools-scm: [python-3.11-setuptools-scm, python-3.12-setuptools-scm, python-3.13-setuptools-scm, python-3.14-setuptools-scm,
+    python-3.15-setuptools-scm]
+  python-tomlkit: [python-3.11-tomlkit, python-3.12-tomlkit, python-3.13-tomlkit, python-3.14-tomlkit, python-3.15-tomlkit]
+  python-trove-classifiers: [python-3.11-trove-classifiers, python-3.12-trove-classifiers, python-3.13-trove-classifiers,
+    python-3.14-trove-classifiers, python-3.15-trove-classifiers]
+  python-vcs-versioning: [python-3.11-vcs-versioning, python-3.12-vcs-versioning, python-3.13-vcs-versioning, python-3.14-vcs-versioning,
+    python-3.15-vcs-versioning]
+  python-wheel: [python-3.11-wheel, python-3.12-wheel, python-3.13-wheel, python-3.14-wheel, python-3.15-wheel]
+  readline: [readline, readline-devel, readline-doc]
+  rhash: [rhash, rhash-libs, rhash-devel, rhash-doc]
+  rpm: [rpm, rpm-libs, rpm-build-libs, rpm-devel, rpm-doc]
+  scdoc: [scdoc, scdoc-doc]
+  sed: [sed, sed-doc]
+  shadow-utils: [shadow-utils, shadow-utils-devel, shadow-utils-doc]
+  sqlite: [sqlite, sqlite-libs, sqlite-devel, sqlite-doc]
+  tar: [tar, tar-doc]
+  texinfo: [texinfo, texinfo-doc]
+  toml11: [toml11-devel]
+  tzdata: [tzdata]
+  util-linux: [util-linux, libblkid, libfdisk, libmount, libsmartcols, libuuid, util-linux-devel, util-linux-doc]
+  xz: [xz, xz-libs, xz-devel, xz-doc]
+  zchunk: [zchunk, zchunk-libs, zchunk-devel]
+  zlib: [zlib, zlib-devel, zlib-static, zlib-doc]
+  zstd: [zstd, zstd-libs, zstd-devel, zstd-static, zstd-doc]
+smoke:
+  inputs: {coreutils: 'sha512:b94571be32af47c018cfb5b95e181abcdee4c96047ac69bd4d797a03f783fc3ba5b583b569d27ac169a169d7438d30add2b466e108fd8583d06704cac551ed8d',
+    make: 'sha512:9dc6e0b5566be3bf745640a05fcaac6ec1e4c6bd49121d2021243643288047a4a8fecd88f14b5ac251c56a2cd2710e177240e05b1330be13a28de5bfdde8eefa'}
+  binaries:
+    scdoc: {built: 'sha512:6f19acdf788f439b21ac0002337616d71a7918fb4e4d8794beda3429e1fb398472958f6b4c82d212c48b2a14d5f5a9789aca5066802535ad7c66731f7a2427a2',
+      published: 'sha512:6f19acdf788f439b21ac0002337616d71a7918fb4e4d8794beda3429e1fb398472958f6b4c82d212c48b2a14d5f5a9789aca5066802535ad7c66731f7a2427a2'}
+    scdoc-doc: {built: 'sha512:663d2b7b66e016f731e865b575a19efb864b13a06bebf6ed5739e3282a03e92200616c00fef569c6908ee5167d27f0f6a557092596956dea4ed86e6a9553f064',
+      published: 'sha512:663d2b7b66e016f731e865b575a19efb864b13a06bebf6ed5739e3282a03e92200616c00fef569c6908ee5167d27f0f6a557092596956dea4ed86e6a9553f064'}
+  before: [cmake, gcc-c++, python3, scdoc]
+  after: [cmake, gcc-c++, python3]

@@ -85,3 +85,102 @@ class ProductionReplay(unittest.TestCase):
         self.assertEqual(state['blocked'], {})
         consumer['view'] = {'dnf5': repair['current']}
         self.assertEqual(TX.next_packages(state), {})
+
+
+class BootstrapReplay(unittest.TestCase):
+    def setUp(self):
+        self.data = yaml.safe_load((FIXTURES / 'bootstrap.yaml').read_text())
+        self.arch = self.data['arch']
+
+        self.stages = {stage['name']: stage for stage in self.data['stages']}
+        spec = importlib.util.spec_from_file_location('artifacts', ROOT / 'scripts/package-artifacts.py')
+        self.artifacts = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.artifacts)
+
+    def test_recorded_bootstrap_provenance(self):
+        # These revisions identify the historical experiment even after rpmx advances.
+        self.assertEqual(self.data['commit'], 'f350a9e837bbcdc5fa1e69fd386970c6439a5c5a')
+        self.assertEqual(self.data['rpmx'], 'dcd7cb77e6071dae7736ff5bf29e2eabf59192c7')
+        sources = self.data['source_sha256']
+        self.assertLessEqual({'bootstrap.yaml', 'catalog.json', 'verified.log',
+                              'smoke/test-0/wave.json', 'smoke/test-1/wave.json'}, sources.keys())
+        for checksum in sources.values():
+            self.assertRegex(checksum, r'^[0-9a-f]{64}$')
+
+    def snapshot(self):
+        snapshots = {self.data['seed']: {}}
+        for name, stage in self.stages.items():
+            self.assertLessEqual(set(stage['inputs']), snapshots.keys())
+            for package, item in stage['consumed'].items():
+                self.assertIn(item['repository'], stage['inputs'])
+                version = item['evr'].split(':')[-1]
+                filename = f'{package}-{version}.{self.arch}.rpm'
+                self.assertEqual(snapshots[item['repository']][filename], item['checksum'])
+            snapshots[name] = stage['outputs']
+        self.assertEqual(sum(s['additional_seed_rpms'] for s in self.stages.values()), 105)
+        self.assertEqual(len(snapshots['go-selfhost']), 6)
+        return snapshots
+
+    def test_coreutils_receipt_requires_the_verified_make_checksum(self):
+        locked = self.stages['utilities']['consumed']['make'].copy()
+        verified = locked['checksum']
+        receipt = dict(roots_complete=True, inputs=[dict(root='build', checksum=verified)])
+        inputs = {'root': {'packages': {self.arch: [locked]}}}
+        locked['checksum'] = self.data['rejected_make']
+        with self.assertRaisesRegex(ValueError, 'differ from locked build inputs'):
+            self.artifacts.verify_build_receipt('coreutils', receipt, inputs)
+        locked['checksum'] = verified
+        self.artifacts.verify_build_receipt('coreutils', receipt, inputs)
+
+    def transaction(self, names, missing):
+        catalog = {}
+        for name in names:
+            outputs = [dict(name=o, provides=[o]) for o in self.data['outputs'][name]]
+            target = dict(build_requires=missing.get(name, []), sources=[name],
+                          outputs=outputs, candidate_repository={'exclude': []})
+            catalog[name] = {'targets': {self.arch: target}}
+        return dict(arches=[self.arch], policy={}, wave=0, build_release=1,
+                    catalog=catalog, baseline={self.arch: []}, builds={})
+
+    def test_downstream_plan(self):
+        missing = self.data['missing']
+        waiting = set(self.data['outputs'])
+        state = self.transaction(waiting, missing)
+        results = {(name, self.arch): {'missing': missing[name]} if name in missing else None
+                   for name in waiting}
+        self.assertEqual(replay(state, waiting, results), self.data['ready'])
+        self.assertEqual(len(self.data['ready']), 33)
+        self.assertEqual(set(state['blocked']), set(missing))
+        self.assertIn('scdoc', state['blocked']['rpm']['providers'])
+        self.assertIn('rpm', state['blocked']['dnf5']['providers'])
+        target = state['catalog']['dnf5']['targets'][self.arch]
+        target['build_requires'] = [cap for cap in target['build_requires'] if cap != 'rpm-devel']
+        self.assertNotIn('rpm', TX.build_dependencies(state, 'dnf5', self.arch))
+
+    def test_smoke_run_progress_then_stall(self):
+        arch = self.arch
+        smoke = self.data['smoke']
+        snapshots = self.snapshot()
+        for package, checksum in smoke['inputs'].items():
+            self.assertTrue(any(filename.startswith(package + '-') and digest == checksum
+                                for outputs in snapshots.values() for filename, digest in outputs.items()))
+        waiting = {'rpm', 'scdoc'}
+        state = self.transaction(waiting, {'rpm': smoke['before']})
+        results = {('scdoc', arch): None, ('rpm', arch): {'missing': smoke['before']}}
+        self.assertEqual(replay(state, waiting, results), ['scdoc'])
+        self.assertEqual(state['blocked']['rpm']['providers'], ['scdoc'])
+
+        # Capture hashed both sets of RPM bytes. Only the digests travel with the replay.
+        outputs = state['catalog']['scdoc']['targets'][arch]['outputs']
+        self.assertEqual({o['name'] for o in outputs}, set(smoke['binaries']))
+        for name, hashes in smoke['binaries'].items():
+            self.assertEqual(hashes['built'], hashes['published'], name)
+        state['wave'] += 1
+        rpms = [dict(output, source='scdoc') for output in outputs]
+        state['builds']['scdoc'] = {'targets': {arch: {'rpms': rpms}}}
+        available = {cap for rpm in rpms for cap in rpm['provides']}
+        remaining = sorted(set(smoke['before']) - available)
+        self.assertEqual(remaining, smoke['after'])
+        with self.assertRaisesRegex(ValueError, 'no buildable package'):
+            replay(state, {'rpm'}, {('rpm', arch): {'missing': remaining}})
+        self.assertEqual(state['blocked']['rpm']['targets'][arch]['missing'], ['cmake', 'gcc-c++', 'python3'])
