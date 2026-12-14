@@ -1,18 +1,5 @@
 #!/usr/bin/env bash
 # Validate the commits a pull request adds to the repository.
-#
-# Two rules are enforced for every commit in the range:
-#
-#   1. The message is a lowercase scope, a colon and an imperative summary:
-#      "glibc-2.44: add package". The scope names the package it changes or a
-#      repository area; the summary stays under 72 characters and does not end
-#      with a period.
-#   2. A commit changes files under at most one packages/<name>/ directory,
-#      because one commit carries one package change. A change that genuinely
-#      spans packages declares it with a "many: <reason>" trailer.
-#
-# bootstrap/recipes/ is exempt from the second rule: adding a bootstrap variant
-# beside the production recipe is one logical change.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -77,10 +64,8 @@ while (($# > 0)); do
 done
 
 declare -A known_scope
-declare -A is_area
 for scope in "${meta_scopes[@]}"; do
   known_scope[$scope]=1
-  is_area[$scope]=1
 done
 while IFS= read -r name; do
   [[ -n $name ]] && known_scope[$name]=1
@@ -158,27 +143,27 @@ validate_packages() {
   local path rest name
   local -a dirs=()
 
-  while IFS= read -r path; do
+  while IFS= read -r -d '' path; do
+    if [[ ${path##*/} == package.lock.json ]] && git -C "$root" cat-file -e "$sha:$path" 2>/dev/null; then
+      report "$label" "local rpmx lock must stay untracked: $path"
+    fi
     [[ $path == packages/* ]] || continue
     rest=${path#packages/}
     [[ $rest == */* ]] || continue
     name=${rest%%/*}
     dirs+=("$name")
-  done < <(git -C "$root" diff-tree --no-commit-id --name-only -r --root "$sha")
+  done < <(git -C "$root" diff-tree --no-renames --no-commit-id --name-only -z -r --root "$sha")
 
   ((${#dirs[@]} > 0)) || return 0
   mapfile -t dirs < <(printf '%s\n' "${dirs[@]}" | sort -u)
 
   if ((${#dirs[@]} == 1)); then
-    # One package: its scope must name it, unless the scope is a repository
-    # area that legitimately touches recipes in passing.
     [[ -n $scope ]] || return 0
-    [[ -n ${is_area[$scope]:-} ]] && return 0
     [[ $scope == "${dirs[0]}" ]] || report "$label" "changes packages/${dirs[0]}/ but is scoped '$scope'"
     return 0
   fi
 
-  if ! grep -qE '^many: [^[:space:]]' <<<"$message"; then
+  if ! git interpret-trailers --parse <<<"$message" | grep -E '^many: [^[:space:]]' >/dev/null; then
     report "$label" "changes ${#dirs[@]} packages (${dirs[*]}); split it into one commit per package or add a 'many: <reason>' trailer"
   fi
 }
@@ -245,6 +230,10 @@ fi
 count=0
 while IFS= read -r sha; do
   [[ -n $sha ]] || continue
+  if [[ $(git -C "$root" show -s --format=%P "$sha") == *" "* ]]; then
+    report "${sha:0:7}" "merge commit; rebase onto the base branch"
+    continue
+  fi
   message=$(git -C "$root" log -1 --format=%B "$sha")
   validate_message "${sha:0:7}" "$message"
   validate_packages "${sha:0:7}" "$sha" "$message" "$msg_scope"
@@ -252,7 +241,7 @@ while IFS= read -r sha; do
 done <<<"$commits"
 
 if ((failed)); then
-  echo "commit conventions failed; see docs/git-workflow.md" >&2
+  echo "commit conventions failed" >&2
   exit 1
 fi
 
