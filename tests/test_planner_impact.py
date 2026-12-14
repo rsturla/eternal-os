@@ -68,8 +68,25 @@ class InterfaceTests(unittest.TestCase):
         record['contract'][0] = ['PROVIDE', 'x', '8', '2']
         updated = surfaces([record])['x']
         self.assertFalse(contract_changed(old, updated, set()))
-        self.assertTrue(contract_changed(old, updated, {'x'}))
+        self.assertTrue(contract_changed(old, updated, {('x', '8', '1')}))
         self.assertTrue(contract_changed(old, updated, None))
+        self.assertTrue(contract_changed(old, updated, {('x', '10', '1')}))
+        self.assertTrue(contract_changed(old, updated, {('x', '12', '1-2')}))
+
+    def test_rpm_accepts_compatible_updates_and_respects_epochs(self):
+        from eternal_build.planner.impact import satisfies
+        from unittest.mock import patch
+        offers = {('x', '8', '2')}
+        with patch('eternal_build.planner.impact.import_module', side_effect=ImportError):
+            self.assertFalse(satisfies(('x', '12', '1'), offers))
+        import importlib.util
+        if importlib.util.find_spec('rpm') is None:
+            self.skipTest('requires python3-rpm')
+        self.assertTrue(satisfies(('x', '12', '1'), offers))
+        self.assertTrue(satisfies(('x', '8', '2'), offers))
+        self.assertFalse(satisfies(('x', '12', '1:1'), offers))
+        self.assertFalse(satisfies(('x', '12', '1'), {('x', '0', '')}))
+
 
     def test_policy_includes_documentation_in_full_digest(self):
         old, new = [rpm('x', '/usr/share/doc/x/manual', v) for v in ('a', 'b')]
@@ -112,7 +129,7 @@ class SelectionTests(unittest.TestCase):
         self.consumer.update(locked={}, consumed=[])
         self.assertIn('ABI', self.change([before], [rpm('x', path, 'code2', 'new')])[0])
         after['contract'].append(['REQUIRE', 'extra', '0', ''])
-        self.assertIn('contract', self.change([before], [after])[0])
+        self.assertEqual(self.change([before], [after]), [])
         self.assertIn('availability', self.change([before], [])[0])
 
     def test_version_retention_needs_complete_consumer_requirements(self):
@@ -126,7 +143,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(self.change([before], [after]), [])
 
         after['contract'].append(['REQUIRE', 'extra', '0', ''])
-        self.assertIn('contract', self.change([before], [after])[0])
+        self.assertEqual(self.change([before], [after]), [])
         after['contract'].pop()
         records['y-libs']['clauses'].append(['REQUIRE', 'unrelated', '8', '1'])
         self.assertEqual(self.change([before], [after]), [])

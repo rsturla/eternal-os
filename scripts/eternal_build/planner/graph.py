@@ -138,7 +138,7 @@ def rebuild_reasons(state: Transaction, package: str, arch: str) -> set[str]:
     records = history.get(key, {}) if key else {}
     constraints = None
     if records and all('clauses' in record for record in records.values()):
-        constraints = {requirement for record in records.values()
+        constraints = {(requirement, flags, version) for record in records.values()
                        for kind, requirement, flags, version in record['clauses']
                        if kind == 'REQUIRE' and (version or int(flags) & RPM_COMPARISON)}
     consumers = None
