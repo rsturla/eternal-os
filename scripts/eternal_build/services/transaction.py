@@ -256,9 +256,12 @@ def select_wave(state: Transaction, args, waiting: set[str], indexes: list[Depen
     """Try the frozen snapshot first. Order repairs to avoid repeated work."""
     state.pop('snapshot', None)
     indexes = dependency_indexes(state, indexes)
-    checks = {(name, index.arch): options for index in indexes
-              for name in state['catalog'] if name not in waiting and state.get('interfaces')
-              if (options := choices(index, name))}
+    checks = {}
+    if state.get('interfaces'):
+        for index in indexes:
+            for name in state['catalog']:
+                if name not in waiting and (options := choices(index, name)):
+                    checks[name, index.arch] = options
     candidates = {name for name, _ in checks}
     if not waiting and not candidates:
         state['blocked'] = {}
@@ -295,18 +298,23 @@ def select_wave(state: Transaction, args, waiting: set[str], indexes: list[Depen
             for choice in options:
                 if reason := choice.reason(selected, arch):
                     transitions.setdefault(name, []).append(reason)
-        state['reasons'].update(transitions)
         waiting = waiting.union(transitions)
-        if not waiting:
-            state['blocked'] = {}
-            return []
-    eligible = eligible_packages(state, waiting, indexes)
+    eligible = eligible_packages(state, waiting, indexes) if waiting else []
     admitted = set(eligible)
+    for name in candidates - admitted:
+        # The next wave will use a different repository. Only dispatched
+        # packages need locks in the checkpoint sent to source workers.
+        shutil.rmtree(directory / name)
+    if not waiting:
+        state['blocked'] = {}
+        return []
     results = {key: result for key, result in results.items() if key[0] in admitted}
     remaining = sorted(set(eligible) - candidates)
     if remaining:
         with operation('resolve', **identity(state), packages=len(remaining), arches=arches):
             results.update(resolve_targets(remaining, arches, probe))
+    if candidates:
+        state['reasons'].update(transitions)
     state['snapshot'] = repository.name
     ready, state['blocked'] = decide_wave(state, eligible, results, indexes)
     if not ready:
