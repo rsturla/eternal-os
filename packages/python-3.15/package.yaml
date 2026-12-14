@@ -4,7 +4,7 @@ schema: 2
 package:
   name: python-3.15
   version: "3.15.2"
-  release: 3
+  release: 4
   summary: The Python programming language (version 3.15)
   description: |
     Python is an interpreted, interactive, object-oriented programming
@@ -56,6 +56,9 @@ build:
           - --enable-loadable-sqlite-extensions
     - uses: make/build
     - uses: make/install
+      with:
+        # A fixed module order keeps shared constants in .pyc files reproducible.
+        args: [COMPILEALL_OPTS=-j1]
     - runs: |
         set -eu
         # The unversioned interpreter name belongs to the -default output.
