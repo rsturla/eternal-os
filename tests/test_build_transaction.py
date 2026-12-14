@@ -184,6 +184,37 @@ class RebuildClosure(unittest.TestCase):
         self.assertNotIn('unrelated', TX.next_packages(state))
         self.assertEqual(TX.published_inputs(state)['unrelated']['aarch64'], [])
 
+    def test_portable_build_input_capability_invalidates_undeclared_consumer(self):
+        state = fixture()
+        built(state, 'x', 'new-x')
+        state['baseline']['x86_64'] = [
+            {'source': 'unrelated', 'name': 'unrelated', 'provides': ['buildinput(component:tool)'], 'requires': []},
+            {'source': 'x', 'name': 'x', 'provides': ['rpmx(component:tool)'], 'requires': []},
+        ]
+        self.assertIn('unrelated', TX.next_packages(state))
+
+    def test_initialisation_backfills_only_missing_published_locks(self):
+        recipes = fixture()['catalog']
+        previous = {'hashes': {}}
+        baseline = [{'source': name} for name in ('x', 'y', 'unrelated')]
+        with tempfile.TemporaryDirectory() as temporary, patch.object(TX, 'catalog', return_value=recipes), \
+                patch.object(TX, 'read_remote', return_value=previous), patch.object(TX, 'run'), \
+                patch.object(TX, 'capture', return_value='tree'), patch.object(TX, 'emit'), \
+                patch.object(TX, 'baseline_packages', return_value=baseline), \
+                patch.object(TX.provenance, 'load', return_value=[]), patch('yaml.safe_load', return_value={}), \
+                patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting: sorted(waiting)):
+            def plan(label, selected):
+                path = Path(temporary) / label / 'state.json'
+                TX.initialise(argparse.Namespace(state=path, published='rolling', base_url='repo',
+                              build_release=1, commit='head', packages=json.dumps(selected)))
+                return json.loads(path.read_text())['requested']
+            self.assertEqual(plan('empty', []), [])
+            self.assertEqual(plan('legacy', ['x']), ['unrelated', 'x', 'y'])
+            previous['consumed'] = {'y': dict.fromkeys(TX.ARCHES, []), 'unrelated': {'x86_64': []}}
+            self.assertEqual(plan('partial', ['x']), ['unrelated', 'x'])
+            previous['consumed']['unrelated']['aarch64'] = ['x']
+            self.assertEqual(plan('complete', ['x']), ['x'])
+
     def test_malformed_history_is_not_treated_as_provider_names(self):
         state = fixture()
         state['published'] = {'consumed': {'z': {'x86_64': 'xy'}}}
@@ -619,6 +650,8 @@ class WaveReadiness(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, patch.object(TX, 'view'), \
                 patch.object(TX.recipe_inputs, 'resolve', return_value=None):
             args = argparse.Namespace(state=Path(temporary) / 'state.json')
+            self.assertEqual(TX.select_wave(state, args, {'x', 'y'}), ['x', 'y'])
+            state['repairs'] = ['y']
             self.assertEqual(TX.select_wave(state, args, {'x', 'y'}), ['x'])
 
     def test_missing_seed_fails_instead_of_finishing_an_empty_wave(self):

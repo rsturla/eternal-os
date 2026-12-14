@@ -42,6 +42,8 @@ def collect(args):
 def stage(args):
     artifacts = load('package-artifacts')
     state = json.loads(args.state.read_text())
+    if state.get('schema') != 2:
+        raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
     if state['pending'] or not state.get('repositories'):
         raise ValueError('transaction has not reached acceptance')
     for package, build in state['builds'].items():
@@ -112,6 +114,8 @@ def verify_candidate(directory, tree, source_sha=None):
     artifacts = load('package-artifacts')
     candidate = json.loads((directory / 'candidate.json').read_text())
     state = json.loads((directory / 'state.json').read_text())
+    if state.get('schema') != 2:
+        raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
     if (candidate.get('schema') != 1 or candidate.get('tree') != tree
             or state.get('tree') != tree or candidate.get('commit') != state.get('commit')
             or (source_sha and candidate['commit'] != source_sha)

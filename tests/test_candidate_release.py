@@ -54,7 +54,7 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
         targets[arch] = {'consumed': ['tool'], 'rpms': [{'file': rpm.name, 'name': identity[0], 'evr': identity[1:], 'sha256': ARTIFACTS.digest(rpm), 'source': 'publish-fixture' if binary else 'probe'}]}
     state = root / 'state.json'
     ARTIFACTS.write_json(state, {
-        'schema': 1, 'commit': SHA, 'tree': tree, 'pending': [], 'arches': list(ARCHES),
+        'schema': 2, 'commit': SHA, 'tree': tree, 'pending': [], 'arches': list(ARCHES),
         'repositories': dict(zip(ARCHES, ARCHES)), 'builds': {'probe': {'wave': 0, 'targets': targets}},
         'catalog': {'probe': {'hash': 'recipe'}}, 'published': {}, 'build_release': 100, 'wave': 1,
         'baseline': baseline or dict.fromkeys(ARCHES, []),
@@ -83,6 +83,14 @@ class AcceptedCandidate(unittest.TestCase):
     def test_exact_accepted_candidate_passes(self):
         state = EXPORT.verify_candidate(self.candidate, TREE, SHA)
         self.assertEqual(state['pending'], [])
+
+    def test_legacy_transaction_cannot_be_staged_or_promoted(self):
+        path = self.candidate / 'state.json'
+        self.rewrite(path, lambda state: state.update(schema=1))
+        with self.assertRaisesRegex(ValueError, 'incompatible transaction fingerprints'):
+            EXPORT.stage(argparse.Namespace(state=path))
+        with self.assertRaisesRegex(ValueError, 'incompatible transaction fingerprints'):
+            EXPORT.verify_candidate(self.candidate, TREE)
 
     def test_published_inputs_must_match_the_accepted_build(self):
         path = self.candidate / 'packages/build-state.json'
