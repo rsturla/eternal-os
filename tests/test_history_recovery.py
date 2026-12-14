@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -70,4 +71,9 @@ class Recovery(unittest.TestCase):
     def test_integrity_failure_aborts_recovery(self):
         self.download.side_effect = ValueError('checksum mismatch')
         with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+            self.recover()
+
+    def test_receipt_reader_failure_aborts_recovery(self):
+        self.read.side_effect = subprocess.CalledProcessError(1, ['rpmx', 'provenance'])
+        with self.assertRaises(subprocess.CalledProcessError):
             self.recover()
