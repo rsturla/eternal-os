@@ -49,13 +49,19 @@ runs `rpmx inputs` against the frozen repository. If the resolver selects
 and the architecture in the rebuild reason. If the resolver keeps
 `openssl3-devel`, the recipe stays in place.
 
-The resolver applies version constraints, exclusions and conflicts. A higher
-version alone does not guarantee a switch. To keep an incompatible application
+The planner skips excluded alternatives and payload-only changes. The resolver
+applies version constraints and conflicts. If the resolver cannot satisfy the
+requirement, the recipe must wait. If no recipe can proceed, planning stops.
+Check the resolver diagnostics under `.work/transaction/readiness/`.
+
+A higher version alone does not guarantee a switch. To keep an incompatible application
 on OpenSSL 3, request `openssl3-devel` in its build requirements.
 
 The planner checks direct requirements from the recipe, profile, sysroot and
 mandatory build tests. It compares the matching Eternal RPM names across the
-locked roots. An indirect dependency alone does not trigger a stream switch.
+locked roots. An indirect build dependency or a runtime requirement alone
+does not trigger a stream switch. The source worker verifies that its inputs
+match the resolver lock for the selected wave.
 The usual ABI, incorporated input and repair rules still apply.
 
 ### Checkpoints and diagnostics

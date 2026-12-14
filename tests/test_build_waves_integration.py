@@ -160,7 +160,7 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
     def test_generic_consumer_follows_new_stream_while_pinned_consumer_stays(self):
         project = self.project('provider-switch')
         # Both consumers build against A before D is visible. D provides the
-        # newer virtual capability while the concrete A package stays installed.
+        # newer virtual capability while A remains in the repository.
         for name in PACKAGES:
             path = project / 'packages' / name / 'package.yaml'
             recipe = yaml.safe_load(path.read_text())
@@ -181,11 +181,13 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
             self.assertEqual(current['pending'], expected)
             if expected == ['wave-b']:
                 self.assertEqual(current['builds']['wave-b']['targets'][self.arch]['locked'], {'wave-a': ['wave-a']})
-                self.assertIn('wave-api provider changed from wave-a to wave-d', current['reasons']['wave-b'][0])
+                self.assertEqual(current['reasons']['wave-b'], [
+                    f'wave-api provider changed from wave-a to wave-d on {self.arch}'])
             executor.build_wave(state)
             self.advance(planner, state, artifacts)
         final = json.loads(state.read_text())
         self.assertEqual(final['pending'], [])
+        self.assertEqual(final['reasons'], {})
         locks = planner.published_locks(final)
         self.assertEqual(locks['wave-b'][self.arch], {'wave-d': ['wave-d']})
         self.assertEqual(locks['wave-c'][self.arch], {'wave-a': ['wave-a']})
