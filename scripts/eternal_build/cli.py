@@ -102,6 +102,7 @@ def github_commands(parser):
         if name == 'restore':
             command.add_argument('--run', type=int)
             command.add_argument('--previous-sha')
+            command.add_argument('--queue', action='store_true')
             command.add_argument('--published')
             command.add_argument('--ref', required=True)
             command.add_argument('--pr-number', type=int)
@@ -114,6 +115,7 @@ def github_commands(parser):
     command.add_argument('--commit', required=True)
     command.add_argument('--run', type=int)
     command.add_argument('--pr-number', type=int)
+    command.add_argument('--include-queue', action='store_true')
     command.set_defaults(function=github.candidate)
     command = commands.add_parser('freshness')
     command.add_argument('--commit', required=True)
