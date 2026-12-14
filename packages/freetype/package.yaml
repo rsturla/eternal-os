@@ -1,0 +1,143 @@
+schema: 2
+
+package:
+  name: freetype
+  version: "2.15.0"
+  release: 1
+  summary: Font rendering library
+  license: FTL
+  upstream: https://freetype.org/
+
+sources:
+  # Upstream tag VER-2-15-0
+  - name: freetype-2.15.0
+    kind: git
+    digest: sha512:ca198b418e700a7e630b66fb166cb38b519519716b046e6101ad1b77b0bd635d81f00e0c8fd77a79d1d0a2b1a8b87121b391129ed6583fb6c1a31725ba7295c3
+    locators:
+      - kind: git
+        url: https://github.com/freetype/freetype.git
+        commit: 37515cf56ba3349656049edbed89ffc6f6466f2d
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+  # The submodule recorded by FreeType at subprojects/dlg.
+  - name: dlg-395ccad2
+    kind: git
+    digest: sha512:c523f963fe96c847c2882b4f7218c5982a7660bf14620acd2180eda4227b7df7b06e95313c67c0001c076b0489f61736ba33baad6a000f953fe1a5cb72bcece4
+    locators:
+      - kind: git
+        url: https://github.com/nyorain/dlg.git
+        commit: 395ccad2c1e0daae535c4d20bb0a3f2424648e17
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: subprojects/dlg
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, pkgconf, autoconf, automake, libtool, m4, perl]
+  sysroot: [zlib-devel, bzip2-devel, libpng-devel, brotli-devel]
+  pipeline:
+    - runs: ./autogen.sh
+    - uses: autotools/configure
+      with:
+        args:
+          - --enable-static
+          - --enable-freetype-config
+          - --with-zlib=yes
+          - --with-bzip2=yes
+          - --with-png=yes
+          - --with-harfbuzz=no
+          - --with-brotli=yes
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+        rm -f "$STAGE/usr/share/info/dir"
+    - uses: license/copy
+      with:
+        files: [docs/FTL.TXT, LICENSE.TXT]
+        outputs: [freetype, freetype-devel, freetype-static, freetype-doc]
+    - uses: strip
+
+outputs:
+  - name: freetype
+    files:
+      license: [/usr/share/licenses/freetype/**]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 - <<'PY'
+          import ctypes
+          lib = ctypes.CDLL("libfreetype.so.6")
+          # Resolve each codec through the loaded FreeType dependency tree.
+          for symbol in ("BrotliDecoderDecompress", "BZ2_bzDecompress", "png_read_info"):
+              getattr(lib, symbol)
+          PY
+
+  - name: freetype-devel
+    files:
+      include: ['@dev', /usr/bin/freetype-config, /usr/share/licenses/freetype-devel/**]
+      license: [/usr/share/licenses/freetype-devel/**]
+    dependencies:
+      run:
+        - freetype = ${package.version}-${package.release}
+        - sed
+        - grep
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          test -n "$(freetype-config --version)"
+          test "$(freetype-config --ftversion)" = "${package.version}"
+          cat > /tmp/test.c <<'EOF'
+          #include <ft2build.h>
+          #include FT_FREETYPE_H
+          int main(void) {
+              static const unsigned char font[] =
+                  "STARTFONT 2.1\nFONT tiny\nSIZE 8 75 75\nFONTBOUNDINGBOX 8 8 0 0\n"
+                  "STARTPROPERTIES 2\nFONT_ASCENT 8\nFONT_DESCENT 0\nENDPROPERTIES\n"
+                  "CHARS 1\nSTARTCHAR A\nENCODING 65\nSWIDTH 1000 0\nDWIDTH 8 0\n"
+                  "BBX 8 8 0 0\nBITMAP\n18\n24\n42\n7E\n42\n42\n42\n00\nENDCHAR\nENDFONT\n";
+              FT_Library lib;
+              FT_Face face;
+              if (FT_Init_FreeType(&lib)) return 1;
+              if (FT_New_Memory_Face(lib, font, sizeof(font)-1, 0, &face)) return 2;
+              if (FT_Select_Size(face, 0) || FT_Load_Char(face, 'A', FT_LOAD_RENDER)) return 3;
+              FT_Bitmap bitmap = face->glyph->bitmap;
+              if (bitmap.rows != 8 || bitmap.width != 8 || bitmap.buffer[0] != 0x18) return 4;
+              FT_Done_Face(face);
+              return FT_Done_FreeType(lib);
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs freetype2) -o /tmp/test
+          /tmp/test
+
+  - name: freetype-doc
+    summary: FreeType manuals
+    files:
+      include: ['@man', '@doc', /usr/share/licenses/freetype-doc/**]
+      license: [/usr/share/licenses/freetype-doc/**]
+
+  - name: freetype-static
+    files:
+      include: ['@static', /usr/share/licenses/freetype-static/**]
+      license: [/usr/share/licenses/freetype-static/**]
+    dependencies:
+      run: ['freetype-devel = ${package.version}-${package.release}']
+    tests:
+      - name: archives
+        packages: [binutils]
+        script: |
+          for lib in libfreetype; do
+            ar t /usr/lib*/"$lib".a > /tmp/members
+            test -s /tmp/members
+          done
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
