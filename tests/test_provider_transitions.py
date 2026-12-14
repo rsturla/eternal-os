@@ -120,7 +120,7 @@ class ProviderDispatch(unittest.TestCase):
             return {'message': 'conflict'}
         package = dict(name=self.selected[arch], origin={'repository': 'eternal'})
         seed = dict(name='openssl3-devel', origin={'repository': 'seed'})
-        record = dict(document='rpmx-build-inputs', version=1, recipe='generic', target=arch,
+        record = dict(document='rpmx-build-inputs', version=1, recipe='sha512:' + 'a' * 128, target=arch,
                       inputs=dict(root={'packages': {arch: [package, seed]}}))
         (output / 'inputs').mkdir(parents=True)
         (output / 'inputs' / f'{arch}.json').write_text(json.dumps(record))
@@ -146,6 +146,19 @@ class ProviderDispatch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no buildable package'):
             tx.select_wave(self.state, self.args, set())
         self.assertIn('aarch64', self.state['blocked']['generic']['targets'])
+
+    def test_reject_invalid_lock_versions_and_bundle_digests(self):
+        import json
+        output = self.args.state.parent / 'inputs'
+        output.mkdir()
+        path = output / 'x86_64.json'
+        record = dict(document='rpmx-build-inputs', version=1, recipe='sha512:' + 'a' * 128,
+                      target='x86_64', inputs={'root': {'packages': {}}})
+        for change in ({'version': True}, {'version': 1.0}, {'recipe': True},
+                       {'recipe': 'generic'}, {'recipe': 'sha512:' + 'g' * 128}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'invalid input record'):
+                path.write_text(json.dumps(record | change))
+                tx.recipe_inputs.resolved_binaries(output.parent, 'x86_64')
 
     def test_malformed_resolution_stops_planning(self):
         def invalid(*args):

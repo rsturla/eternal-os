@@ -5,6 +5,7 @@ import json
 import os
 import signal
 from pathlib import Path
+import re
 import subprocess
 
 
@@ -123,8 +124,11 @@ def resolved_binaries(output: Path, arch: str) -> set[str]:
     """Project a fresh readiness lock onto the same roots as published input history."""
     try:
         record = json.loads((output / 'inputs' / f'{arch}.json').read_text())
-        if (record['document'] != 'rpmx-build-inputs' or record['version'] != 1
-                or record['target'] != arch or not record['recipe']):
+        # rpmx hashes the assembled bundle. The source worker checks the
+        # exact digest against the independently prepared bundle.
+        if (record['document'] != 'rpmx-build-inputs' or type(record['version']) is not int
+                or record['version'] != 1 or record['target'] != arch
+                or not re.fullmatch(r'sha512:[0-9a-f]{128}', record['recipe'])):
             raise ValueError('unexpected input header')
         inputs = record['inputs']
         roots = [inputs['root'], inputs.get('sysroot'), *(inputs.get('tests') or {}).values()]
