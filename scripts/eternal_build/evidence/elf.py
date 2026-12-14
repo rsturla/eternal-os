@@ -5,6 +5,7 @@ import re
 import stat
 
 from eternal_build.domain.elf import Object
+from eternal_build.domain.model import Candidate
 
 
 def parse(report: str) -> Object | None:
@@ -99,7 +100,7 @@ def affected(old: Object, new: Object, consumers: dict[str, Object] | None) -> b
     return not direct
 
 
-def verify_inventory(arch: str, records: list[dict]) -> None:
+def verify_inventory(arch: str, records: list[Candidate]) -> None:
     """Resolve installed library aliases within the release, never on the host."""
     objects: dict[str, Object] = {}
     installed: dict[str, list[Object]] = {}

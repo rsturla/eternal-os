@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Sequence
 import hashlib
 import json
-from typing import BinaryIO, TypedDict
+from typing import IO, TypedDict
 
 from eternal_build.domain.model import Output
 
@@ -20,7 +20,7 @@ class FingerprintRecord(Output):
     payload: list[list[str]]
 
 
-def archive_fingerprint(stream: BinaryIO) -> str:
+def archive_fingerprint(stream: IO[bytes]) -> str:
     """Compare archive contents and order without member timestamps or owners."""
     signature = stream.read(8)
     result = hashlib.sha256(signature)

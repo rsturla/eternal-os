@@ -49,6 +49,7 @@ def fetch_sources(rpmx, recipe, cache):
             retryable = False
         if not retryable or delay is None:
             result.check_returncode()
+            return
         print(f'Source acquisition failed; retrying in {delay}s', file=sys.stderr, flush=True)
         time.sleep(delay)
 
@@ -75,7 +76,7 @@ def consumed_providers(path, package, transaction, arch):
     # Only inputs resolved from the frozen Eternal view consume candidates.
     if package['origin'].get('repository') != 'eternal':
         return set()
-    consumed = set()
+    consumed: set[str] = set()
     srpm = package.get('srpm')
     if srpm and srpm.endswith('.src.rpm'):
         source_name = srpm[:-8].rsplit('-', 2)[0]
@@ -90,7 +91,7 @@ def consumed_providers(path, package, transaction, arch):
 
 
 def input_history(cache, paths, inputs, transaction, arch):
-    locked = {}
+    locked: dict[str, set[str]] = {}
     complete = True
     roots = [inputs['root'], inputs.get('sysroot'), *(inputs.get('tests') or {}).values()]
     for root in filter(None, roots):
@@ -106,7 +107,7 @@ def input_history(cache, paths, inputs, transaction, arch):
                     complete = False
                 for provider in providers:
                     locked.setdefault(provider, set()).add(package['name'])
-    evidence = {'consumed': sorted(locked)}
+    evidence: dict[str, object] = {'consumed': sorted(locked)}
     if complete:
         evidence['locked'] = {provider: sorted(names) for provider, names in locked.items()}
     return evidence
@@ -228,7 +229,10 @@ def import_inputs(archive, cache):
             destination = cache / member.name
             destination.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=destination.parent) as temporary:
-                with tar.extractfile(member) as stream:
+                stream = tar.extractfile(member)
+                if stream is None:
+                    raise ValueError(f'missing dependency archive entry: {member.name}')
+                with stream:
                     shutil.copyfileobj(stream, temporary)
                 temporary.flush()
                 algorithm, expected = member.name.split('/')
@@ -331,7 +335,7 @@ def accept(args: Accept) -> None:
     if data['build_release']:
         command += ['--build-release', data['build_release']]
     subprocess.run(command, check=True, cwd=ROOT,
-                   env=dict(os.environ, RPMX=args.rpmx) if getattr(args, 'rpmx', None) else None)
+                   env=dict(os.environ, RPMX=args.rpmx) if args.rpmx else None)
     for name, expected in record['binaries'].items():
         verify_file(output / name, expected)
     record['acceptance'] = 'passed' if data['has_tests'][args.arch] else 'not-required'

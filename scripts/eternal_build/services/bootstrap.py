@@ -30,7 +30,7 @@ def initial_outputs(run, arch):
         raise ValueError('RHEL snapshot changed after the ladder')
     built = {}
     production = set()
-    excluded = set()
+    excluded: set[str] = set()
     for stage in plan['stages']:
         repo = ladder.BASE / stage['repo']
         if ladder.inventory(repo) != inventory['stages'][stage['name']]:

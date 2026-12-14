@@ -62,7 +62,9 @@ def load_state(path: Path) -> Transaction:
 
 def primary(repository):
     index = ET.parse(repository / 'repodata/repomd.xml')
-    href = index.find("{*}data[@type='primary']/{*}location").get('href')
+    location = index.find("{*}data[@type='primary']/{*}location")
+    if location is None or not (href := location.get('href')):
+        raise ValueError('missing primary metadata location')
     path = repository / href
     data = path.read_bytes()
     return ET.fromstring(gzip.decompress(data) if data[:2] == b'\x1f\x8b' else data)
@@ -145,12 +147,15 @@ def payload_interfaces(path, names):
     complete = True
     with path.open('rb') as source, subprocess.Popen(
             ['rpm2archive', '-n', '-'], stdin=source, stdout=subprocess.PIPE) as process:
+        assert process.stdout is not None
         with tarfile.open(fileobj=process.stdout, mode='r|') as payload:
             for entry in payload:
                 name = '/' + entry.name.removeprefix('./').lstrip('/')
                 if name not in names or not entry.isfile():
                     continue
                 stream = payload.extractfile(entry)
+                if stream is None:
+                    raise ValueError(f'missing RPM payload entry {name}')
                 if name.endswith('.a'):
                     result[name] = archive_fingerprint(stream)
                     continue
@@ -171,7 +176,7 @@ def payload_interfaces(path, names):
                         complete = False
                         continue
                     objects[name] = obj
-                    if shared_library(name) and obj['soname'] and obj['exports']:
+                    if report and shared_library(name) and obj['soname'] and obj['exports']:
                         exports[name] = dynamic_interface(report)
         # Consume tar padding before waiting for the producer.
         process.stdout.read()
