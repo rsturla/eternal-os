@@ -17,7 +17,7 @@ from planner.impact import dynamic_interface, surfaces
 
 
 def rpm(name, path, checksum, abi=None):
-    return dict(name=name, provides=[name], contract=[['PROVIDE', name, '8', '1']],
+    return dict(name=name, arch='x86_64', provides=[name], contract=[['PROVIDE', name, '8', '1']],
                 payload=[[path, checksum, '0100755', 'X']], exports={path: abi} if abi else {})
 
 
@@ -63,6 +63,7 @@ class InterfaceTests(unittest.TestCase):
 
     def test_distinct_inputs_and_conservative_fallback(self):
         for path, kind in [('/usr/include/a.h', 'incorporated'), ('/usr/lib64/libx.a', 'incorporated'),
+                           ('/usr/lib64/perl/CORE/config.h', 'incorporated'),
                            ('/usr/lib64/crt1.o', 'incorporated'), ('/usr/lib64/libx.so', 'abi'),
                            ('/usr/lib64/libx.so.1', 'abi'), ('/usr/bin/cc', 'tools'),
                            ('/usr/share/prog/generate.py', 'tools'), ('/usr/lib64/plugin/module.so.2', 'tools')]:
@@ -135,6 +136,7 @@ class SelectionTests(unittest.TestCase):
         self.state['future_tools'] = TX.tool_transitions([rule], self.state['catalog'], TX.ARCHES)
         self.assertEqual(self.change([old], [new]), [])
         self.assertIn('build tool', self.change([new], [old])[0])
+        self.assertIn('build tool', self.change([dict(old, arch='noarch')], [dict(new, arch='noarch')])[0])
         for field, other in [('arch', 'aarch64'), ('provider', 'other'), ('rpm', 'sibling')]:
             self.state['future_tools'] = [{**rule, field: other}]
             self.assertIn('build tool', self.change([old], [new])[0])
@@ -161,6 +163,9 @@ class SelectionTests(unittest.TestCase):
 
     def test_transition_policy_requires_exact_evidence(self):
         rule = dict(provider='x', rpm='x', arch=self.arch, before='0' * 64, after='1' * 64, reason='timestamps')
+        single = helpers.fixture()['catalog']
+        del single['x']['targets']['aarch64']
+        self.assertEqual(TX.tool_transitions([dict(rule, arch='aarch64')], single, TX.ARCHES), [])
         for changes in [dict(reason=' '), dict(arch='*'), dict(provider='missing'), dict(rpm='*'),
                         dict(before='*'), dict(after=rule['before']), dict(unexpected=True)]:
             with self.assertRaisesRegex(ValueError, 'tool transition'):
