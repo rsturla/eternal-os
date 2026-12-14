@@ -19,6 +19,10 @@ RPM bindings to check versioned requirements against their binary outputs
 and explicit capabilities. DNF resolves the remaining
 names and their dependencies. The stage builds still enforce versions.
 
+The Go minimum-version check uses each recipe's compiler requirement.
+The self-host stage's `replaces` mapping identifies the seed compiler.
+Later builds can use compiler outputs from their declared parents.
+
 After a forced shutdown, check for stale registrations prefixed with `eternal-`.
 
 ## Run locally
