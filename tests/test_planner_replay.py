@@ -46,7 +46,7 @@ class ProductionReplay(unittest.TestCase):
     def setUp(self):
         self.data = yaml.safe_load((FIXTURES / 'production.yaml').read_text())
         self.arches = self.data['arches']
-        self.state = dict(arches=self.arches, policy=self.data['policy'], wave=0,
+        self.state = dict(commit='replay', arches=self.arches, policy=self.data['policy'], wave=0,
                           build_release=self.data['build_release'],
                           catalog={}, baseline={arch: [] for arch in self.arches}, builds={})
         for name, recipe in self.data['recipes'].items():
@@ -137,7 +137,7 @@ class BootstrapReplay(unittest.TestCase):
             target = dict(build_requires=missing.get(name, []), sources=[name],
                           outputs=outputs, candidate_repository={'exclude': []})
             catalog[name] = {'targets': {self.arch: target}}
-        return dict(arches=[self.arch], policy={}, wave=0, build_release=1,
+        return dict(commit='bootstrap-replay', arches=[self.arch], policy={}, wave=0, build_release=1,
                     catalog=catalog, baseline={self.arch: []}, builds={})
 
     def test_bootstrap_discovery_matches_both_recordings(self):

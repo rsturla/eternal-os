@@ -18,6 +18,7 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 
 from eternal_build.adapters import rpmx as recipe_inputs
+from eternal_build.adapters.events import operation, identity
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters.repository import frozen_view
 from eternal_build.domain.requests import Accept, Acceptance, Prepare, Rebuild, Verify
@@ -115,6 +116,12 @@ def input_history(cache, paths, inputs, transaction, arch):
 
 
 def prepare(args: Prepare) -> None:
+    transaction = load_state(args.transaction) if args.transaction else None
+    with operation('source', package=args.package, **(identity(transaction) if transaction else {})):
+        prepare_source(args, transaction)
+
+
+def prepare_source(args: Prepare, transaction) -> None:
     build_release, snapshot = args.build_release, args.repository_snapshot
     import yaml
 
@@ -133,7 +140,6 @@ def prepare(args: Prepare) -> None:
     recipe_data = yaml.safe_load(recipe.read_text())
     profile_path = (recipe.parent / recipe_data['build']['root']['profile']).resolve()
     profile = yaml.safe_load(profile_path.read_text())
-    transaction = load_state(args.transaction) if args.transaction else None
     if transaction:
         if args.transaction is None or args.candidates is None:
             raise ValueError('transaction preparation requires the candidate directory')

@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from eternal_build.adapters import github
+from eternal_build.adapters.events import operation
 from eternal_build.domain.requests import Accept, Acceptance, Advance, Execute, Export, Prepare, Rebuild, Verify
 from eternal_build.planner import graph
 from eternal_build.planner.report import report
@@ -212,6 +213,10 @@ def main(argv: list[str] | None = None) -> None:
     cli = parser()
     args = cli.parse_args(argv)
     try:
-        dispatch(args)
-    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as error:
+        name = '.'.join(filter(None, (args.command, getattr(args, 'operation', None))))
+        with operation(name):
+            dispatch(args)
+    except subprocess.CalledProcessError as error:
+        cli.exit(1, f'{cli.prog} {args.command}: subprocess exited with status {error.returncode}\n')
+    except (ValueError, RuntimeError, OSError) as error:
         cli.exit(1, f'{cli.prog} {args.command}: {error}\n')
