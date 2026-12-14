@@ -442,5 +442,32 @@ class CandidateSelection(unittest.TestCase):
         self.assertEqual(api.call_count, 1)
 
 
+class SourceCache(unittest.TestCase):
+    def cache(self, sources):
+        with tempfile.TemporaryDirectory() as directory:
+            recipe = Path(directory) / 'recipe'
+            output = Path(directory) / 'out'
+            recipe.write_text(json.dumps({'sources': sources}))
+            with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
+                ACTIONS.source_cache(argparse.Namespace(recipe=recipe))
+            return output.read_text().splitlines()
+
+    def test_only_exact_source_objects_are_cached(self):
+        git = {'kind': 'git', 'digest': 'sha512:' + 'a' * 128}
+        archive = {'kind': 'archive', 'digest': 'sha256:' + 'b' * 64}
+        lines = self.cache([git, archive, git])
+        self.assertEqual(lines, self.cache([git, dict(archive, digest=archive["digest"].upper())]))
+        self.assertEqual(lines, self.cache([archive, git]))
+        self.assertEqual(lines[1:], ['paths<<END_SOURCES', '~/.cache/rpmx/cas/sha256/' + 'b' * 64,
+                                     '~/.cache/rpmx/cas/sha512/' + 'a' * 128, 'END_SOURCES'])
+        self.assertNotEqual(lines[0], self.cache([git])[0])
+        self.assertEqual(self.cache([]), ['key='])
+
+    def test_invalid_source_cannot_add_cache_paths(self):
+        for digest in ('../file', 'sha512:' + 'b' * 128 + '\nEND_SOURCES\nkey=other'):
+            with self.assertRaisesRegex(ValueError, 'source cache digest'):
+                self.cache([{'kind': 'archive', 'digest': digest}])
+
+
 if __name__ == '__main__':
     unittest.main()
