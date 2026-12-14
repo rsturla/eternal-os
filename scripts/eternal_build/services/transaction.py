@@ -221,9 +221,18 @@ def reuse(args: Resume) -> None:
     state.pop('repositories', None)
     state['requested'] = sorted(set(state['requested']) | set(changed))
     state['reasons'] = next_packages(state)
-    shutil.copytree(args.previous.parent / 'baseline', args.state.parent / 'baseline')
-    state['pending'] = select_wave(state, args, set(state['reasons']))
-    save_state(args.state, state)
+    # Only roll back a directory we created. A retry must never merge an old
+    # baseline with the one just verified against the previous checkpoint.
+    baseline = args.state.parent / 'baseline'
+    baseline.mkdir(parents=True)
+    try:
+        shutil.copytree(args.previous.parent / 'baseline', baseline, dirs_exist_ok=True)
+        state['pending'] = select_wave(state, args, set(state['reasons']))
+        save_state(args.state, state)
+    except BaseException:
+        if not args.state.exists():
+            shutil.rmtree(baseline)
+        raise
     emit(state)
 
 

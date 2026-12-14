@@ -39,6 +39,11 @@ def write(path: Path, value: object) -> None:
             os.fsync(stream.fileno())
             stream.close()
             temporary.replace(path)
+            directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
         finally:
             temporary.unlink(missing_ok=True)
 
