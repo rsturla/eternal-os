@@ -38,6 +38,11 @@ the prior published Eternal generation. The native build profile and the
 distribution profile each expose only Eternal. All production recipes share
 the native build profile.
 
+The native profile installs `eternal-baselayout` so source tests can resolve
+`localhost` on IPv4 and IPv6. The package also supplies common service and
+protocol names. These local lookups need no external network access. The
+installed system receives the same files through `eternal-base`.
+
 The [bootstrap ladder](../bootstrap/README.md) uses signed RHEL 10 seed RPMs. The resolver and
 installer still run in a pinned Fedora container outside the build root.
 

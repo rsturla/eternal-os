@@ -18,6 +18,10 @@ class ProductionProfiles(unittest.TestCase):
                 path = (recipe.parent / data['build']['root']['profile']).resolve()
                 self.assertEqual(path, PROFILES / 'native.profile.yaml')
 
+    def test_native_builds_include_local_network_names(self):
+        profile = yaml.safe_load((PROFILES / 'native.profile.yaml').read_text())
+        self.assertIn('eternal-baselayout', profile['packages']['install'])
+
     def test_only_eternal_supplies_build_and_acceptance_roots(self):
         for name in ('native', 'eternal'):
             with self.subTest(profile=name):

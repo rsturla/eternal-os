@@ -18,6 +18,7 @@ packages:
     - bash-binsh
     - binutils
     - coreutils
+    - eternal-baselayout
     - findutils
     - gcc-16-default
     - glibc-2.44
