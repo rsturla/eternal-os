@@ -2,6 +2,7 @@
 
 import fnmatch
 
+from .fingerprints import RPM_COMPARISON
 from .impact import affected_inputs
 from .model import Blocked, Consumed, Locked, LockHistory, Repository, Target, Transaction, input_view
 
@@ -137,9 +138,9 @@ def rebuild_reasons(state: Transaction, package: str, arch: str) -> set[str]:
     records = history.get(key, {}) if key else {}
     constraints = None
     if records and all('clauses' in record for record in records.values()):
-        constraints = {name for record in records.values()
-                       for kind, name, flags, version in record['clauses']
-                       if kind == 'REQUIRE' and (version or int(flags) & 14)}
+        constraints = {requirement for record in records.values()
+                       for kind, requirement, flags, version in record['clauses']
+                       if kind == 'REQUIRE' and (version or int(flags) & RPM_COMPARISON)}
     consumers = None
     if records and all('objects' in record for record in records.values()):
         consumers = {f'{name}:{path}': obj for name, record in records.items()

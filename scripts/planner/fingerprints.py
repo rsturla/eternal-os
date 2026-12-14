@@ -8,6 +8,10 @@ from typing import BinaryIO, TypedDict
 from .model import Output
 
 
+# RPM uses the same comparison bits for PROVIDEFLAGS and REQUIREFLAGS.
+RPM_LESS, RPM_GREATER, RPM_EQUAL = 2, 4, 8
+RPM_COMPARISON = RPM_LESS | RPM_GREATER | RPM_EQUAL
+
 DOCUMENTATION = ('/usr/share/doc/', '/usr/share/man/', '/usr/share/info/', '/usr/share/licenses/')
 
 
@@ -55,8 +59,7 @@ def dependency_contract(query: Callable[[str], Iterable[str]], evr: Sequence[str
             name, flags, value = line.split('\t')
             # Only sibling pins may require the source's exact EVR. Preserve
             # RPM version floors and independently versioned capabilities.
-            less, greater, equal = 2, 4, 8
-            if int(flags) & (less | greater | equal) == equal and value in versions:
+            if int(flags) & RPM_COMPARISON == RPM_EQUAL and value in versions:
                 value = value.removesuffix('-' + release)
             contract.append([kind, name, flags, value])
     return sorted(contract)

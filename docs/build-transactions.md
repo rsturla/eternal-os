@@ -78,9 +78,12 @@ with the current snapshot, even if the provider reverted to its published state.
   imports against the final library set, including indexed retained binaries.
   This cannot prove C or C++ type compatibility.
 - An added RPM capability alone preserves existing consumers. If a capability
-  version changes, keep unconstrained consumers when their full requirement
-  records are available. Version constraints and missing history trigger
-  conservative rebuilds.
+  version changes, retain a consumer only when all its binary RPMs have
+  recorded requirements and none constrains that capability's version.
+  A single legacy record without those details triggers a conservative rebuild.
+  Removing a capability or changing the provider's own hard requirements
+  still invalidates affected consumers. Weak dependencies such as
+  `Recommends` and `Suggests` do not participate in this comparison.
 - Headers, static libraries, linker scripts and startup objects can become part
   of the output. Changes trigger a rebuild when their binary RPM was locked.
 - Routine updates to compilers, generators and interpreters apply to future

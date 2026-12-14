@@ -115,6 +115,26 @@ class SelectionTests(unittest.TestCase):
         self.assertIn('contract', self.change([before], [after])[0])
         self.assertIn('availability', self.change([before], [])[0])
 
+    def test_version_retention_needs_complete_consumer_requirements(self):
+        before, after = [rpm('x', '/usr/bin/x', 'same') for _ in range(2)]
+        after['contract'][0] = ['PROVIDE', 'x', '8', '2']
+        user = rpm('y', '/usr/bin/y', 'app')
+        user['contract'].append(['REQUIRE', 'x', '0', ''])
+        sibling = rpm('y-libs', '/usr/lib64/liby.so.1', 'lib')
+        records = surfaces([user, sibling])
+        self.state['surfaces'] = {'old-y': records}
+        self.assertEqual(self.change([before], [after]), [])
+
+        after['contract'].append(['REQUIRE', 'extra', '0', ''])
+        self.assertIn('contract', self.change([before], [after])[0])
+        after['contract'].pop()
+        records['y-libs']['clauses'].append(['REQUIRE', 'unrelated', '8', '1'])
+        self.assertEqual(self.change([before], [after]), [])
+        records['y-libs']['clauses'].append(['REQUIRE', 'x', '8', '1'])
+        self.assertIn('contract', self.change([before], [after])[0])
+        del records['y-libs']['clauses']
+        self.assertIn('contract', self.change([before], [after])[0])
+
     def test_only_locked_binary_contributes_tools_and_incorporated_files(self):
         for path, reason in [('/usr/lib64/x.a', 'incorporated'),
                              ('/usr/include/x.h', 'incorporated')]:
