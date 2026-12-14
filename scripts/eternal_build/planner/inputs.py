@@ -124,5 +124,28 @@ def main():
             print(name, digest)
 
 
+def check_overlap(root: Path, base: str, head: str) -> None:
+    """A recipe is the conflict unit, even when Git can merge different files."""
+    fork = git(root, 'merge-base', base, head).strip().decode()
+
+    def changed(revision: str) -> set[str]:
+        paths = entries(git(root, 'diff', '--no-renames', '--name-only', '-z',
+                            fork, revision, '--', 'packages'))
+        return {name for path in paths if (name := owner(path))}
+
+    overlap = changed(base) & changed(head)
+    if overlap:
+        raise ValueError('rebase overlapping recipes: ' + ', '.join(sorted(overlap)))
+
+
+def check_group(root: Path, base: str, head: str, group: str) -> None:
+    """Only one PR may contribute changes to the queue's tested tree."""
+    check_overlap(root, base, head)
+    git(root, 'merge-base', '--is-ancestor', base, group)
+    expected = git(root, 'merge-tree', '--write-tree', base, head).strip()
+    if expected != git(root, 'rev-parse', group + '^{tree}').strip():
+        raise ValueError('merge group differs from the current base plus one pull request')
+
+
 if __name__ == '__main__':
     main()
