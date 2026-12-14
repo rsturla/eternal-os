@@ -1,9 +1,9 @@
 """Offline projection of a recorded rolling transaction or bootstrap wave."""
 
-import argparse
 import json
 
 from eternal_build.adapters.storage import read_json
+from eternal_build.domain.requests import Report
 from eternal_build.domain.state import validate
 from eternal_build.planner.graph import architectures, build_dependencies, dependencies, locked_inputs
 from eternal_build.domain.model import Transaction, input_view
@@ -38,9 +38,9 @@ def decision(state: Transaction, package: str) -> dict:
             'blocked': state.get('blocked', {}).get(package)}
 
 
-def report(args: argparse.Namespace) -> None:
+def report(args: Report) -> None:
     state = read_json(args.state)
-    package = getattr(args, 'package', None)
+    package = args.package
     if 'catalog' in state:
         transaction = validate(state)
         names = set(state['catalog'])

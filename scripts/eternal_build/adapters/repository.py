@@ -1,6 +1,5 @@
 """Inspect and assemble the RPM repositories shared by planners and workers."""
 
-import argparse
 import gzip
 import hashlib
 import http.client
@@ -388,7 +387,7 @@ def stamp_index(repository: Path, release: int) -> None:
     index.write_bytes(data)
 
 
-def view(args: argparse.Namespace | Export, state: Transaction | None = None, *, frozen: bool = False) -> None:
+def view(args: Export, state: Transaction | None = None, *, frozen: bool = False) -> None:
     if state is None:
         state = load_state(args.state)
     for arch in architectures(state):
