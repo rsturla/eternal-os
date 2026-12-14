@@ -1,10 +1,5 @@
 # Planner replay evidence
 
-The tests run offline. The production fixture keeps the common build requirements
-and only those provider capabilities used in the ordering graph. Both architectures
-had identical recipe targets. The capture script checks this before collapsing
-them. Each dispatched target must have a passing resolution report.
-
 | Archive | GitHub Actions artifact | Decision |
 | --- | --- | --- |
 | 95.zip | [16711108033](https://github.com/rsturla/eternal-os/actions/runs/49196561321/artifacts/16711108033) | 56 ordered first-wave recipes |
@@ -15,7 +10,6 @@ them. Each dispatched target must have a passing resolution report.
 To regenerate before the artifacts expire, download the four ZIPs with the names
 above. Verify them with `(cd DIRECTORY && sha256sum -c PATH_TO_SHA256SUMS)` using the adjacent checksum file. With PyYAML installed, run `python3 tests/fixtures/planner/capture.py DIRECTORY` from the repository
 root. The late repair retains only the dnf5 edge and uses #96's reason wording.
-The old snapshot supplies evidence for the ordering rule, not a schema migration.
 
 ## Partial clean bootstrap
 
@@ -24,7 +18,6 @@ at f350a9e with an uncommitted eternal-rhel manifest. The recording covers
 that experiment only. It does not model or validate the committed Fedora
 bootstrap policy. The five stages used 105 distinct seed RPMs and produced
 six RPMs in the final Go self-host stage.
-No seed RPMs, credentials or published Eternal generation are needed to replay it.
 
 Regenerate with PyYAML and the original local evidence using
 `python3 tests/fixtures/planner/capture_bootstrap.py WORK EXPERIMENT`.
@@ -38,16 +31,6 @@ locally for regeneration. The original files are private local artifacts. The st
 Make digest comes from the rejection log. The test checks receipt agreement
 only. It does not exercise cache refresh.
 
-Each stage records its permitted repositories observed in the locks, new
-seed count, named non-seed inputs and verified output checksums. Two separate
-downstream runs are preserved. The initial plan admitted 33 recipes and
-deferred 81. We retain output names and unsatisfied capabilities, omitting
-satisfied requirements. The smaller smoke run limited rpm's prerequisites
-to four capabilities. Its next repository contained the scdoc RPM from
-the previous wave, leaving cmake, gcc-c++ and python3 unresolved. This was
-a stall of the smoke run only. Replay supplies recorded outcomes in place
-of external repository assembly and rpmx resolution.
-
 ## Fingerprint compatibility
 
 The x86_64 bash-binsh record retains the four fields read by the fingerprint
@@ -55,16 +38,6 @@ function. Its shell symlink counts in both modes. The license counts only in
 the full policy digest. Both reference hashes were computed with fd75d1b.
 
 ## Reproducibility changes in #100
-
-`tools.yaml` projects the verified RPM changes from #99 to the first #100
-run onto the input locks of the 119 recipes in #99. The 238 readiness records
-agree on the relevant installed binaries across both architectures. The
-capture verifies each recorded source-provider list, checks the RPM SHA-256
-values against the transaction and compares contracts, shared library exports,
-incorporated files and tools. It retains only differences used for invalidation.
-There were no ABI or contract differences. The projection tests consumer
-selection after the four recipe changes, without simulating wave order or
-claiming the original jobs ran with this policy. It also exercises an explicit rebuild policy independently.
 
 To regenerate, download the archives below into one directory before artifact
 expiry. Keep the workflow artifact name for each binary ZIP and prefix it
@@ -90,9 +63,3 @@ Run a nonempty two-architecture plan against the #99 release, then run
 ```sh
 python3 tests/fixtures/planner/audit_recovery.py .work/transaction/state.json 99-w24.zip
 ```
-
-The audit checks the published release identity and all 910 RPM inventory
-checksums against the candidate. It compares the recovered provider and binary
-names with all 238 final readiness locks and rejects external inputs or separate
-test roots. This archive is only for independent verification. The planner
-needs only the published manifest, repository metadata and RPMs.
