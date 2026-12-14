@@ -27,8 +27,5 @@ jobs:
       - name: Type check the build application
         run: "$RUNNER_TEMP/pre-commit/bin/mypy"
 
-      - name: Lint recipes
+      - name: Run unit tests and lint recipes
         run: ./scripts/lint-all.sh
-
-      - name: Test pipeline and repository publication
-        run: python3 -m unittest discover -s tests -v
