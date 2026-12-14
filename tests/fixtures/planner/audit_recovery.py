@@ -1,5 +1,6 @@
 """Cross-check the one-time receipt migration against the archived #99 transaction."""
 
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -46,5 +47,10 @@ def audit(state, archive):
 if __name__ == '__main__':
     if not __debug__:
         raise SystemExit('enable Python assertions to run the audit')
-    with ZipFile(sys.argv[2]) as source:
-        audit(json.loads(Path(sys.argv[1]).read_text()), source)
+    with Path(sys.argv[2]).open('rb') as archive:
+        digest = hashlib.file_digest(archive, 'sha256').hexdigest()
+        if digest != '232a7e46775518889053513313410461b251433c848ee7f8bc55123f1d8718fb':
+            raise SystemExit('unexpected #99 transaction archive checksum')
+        archive.seek(0)
+        with ZipFile(archive) as source:
+            audit(json.loads(Path(sys.argv[1]).read_text()), source)
