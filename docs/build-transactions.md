@@ -20,8 +20,9 @@ The first wave tries every selected recipe against one frozen repository view.
 A recipe can start as soon as its inputs resolve on every target architecture,
 even if a provider is also being rebuilt. Declare a minimum version when a build
 uses a new API. A missing requirement defers that recipe. An infrastructure
-failure or a failed build stops the transaction. With active provenance repair
-requirements, the planner orders providers first even in the initial wave.
+failure or a failed build stops the transaction. When a published RPM fails a
+provenance requirement, the planner orders providers first even in the initial
+wave. Satisfied requirements leave first-wave parallelism intact.
 A repair can require a newer provider revision with identical payload bytes.
 
 After each wave, `build-transaction.py advance` verifies the artifacts and
@@ -160,8 +161,11 @@ families. It then signs RPMs without recompilation. The publisher uploads RPMs
 before metadata indexes and writes `rolling/build-state.json` last. The build
 state records the merged commit, original candidate commit, recipe hashes and
 the providers locked for each recipe and architecture. New builds replace those
-records and unchanged recipes retain theirs. When older releases have no lock
-history, the planner infers dependencies from recipes, profiles and RPM metadata.
+records and unchanged recipes retain theirs. The first nonempty transaction
+using `--published` also rebuilds owners of published RPMs missing lock history
+on any target architecture. This fills gaps left by older releases, including
+indirect dependencies that recipe and RPM metadata cannot identify. An empty
+selection still skips publication.
 Only one release can publish at a time. A release stops if main has moved before
 publication. Signing and storage credentials exist only in the release job.
 

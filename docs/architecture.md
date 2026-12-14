@@ -113,8 +113,9 @@ materialization, artifact transfer between jobs and object-storage credentials.
 - the shared setup action caches rpmx by pinned revision and runner
   architecture;
 - the transaction planner checks all selected recipes against one frozen
-  repository. Every recipe whose inputs resolve on both architectures can
-  join the first wave. Each package shares one SRPM across native workers.
+  repository. Recipes whose inputs resolve on both architectures can join
+  the first wave unless a published RPM needs a provenance repair. Each
+  package shares one SRPM across native workers.
 - after each wave, the planner compares changed providers with the inputs each
   consumer used. It orders any repairs by build dependencies and checks that
   they resolve against the new snapshot. Cycles can repeat up to the wave limit.
