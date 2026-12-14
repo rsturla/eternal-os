@@ -155,6 +155,20 @@ resulting interfaces with each consumer's recorded inputs. The exact lock
 and RPM checksums travel with the candidate. Signed generation evidence
 preserves the inputs needed for later decisions across releases.
 
+For each frozen wave the planner builds one in-memory dependency index per
+architecture. It groups published RPMs by source and maps each capability to
+its providers. The planner keeps binary names so repository exclusions still
+apply. It follows reverse dependencies from candidate providers to consumers,
+then compares each consumer's recorded view. Removed outputs and runtime
+requirements can trigger repairs. Only build inputs and explicit policy rules
+determine their order.
+
+The scheduler groups cycles using two iterative graph traversals. A group
+can proceed when it has no outstanding providers outside the group. Each
+recipe must still pass rpmx resolution on all targets. The planner discards
+the indexes after the wave and recreates them from the next snapshot. Git,
+checkpoints and published metadata contain no generated index.
+
 The standalone `build-all.sh` helper uses local recipe stamps. Use the
 transaction path for dependency repairs, whole-repository acceptance and
 publication. The [transaction guide](build-transactions.md) describes the
