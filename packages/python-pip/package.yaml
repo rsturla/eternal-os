@@ -106,11 +106,11 @@ build:
   - uses: python/build-wheel
     with:
       frontend: pip
-      build-package: python3-pip
+      build-package: python-3.14-pip
       python: python3.14
   - uses: python/install-wheel
     with:
-      pip-package: python3-pip
+      pip-package: python-3.14-pip
       python: /usr/bin/python${matrix.python.version}
       pip-python: python3.14
       script-version: ${matrix.python.version}
