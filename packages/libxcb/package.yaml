@@ -1,0 +1,114 @@
+schema: 2
+
+package:
+  name: libxcb
+  version: "1.17.0"
+  release: 1
+  summary: X protocol C library
+  license: MIT
+  upstream: https://gitlab.freedesktop.org/xorg/lib/libxcb
+
+sources:
+  # Upstream tag libxcb-1.17.0
+  - name: libxcb-1.17.0
+    kind: git
+    digest: sha512:30d90f9ce638ef0729f1540f0a810b966478556eaa70ac09c007d8403ccd4593bf25112b986ed125247f4c892827fb061f47bb50cc8595ff23e368c08874852d
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/lib/libxcb.git
+        commit: 622152ee42a310876f10602601206954b8d0613e
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [pkgconf-devel, autoconf, automake, m4, libtool, perl, gcc, make, bash, coreutils, pkgconf, python-3.15, python-3.15-default, python-3.15-xcbgen, xorg-macros-devel]
+  sysroot: [xorgproto-devel, xcb-proto-devel, libxau-devel, libxdmcp-devel]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args: [--enable-static, --without-doxygen, --enable-xinput, --enable-xkb, --disable-xprint]
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [libxcb, libxcb-devel, libxcb-doc, libxcb-static]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep]
+      argv: [make, check]
+
+outputs:
+  - name: libxcb
+    summary: X protocol C library
+    files:
+      license: [/usr/share/licenses/libxcb/COPYING]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libxcb.so.1")'
+
+  - name: libxcb-devel
+    summary: X protocol C library development files
+    files:
+      include: ['@dev', /usr/share/licenses/libxcb-devel/COPYING]
+      license: [/usr/share/licenses/libxcb-devel/COPYING]
+    dependencies:
+      run:
+        - libxcb = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <xcb/xcb.h>
+          int main(void) {
+              int display, screen;
+              char *host;
+              return !xcb_parse_display("localhost:42.3", &host, &display, &screen)
+                     || display != 42 || screen != 3;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs xcb) -o /tmp/test
+          /tmp/test
+
+  - name: libxcb-doc
+    summary: X protocol C library documentation
+    files:
+      include: ['@man', '@doc', /usr/share/licenses/libxcb-doc/COPYING]
+      license: [/usr/share/licenses/libxcb-doc/COPYING]
+
+  - name: libxcb-static
+    summary: Static archives for libxcb
+    files:
+      include: ['@static', /usr/share/licenses/libxcb-static/**]
+      license: [/usr/share/licenses/libxcb-static/**]
+    dependencies:
+      run: ['libxcb-devel = ${package.version}-${package.release}']
+    tests:
+      - name: archives
+        packages: [binutils]
+        script: |
+          for lib in libxcb libxcb-xinput libxcb-xkb; do
+            ar t /usr/lib*/"$lib".a > /tmp/members
+            test -s /tmp/members
+          done
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
+        with:
+          # Generated protocol stubs have no fortifiable calls.
+          skip: [fortify]
+      - uses: test/hardening-check
+        with:
+          paths: [/usr/lib64/libxcb.so.1.1.0, /usr/lib/libxcb.so.1.1.0]
