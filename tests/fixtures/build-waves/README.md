@@ -1,7 +1,7 @@
 # Dependency wave integration tests
 
 Run on a native x86-64 or aarch64 Linux host with the pinned rpmx, rootless
-Podman, Bubblewrap, Python with PyYAML, Git, `rpm2archive` and the RPM repository tools:
+Podman, Bubblewrap, Python with PyYAML, Git, `rpm2archive`, `readelf` and the RPM repository tools:
 
 ```sh
 RUN_RPM_INTEGRATION=1 python3 -m unittest discover -s tests -p test_build_waves_integration.py -v
@@ -37,7 +37,7 @@ repository and coordinator artifacts. The fast planner tests in `test_build_tran
 also check that independent packages can share a wave and that cycles wait
 for dependencies outside their cycle.
 
-`scripts/build-waves.py` is the local entry point under test. It takes a
+`scripts/eternal-build execute` is the local entry point under test. It takes a
 transaction file and artifact directories, builds until the dependency closure
 settles, accepts the final repository, and exports the tested candidate. It
 does not publish or call GitHub. `test-build-waves.yml` runs this suite natively
