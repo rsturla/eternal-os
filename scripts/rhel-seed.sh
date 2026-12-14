@@ -28,7 +28,12 @@ mapfile -t packages <"$work/packages"
 mkdir "$work/client" "$work/downloads"
 cd "$work/downloads"
 export base="https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi10/10/$arch"
-awk '{print $2}' "$lock" | xargs -P 8 -n 1 bash -ec '
+# Role comments apply to the next pinned RPM. sha256sum ignores comments.
+layout=$(awk '/^# layout$/ {getline; print $2}' "$lock")
+release=$(awk '/^# release / {getline; print $2}' "$lock")
+signing_key=$(awk '/^# release / {print $3}' "$lock")
+[[ "$signing_key" =~ ^/etc/pki/rpm-gpg/[A-Za-z0-9._-]+$ ]]
+awk '!/^#/ {print $2}' "$lock" | xargs -P 8 -n 1 bash -ec '
     curl --retry 4 --proto "=https" --fail --silent --show-error --location \
         --create-dirs --output "$1" "$base/$1"
 ' fetch
@@ -37,11 +42,11 @@ sha256sum --quiet -c "$lock"
 podman unshare bash -ec '
     set -o pipefail
     cd ../client
-    for rpm in ../downloads/*/os/Packages/f/filesystem-*.rpm ../downloads/*/os/Packages/*/*.rpm; do
+    for rpm in "../downloads/$1" ../downloads/*/os/Packages/*/*.rpm; do
         rpm2cpio "$rpm" | cpio -idmu --quiet
     done
-'
-cp */os/Packages/r/redhat-release-*.rpm "$work/client/tmp/"
+' extract "$layout"
+cp "$release" "$work/client/tmp/release.rpm"
 printf '%s\n%s\n' "$org" "$key" | podman unshare bwrap \
     --bind "$work/client" / --unshare-pid --dev /dev --proc /proc \
     --ro-bind /sys/devices/system/cpu /sys/devices/system/cpu \
@@ -49,8 +54,9 @@ printf '%s\n%s\n' "$org" "$key" | podman unshare bwrap \
     --setenv PATH /usr/bin:/usr/sbin --setenv HOME /root --chdir / bash -ec '
     set -o pipefail
     update-ca-trust
-    rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release
-    rpm -i --justdb --nodeps /tmp/redhat-release*.rpm
+    rpm --import "$1"
+    shift
+    rpm -i --justdb --nodeps /tmp/release.rpm
     read -r org
     read -r key
     cleanup() {
@@ -78,5 +84,5 @@ printf '%s\n%s\n' "$org" "$key" | podman unshare bwrap \
     cd /tmp/seed
     rpmkeys --define "_pkgverify_level signature" --checksig ./*.rpm
     sha512sum ./*.rpm > SHA512SUMS
-' capture "${packages[@]}"
+' capture "$signing_key" "${packages[@]}"
 mv "$work/client/tmp/seed" "$seed"
