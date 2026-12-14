@@ -4,7 +4,7 @@ import fnmatch
 
 from eternal_build.evidence.fingerprints import RPM_COMPARISON
 from eternal_build.planner.impact import affected_inputs
-from eternal_build.domain.model import Blocked, Consumed, Locked, LockHistory, Repository, Target, Transaction, input_view
+from eternal_build.domain.model import Blocked, Consumed, Locked, LockHistory, Published, Repository, Target, Transaction, input_view
 
 
 ARCHES = ('x86_64', 'aarch64')
@@ -34,10 +34,15 @@ def planned_provides(state: Transaction, provider: str, arch: str, repository: R
             for value in values}
 
 
+def input_history(state: Transaction) -> Published:
+    """Keep the actual remote manifest intact for checkpoint generation checks."""
+    return state.get('recovered', state.get('published', {'hashes': {}}))
+
+
 def previous_inputs(state: Transaction, package: str, arch: str) -> list[str]:
     # The published lock is authoritative for indirect inputs until this
     # recipe rebuilds, even if the new recipe no longer declares them.
-    providers = state.get('published', {}).get('consumed', {}).get(package, {}).get(arch, [])
+    providers = input_history(state).get('consumed', {}).get(package, {}).get(arch, [])
     if not isinstance(providers, list) or not all(isinstance(p, str) for p in providers):
         raise ValueError(f'invalid published inputs for {package}/{arch}')
     return sorted(set(providers).intersection(state['catalog']))
@@ -45,7 +50,7 @@ def previous_inputs(state: Transaction, package: str, arch: str) -> list[str]:
 
 def published_inputs(state: Transaction) -> Consumed:
     """Keep the last successful lock for each unmodified recipe and arch."""
-    previous = state.get('published', {}).get('consumed', {})
+    previous = input_history(state).get('consumed', {})
     result = {name: {arch: previous_inputs(state, name, arch) for arch in targets}
               for name, targets in previous.items() if name in state['catalog']}
     for name, build in state['builds'].items():
@@ -64,7 +69,7 @@ def locked_inputs(state: Transaction, package: str, arch: str) -> Locked | None:
         locked = target['locked']
         consumed = target['consumed']
     else:
-        published = state.get('published', {})
+        published = input_history(state)
         history = published.get('locked', {}).get(package, {})
         if arch not in history:
             return None

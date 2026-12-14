@@ -11,7 +11,7 @@ import urllib.error
 
 ROOT = Path(__file__).resolve().parents[3]
 
-from eternal_build.evidence import generation as evidence
+from eternal_build.evidence import generation as evidence, recovery
 from eternal_build.adapters.events import event, identity, operation
 from eternal_build.adapters.storage import save_state
 from eternal_build.domain.state import InvalidTransition
@@ -23,7 +23,7 @@ from eternal_build.adapters.repository import (
 )
 from eternal_build.evidence.fingerprints import archive_fingerprint, dependency_contract, fingerprint
 from eternal_build.planner.impact import remember, verify_capabilities, verify_linkage
-from eternal_build.planner.inputs import CHECKPOINT_INPUTS, tree_inputs
+from eternal_build.planner.inputs import CHECKPOINT_INPUTS, selected as changed_recipes, tree_inputs
 from eternal_build.planner.report import report
 from eternal_build.planner.readiness import bootstrap_wave, resolve_targets
 from eternal_build.planner.graph import (
@@ -99,7 +99,14 @@ def initialise(args: Initialise) -> None:
         build_release = max(args.build_release, previous.get('build_release', 0) + 1)
         if previous.get('commit'):
             run('git', '-C', ROOT, 'merge-base', '--is-ancestor', previous['commit'], args.commit)
-    selected = (sorted(name for name, data in recipes.items() if previous['hashes'].get(name) != data['hash'])
+    # The audited manifest used hashes that included shared infrastructure.
+    # Only translate hashes for recipes unchanged since the published commit.
+    hashes = previous['hashes']
+    if recovery.audited(previous):
+        changed = set(changed_recipes(sorted(recipes), previous['commit']))
+        hashes = {name: recipes[name]['hash'] if name in recipes and name not in changed else value
+                  for name, value in hashes.items()}
+    selected = (sorted(name for name, data in recipes.items() if hashes.get(name) != data['hash'])
                 if args.packages == 'changed' else json.loads(args.packages))
     if (not isinstance(selected, list) or not all(isinstance(name, str) for name in selected)
             or len(set(selected)) != len(selected)):
@@ -127,12 +134,19 @@ def initialise(args: Initialise) -> None:
                         for owner in owners:
                             repair_reasons.setdefault(owner, []).extend(reasons)
         selected = sorted(set(selected) | repair_reasons.keys())
-    # A legacy release cannot tell us which indirect providers its RPMs
-    # used. Rebuild only owners missing history, once, alongside real work.
+    # A missing provider list can hide indirect inputs. Repair any gaps left
+    # after receipt recovery, including a gap on just one architecture.
     reasons = {name: ['recipe inputs changed'] for name in selected}
     reasons.update(repair_reasons)
+    recovered: Published | None = None
     if args.published and selected:
         history = previous.get('consumed', {})
+        locks = recovery.recover(previous, recipes, baseline, args.state.parent / 'baseline')
+        if locks:
+            history = {name: {arch: sorted(lock) for arch, lock in targets.items()}
+                       for name, targets in locks.items()}
+            recovered = {'hashes': hashes, 'locked': locks, 'consumed': history}
+            print(f'Recovered {sum(map(len, locks.values()))} published target locks', file=sys.stderr)
         for arch in arches:
             sources = {entry['source'] for entry in baseline[arch]}
             for name, recipe in recipes.items():
@@ -148,6 +162,8 @@ def initialise(args: Initialise) -> None:
                        'build_release': build_release, 'builds': {}, 'interfaces': {},
                        'baseline_interfaces': {}, 'requested': selected,
                        'repairs': sorted(repair_reasons), 'reasons': reasons}
+    if recovered is not None:
+        state['recovered'] = recovered
     if args.published:
         evidence.restore(state, args.published)
     state['pending'] = select_wave(state, args, set(selected))

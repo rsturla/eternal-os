@@ -263,6 +263,51 @@ class RebuildClosure(unittest.TestCase):
             previous['consumed']['unrelated']['aarch64'] = ['x']
             self.assertEqual(plan('complete', ['x']), ['x'])
 
+    def test_recovery_preserves_manifest_and_publishes_only_verified_locks(self):
+        from eternal_build.services.publication import publication_state
+        recipes = fixture()['catalog']
+        previous = {'commit': 'published', 'hashes': dict.fromkeys(recipes, 'legacy')}
+        before = copy.deepcopy(previous)
+        baseline = [{'source': n, 'name': n, 'provides': [n], 'requires': []} for n in recipes]
+        locks = {name: {a: {'x': ['x']} for a in TX.ARCHES} for name in recipes}
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(TX, 'catalog', return_value=recipes),
+              patch.object(TX, 'read_remote', return_value=previous), patch.object(TX, 'run'),
+              patch.object(TX, 'capture', return_value='tree'), patch.object(TX, 'emit'),
+              patch.object(TX, 'baseline_packages', return_value=baseline),
+              patch.object(TX.provenance, 'load', return_value=[]), patch('yaml.safe_load', return_value={}),
+              patch.object(TX.recovery, 'audited', return_value=True),
+              patch.object(TX, 'changed_recipes', return_value=['x']) as changes,
+              patch.object(TX.recovery, 'recover', return_value=locks) as recover,
+              patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting: sorted(waiting))):
+            def plan(label, packages='changed'):
+                path = Path(tmp) / label / 'state.json'
+                TX.initialise(TX.Initialise(state=path, published='rolling', base_url='repo', arch='all',
+                                            build_release=1, commit='head', packages=packages, cache=Path(tmp)))
+                return TX.load_state(path)
+
+            self.assertEqual(plan('empty', '[]')['requested'], [])
+            recover.assert_not_called()
+            state = plan('complete')
+            changes.assert_called_with(sorted(recipes), 'published')
+            self.assertEqual(state['published'], before)
+            self.assertEqual(state['requested'], ['x'])
+            self.assertIn('x', TX.dependencies(state, 'unrelated', 'x86_64'))
+            self.assertEqual(publication_state(state)['hashes']['x'], 'legacy')
+            built(state, 'x', 'new-x')
+            for target in state['builds']['x']['targets'].values():
+                target['locked'] = {}
+            published = publication_state(state)
+            self.assertEqual(published['hashes'], {n: n for n in recipes})
+            self.assertEqual(published['locked']['unrelated'], locks['unrelated'])
+            self.assertEqual(published['consumed']['unrelated']['aarch64'], ['x'])
+            self.assertEqual(published['locked']['x']['x86_64'], {})
+            self.assertEqual(published['consumed']['x']['x86_64'], [])
+            del locks['unrelated']['aarch64']
+            partial = plan('partial')
+            self.assertEqual(partial['requested'], ['unrelated', 'x'])
+            self.assertEqual(partial['reasons']['unrelated'], ['missing published input history'])
+            self.assertEqual(previous, before)
+
     def test_malformed_history_is_not_treated_as_provider_names(self):
         state = fixture()
         state['published'] = {'consumed': {'z': {'x86_64': 'xy'}}}

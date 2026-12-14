@@ -124,6 +124,7 @@ class Transaction(TypedDict):
     catalog: dict[str, Package]
     baseline: dict[str, list[Provider]]
     published: Published
+    recovered: NotRequired[Published]
     policy: dict[str, list[str]]
     builds: dict[str, Build]
     baseline_interfaces: Interfaces
