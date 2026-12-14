@@ -1,0 +1,222 @@
+schema: 2
+
+package:
+  name: libtiff
+  version: "4.7.2"
+  release: 1
+  summary: TIFF image codec library and tools
+  description: |
+    libtiff reads and writes Tagged Image File Format images. This build
+    provides C and C++ libraries, conversion tools, and JPEG, Deflate, WebP,
+    LZMA and Zstandard compression.
+  license: libtiff
+  upstream: https://libtiff.org/
+  cpe:
+    vendor: libtiff
+    product: libtiff
+
+sources:
+  # Upstream tag v4.7.2
+  - name: libtiff-4.7.2
+    kind: git
+    digest: sha512:df770f9beac4b2a60cf69db5294858359de0df207b04fd396f407d75f27e142be0a593af73c3a6b9a52e55626960b9248d153868c2a524d9852a5af749095767
+    locators:
+      - kind: git
+        url: https://gitlab.com/libtiff/libtiff.git
+        commit: d01a94be176f5f6a87f7ee1c0b32e65416aa2b4d
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, gcc-c++, make, bash, coreutils, pkgconf, pkgconf-devel, autoconf, automake, m4, libtool, perl]
+  sysroot: [zlib-devel, libjpeg-turbo-devel, libwebp-devel, xz-devel, zstd-devel]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args: [--with-pic, --enable-static, --enable-cxx, --enable-webp, --enable-zstd, --enable-lzma]
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+        rm -f "$STAGE/usr/share/info/dir"
+    - uses: license/copy
+      with:
+        files: [LICENSE.md]
+        outputs: [libtiff, libtiff-libs, libtiff-cxx, libtiff-devel, libtiff-doc, libtiff-static]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep, sed, gawk, findutils, bash]
+      argv: [make, check]
+
+outputs:
+  - name: libtiff
+    summary: TIFF command-line tools
+    files:
+      include:
+        - /usr/bin/*
+        - /usr/share/licenses/libtiff/LICENSE.md
+      license:
+        - /usr/share/licenses/libtiff/LICENSE.md
+    dependencies:
+      run:
+        - libtiff-libs = ${package.version}-${package.release}
+    tests:
+      - name: process-image
+        packages: [coreutils, grep]
+        script: |
+          printf 'P6\n1 1\n255\n\377\000\000' > /tmp/red.ppm
+          ppm2tiff /tmp/red.ppm /tmp/red.tiff
+          for codec in zip jpeg lzma webp zstd; do
+            tiffcp -c "$codec" /tmp/red.tiff /tmp/compressed.tiff
+            tiffcp -c none /tmp/compressed.tiff /tmp/red.tiff
+          done
+          tiffinfo /tmp/red.tiff > /tmp/info.txt
+          grep -q 'Image Width: 1 Image Length: 1' /tmp/info.txt
+
+  - name: libtiff-libs
+    summary: TIFF runtime library
+    files:
+      include:
+        - /usr/lib*/libtiff.so.*
+        - /usr/share/licenses/libtiff-libs/LICENSE.md
+      license:
+        - /usr/share/licenses/libtiff-libs/LICENSE.md
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libtiff.so.6")'
+
+  - name: libtiff-cxx
+    summary: TIFF C++ stream library
+    files:
+      include: ['/usr/lib*/libtiffxx.so.*', /usr/share/licenses/libtiff-cxx/**]
+      license: [/usr/share/licenses/libtiff-cxx/**]
+    dependencies:
+      run: ['libtiff-libs = ${package.version}-${package.release}']
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libtiffxx.so.6")'
+
+  - name: libtiff-devel
+    summary: TIFF development files
+    files:
+      include:
+        - "@dev"
+        - /usr/share/licenses/libtiff-devel/LICENSE.md
+      license:
+        - /usr/share/licenses/libtiff-devel/LICENSE.md
+    dependencies:
+      run:
+        - libtiff-libs = ${package.version}-${package.release}
+        - libtiff-cxx = ${package.version}-${package.release}
+        - xz-devel
+        - zstd-devel
+        - libwebp-devel
+        - zlib-devel
+        - libjpeg-turbo-devel
+    tests:
+      - name: compile-and-run
+        packages: [gcc, gcc-c++, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <stdint.h>
+          #include <tiffio.h>
+
+          int main(void) {
+              TIFF *output = TIFFOpen("/tmp/test.tiff", "w");
+              if (!output) return 1;
+              TIFFSetField(output, TIFFTAG_IMAGEWIDTH, 1);
+              TIFFSetField(output, TIFFTAG_IMAGELENGTH, 1);
+              TIFFSetField(output, TIFFTAG_BITSPERSAMPLE, 8);
+              TIFFSetField(output, TIFFTAG_SAMPLESPERPIXEL, 1);
+              TIFFSetField(output, TIFFTAG_ROWSPERSTRIP, 1);
+              TIFFSetField(output, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISBLACK);
+              TIFFSetField(output, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
+              uint8_t pixel = 42;
+              if (TIFFWriteScanline(output, &pixel, 0, 0) != 1) {
+                  TIFFClose(output);
+                  return 2;
+              }
+              TIFFClose(output);
+
+              TIFF *input = TIFFOpen("/tmp/test.tiff", "r");
+              if (!input) return 3;
+              uint32_t width = 0;
+              uint32_t height = 0;
+              uint16_t bits = 0;
+              uint8_t readback = 0;
+              int failed = TIFFGetField(input, TIFFTAG_IMAGEWIDTH, &width) != 1 ||
+                           TIFFGetField(input, TIFFTAG_IMAGELENGTH, &height) != 1 ||
+                           TIFFGetField(input, TIFFTAG_BITSPERSAMPLE, &bits) != 1 ||
+                           width != 1 || height != 1 || bits != 8 ||
+                           TIFFReadScanline(input, &readback, 0, 0) != 1 ||
+                           readback != 42;
+              TIFFClose(input);
+              return failed;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs libtiff-4) -o /tmp/test
+          /tmp/test
+
+          cat > /tmp/stream.cc <<'EOF'
+          #include <fstream>
+          #include <tiffio.hxx>
+
+          int main() {
+              std::ifstream stream("/tmp/test.tiff", std::ios::binary);
+              TIFF *input = TIFFStreamOpen("test.tiff", &stream);
+              if (!input) return 1;
+              unsigned char pixel = 0;
+              int result = TIFFReadScanline(input, &pixel, 0, 0);
+              TIFFClose(input);
+              return result != 1 || pixel != 42;
+          }
+          EOF
+          g++ /tmp/stream.cc -ltiffxx $(pkg-config --cflags --libs libtiff-4) -o /tmp/stream
+          /tmp/stream
+
+  - name: libtiff-doc
+    summary: TIFF documentation
+    files:
+      include:
+        - "@man"
+        - "@doc"
+        - /usr/share/licenses/libtiff-doc/LICENSE.md
+      license:
+        - /usr/share/licenses/libtiff-doc/LICENSE.md
+
+  - name: libtiff-static
+    summary: Static archives for libtiff
+    files:
+      include: ['@static', /usr/share/licenses/libtiff-static/**]
+      license: [/usr/share/licenses/libtiff-static/**]
+    dependencies:
+      run: ['libtiff-devel = ${package.version}-${package.release}']
+    tests:
+      - name: archives
+        packages: [binutils]
+        script: |
+          for lib in libtiff libtiffxx; do
+            ar t /usr/lib*/"$lib".a > /tmp/members
+            test -s /tmp/members
+          done
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
+        with:
+          # The C++ stream wrapper has no fortifiable libc calls.
+          skip: [fortify]
+      - uses: test/hardening-check
+        with:
+          # The checker scans regular files and skips SONAME symlinks.
+          paths: [/usr/bin, /usr/lib64/libtiff.so.6.3.0, /usr/lib/libtiff.so.6.3.0]
