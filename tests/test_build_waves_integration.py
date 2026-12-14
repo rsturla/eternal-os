@@ -29,7 +29,10 @@ def load(project, name):
         for key in list(sys.modules):
             if key == 'eternal_build' or key.startswith('eternal_build.'):
                 del sys.modules[key]
-        return importlib.import_module('eternal_build.services.' + modules[name])
+        service = importlib.import_module('eternal_build.services.' + modules[name])
+        if not Path(service.__file__).resolve().is_relative_to(project.resolve()):
+            raise AssertionError(f'fixture loaded an external service: {service.__file__}')
+        return service
 
 
 def command(project, *arguments, success=True):
@@ -146,7 +149,7 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         command(project, 'git', 'add', '.')
         command(project, 'git', '-c', 'user.name=RPM wave test', '-c', 'user.email=wave-test@example.invalid',
                 '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'tests: freeze fixture inputs')
-        command(project, 'python3', 'scripts/build-transaction.py', 'init', '--arch', cls.arch,
+        command(project, 'scripts/eternal-build', 'init', '--arch', cls.arch,
                 '--state', '.work/transaction/state.json', '--cache', cls.cache, '--base-url', published.as_uri(),
                 '--packages', json.dumps(selected), '--build-release', release)
 
@@ -183,7 +186,7 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         recipe = yaml.safe_load(path.read_text())
         recipe['build']['packages'].append('wave-b')
         path.write_text(yaml.safe_dump(recipe, sort_keys=False))
-        result = command(project, 'python3', 'scripts/build-transaction.py', 'init',
+        result = command(project, 'scripts/eternal-build', 'init',
                          '--arch', self.arch, '--state', '.work/transaction/state.json',
                          '--base-url', self.empty.as_uri(), '--packages', json.dumps(['wave-a', 'wave-b']),
                          '--build-release', 200, success=False)
@@ -200,7 +203,7 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         return project
 
     def build(self, project, *, maximum=8, success=True):
-        return command(project, 'python3', 'scripts/build-waves.py', '--state', '.work/transaction/state.json',
+        return command(project, 'scripts/eternal-build', 'execute', '--state', '.work/transaction/state.json',
                        '--artifacts', '.work/artifacts', '--output', '.work/candidate', '--cache', self.cache,
                        '--rpmx', self.rpmx, '--max-waves', maximum, success=success)
 
@@ -300,12 +303,12 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
             if path.name.startswith(('source-w', 'binary-w')):
                 shutil.copytree(path, reused / path.name)
         state_path = project / '.work/reused/state.json'
-        command(project, 'python3', 'scripts/build-transaction.py', 'reuse', '--previous',
+        command(project, 'scripts/eternal-build', 'resume', '--previous',
                 '.work/transaction/state.json', '--state', state_path, '--artifacts', reused, '--build-release', '300')
         planned = json.loads(state_path.read_text())
         self.assertEqual(planned['pending'], ['wave-d'])
         self.assertEqual(planned['reused_from']['packages'], PACKAGES[:3])
-        command(project, 'python3', 'scripts/build-waves.py', '--state', state_path, '--artifacts', reused,
+        command(project, 'scripts/eternal-build', 'execute', '--state', state_path, '--artifacts', reused,
                 '--output', '.work/reused-candidate', '--cache', self.cache, '--rpmx', self.rpmx)
         after = json.loads(state_path.read_text())
         self.assertNotEqual(after['commit'], before['commit'])
@@ -325,7 +328,7 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         waves.LocalExecutor(artifacts, self.cache, self.rpmx).build_wave(state)
         planner.advance(argparse.Namespace(state=state, artifacts=artifacts, final=False))
         prepared = project / '.work/prepared-b'
-        command(project, 'python3', 'scripts/package-artifacts.py', 'prepare', '--package', 'wave-b',
+        command(project, 'scripts/eternal-build', 'worker', 'prepare', '--package', 'wave-b',
                 '--output', prepared, '--transaction', state, '--candidates', artifacts,
                 '--cache', self.cache, '--rpmx', self.rpmx)
         manifest = json.loads((prepared / 'bundle/manifest.json').read_text())
@@ -334,7 +337,7 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         artifacts.rename(project / '.work/saved-artifacts')
         # This worker has no assembled roots, RPM cache, repository snapshot,
         # candidate artifacts, or access to the coordinator's transaction file.
-        command(project, 'python3', 'scripts/package-artifacts.py', 'rebuild',
+        command(project, 'scripts/eternal-build', 'worker', 'rebuild',
                 '--bundle', prepared / 'bundle', '--inputs', prepared / 'inputs', '--arch', self.arch,
                 '--output', project / '.work/offline-output', '--cache', project / '.work/fresh-cache/cas',
                 '--transaction', prepared / 'bundle/transaction.json', '--rpmx', self.rpmx)
