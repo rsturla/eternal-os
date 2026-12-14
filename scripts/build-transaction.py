@@ -211,8 +211,8 @@ def reuse(args: argparse.Namespace) -> None:
 def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
     """Try the frozen snapshot first. Order repairs to avoid repeated work."""
     eligible = eligible_packages(state, waiting)
-    state['blocked'] = {}
     if not waiting:
+        state['blocked'] = {}
         return []
     artifacts = getattr(args, 'artifacts', Path('.work/candidates'))
     cache = getattr(args, 'cache', Path(os.environ.get('RPMX_CACHE', Path.home() / '.cache/rpmx/cas')))
@@ -229,8 +229,7 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
         return recipe_inputs.resolve(RPMX, ROOT / 'packages' / package / 'package.yaml',
                                      arch, snapshot, cache, evidence, release)
 
-    workers = int(os.environ.get('ETERNAL_RESOLVE_WORKERS', '8'))
-    results = resolve_targets(eligible, architectures(state), probe, workers)
+    results = resolve_targets(eligible, architectures(state), probe)
     ready, state['blocked'] = decide_wave(state, eligible, results)
     if not ready:
         details = json.dumps(state['blocked'], sort_keys=True, indent=2)

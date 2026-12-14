@@ -25,6 +25,24 @@ provenance requirement, the planner orders providers first even in the initial
 wave. Satisfied requirements leave first-wave parallelism intact.
 A repair can require a newer provider revision with identical payload bytes.
 
+Readiness checks use up to eight rpmx processes. Set
+`ETERNAL_RESOLVE_WORKERS` to an integer from 1 through 8 to limit concurrency.
+Each package and architecture has its own evidence directory. Probes have a
+20-minute timeout. A missing report, timeout or operational error stops
+dispatch, cancels queued work and reports failures from active probes in
+package and architecture order.
+
+The coordinator and source worker use the same local repository URL when
+they share a cache. Its identity includes the source tree, recipe hashes,
+build release, target architectures, baseline metadata and candidate RPM
+checksums. This allows rpmx to reuse resolved roots. A different worker
+can resolve from a fresh cache. Shared SRPM production in the pinned rpmx
+requires automatic resolution. The source worker checks its input records
+against readiness evidence before distributing the bundle. Local repository
+paths can differ across machines. Locked packages, build and test roles,
+recipe identity and payload checksums must match. Binary workers still
+verify the embedded build receipt.
+
 After each wave, `build-transaction.py advance` verifies the artifacts and
 compares each provider's current fingerprint with the version the consumer
 actually saw. This includes a provider that reverted to its published version.
