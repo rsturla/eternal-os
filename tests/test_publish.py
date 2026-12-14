@@ -274,6 +274,24 @@ printf '%s\\n' '{version}' > %{{buildroot}}/opt/publish-test/{payload}
                        '--setopt=probe.gpgcheck=0', '--setopt=probe.metadata_expire=0',
                        '--setopt=optional_metadata_types=filelists', *options, *args)
 
+    def test_rolling_snapshot_verifies_index_and_metadata_without_payloads(self):
+        from eternal_build.adapters.repodata import snapshot
+        self.inputs('1')
+        self.publish(signed=True)
+        repo = self.bucket / 'rolling/x86_64'
+        for rpm in repo.glob('*.rpm'):
+            rpm.unlink()
+        snapshot(repo.as_uri(), self.work / 'verified', self.key)
+        self.assertFalse(list((self.work / 'verified').rglob('*.rpm')))
+        data, = (repo / 'repodata').glob('*primary.xml.gz')
+        data.write_bytes(b'corrupted')
+        with self.assertRaisesRegex(ValueError, 'incorrect metadata checksum'):
+            snapshot(repo.as_uri(), self.work / 'damaged', self.key)
+        index = repo / 'repodata/repomd.xml'
+        index.write_bytes(index.read_bytes() + b' ')
+        with self.assertRaises(subprocess.CalledProcessError):
+            snapshot(repo.as_uri(), self.work / 'tampered', self.key)
+
     def test_signed_archive_is_verified_and_resigned(self):
         self.inputs('1')
         self.publish(signed=True)
