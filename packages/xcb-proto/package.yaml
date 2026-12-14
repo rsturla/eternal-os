@@ -1,0 +1,74 @@
+schema: 2
+
+package:
+  name: xcb-proto
+  version: "1.17.0"
+  release: 1
+  summary: X protocol descriptions for XCB
+  license: MIT
+  upstream: https://gitlab.freedesktop.org/xorg/proto/xcbproto
+
+sources:
+  # Upstream tag xcb-proto-1.17.0
+  - name: xcb-proto-1.17.0
+    kind: git
+    digest: sha512:f069aff96422310ada0beace7b1f778fde2351c996d0093fbecea20e0d0e16f7e2fed44ed6f07a721578ea7eebe14943f5c6ddc54a427dba23417da6bb87383e
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/proto/xcbproto.git
+        commit: 77d7fc04da729ddc5ed4aacf30253726fac24dca
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [autoconf, automake, m4, libtool, perl, python-3.15, python-3.15-default, make, bash, coreutils, pkgconf]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+    - uses: make/build
+    - uses: make/install
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [xcb-proto-devel, python-3.15-xcbgen]
+
+outputs:
+  - name: xcb-proto-devel
+    summary: X protocol descriptions for XCB
+    arch: noarch
+    files:
+      include: ['@dev', /usr/share/xcb/**, /usr/share/licenses/xcb-proto-devel/COPYING]
+      license: [/usr/share/licenses/xcb-proto-devel/COPYING]
+    tests:
+      - name: protocol-files
+        packages: [pkgconf, coreutils]
+        script: |
+          dir="$(pkg-config --variable=xcbincludedir xcb-proto)"
+          test -f "$dir/xproto.xml"
+
+  - name: python-3.15-xcbgen
+    summary: XCB protocol generators for Python 3.15
+    arch: noarch
+    dependencies:
+      run:
+        - python-3.15
+    files:
+      include: [/usr/lib/python3.15/site-packages/xcbgen/**, /usr/share/licenses/python-3.15-xcbgen/COPYING]
+      license: [/usr/share/licenses/python-3.15-xcbgen/COPYING]
+    tests:
+      - name: resolve-protocol
+        packages: [xcb-proto-devel]
+        script: |
+          /usr/bin/python3.15 - <<'PYTHON'
+          from collections import defaultdict
+          # xcbgen imports the caller's output callbacks when defining protocol types.
+          output = defaultdict(lambda: lambda *args: None)
+          from xcbgen.state import Module
+          module = Module("/usr/share/xcb/xproto.xml", output)
+          module.register()
+          module.resolve()
+          assert module.get_type("WINDOW").size == 4
+          PYTHON
