@@ -121,12 +121,26 @@ def verify_build_receipt(rpm, receipt, inputs):
 
 def resolved_binaries(output: Path, arch: str) -> set[str]:
     """Project a fresh readiness lock onto the same roots as published input history."""
-    record = json.loads((output / 'inputs' / f'{arch}.json').read_text())
-    if (record.get('document') != 'rpmx-build-inputs' or record.get('version') != 1
-            or record.get('target') != arch or not record.get('recipe')):
-        raise ValueError(f'invalid input record for {arch}')
-    inputs = record['inputs']
-    roots = [inputs['root'], inputs.get('sysroot'), *(inputs.get('tests') or {}).values()]
-    return {package['name'] for root in filter(None, roots)
-            for packages in root['packages'].values() for package in packages
-            if package['origin'].get('repository') == 'eternal'}
+    try:
+        record = json.loads((output / 'inputs' / f'{arch}.json').read_text())
+        if (record['document'] != 'rpmx-build-inputs' or record['version'] != 1
+                or record['target'] != arch or not record['recipe']):
+            raise ValueError('unexpected input header')
+        inputs = record['inputs']
+        roots = [inputs['root'], inputs.get('sysroot'), *(inputs.get('tests') or {}).values()]
+        selected: set[str] = set()
+        for root in roots:
+            if root is None:
+                continue
+            for packages in root['packages'].values():
+                if not isinstance(packages, list):
+                    raise ValueError('invalid root packages')
+                for package in packages:
+                    name = package['name']
+                    if not isinstance(name, str) or not name:
+                        raise ValueError('missing binary name')
+                    if package['origin'].get('repository') == 'eternal':
+                        selected.add(name)
+        return selected
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(f'invalid input record for {arch} in {output}') from error

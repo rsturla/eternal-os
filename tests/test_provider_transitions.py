@@ -138,6 +138,7 @@ class ProviderDispatch(unittest.TestCase):
         self.assertEqual(tx.select_wave(self.state, self.args, set()), [])
         self.assertEqual(self.state['reasons'], {})
         self.assertNotIn('snapshot', self.state)
+        self.assertFalse((self.args.state.parent / 'readiness/wave-1/generic').exists())
         self.assertEqual(self.resolve.call_count, 2)
 
     def test_unsatisfied_requirement_cannot_silently_settle(self):
@@ -145,6 +146,17 @@ class ProviderDispatch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no buildable package'):
             tx.select_wave(self.state, self.args, set())
         self.assertIn('aarch64', self.state['blocked']['generic']['targets'])
+
+    def test_malformed_resolution_stops_planning(self):
+        def invalid(*args):
+            self.probe(*args)
+            arch, output = args[2], args[5]
+            (output / 'inputs' / f'{arch}.json').write_text('{"inputs":{}}')
+
+        self.resolve.side_effect = invalid
+        with self.assertRaisesRegex(ValueError, 'invalid input record'):
+            tx.select_wave(self.state, self.args, set())
+        self.assertEqual(self.state['reasons'], {})
 
     def test_solver_failure_stops_planning(self):
         self.resolve.side_effect = OSError('offline')
