@@ -542,28 +542,28 @@ package:
 
 ### Source selection
 
-Default to the artifact upstream publishes, not to a git branch:
+Use the upstream Git release tag by default for new recipes. Resolve an
+annotated tag to its commit. Record the tag in a comment, the full commit
+ID in the Git locator and the SHA-512 digest of the deterministic archive
+that rpmx creates. A moving branch or tag alone is insufficient.
 
-1. Use the official release tarball when upstream publishes one, even when a
-   git tag exists for the same version.
-2. Use the upstream patch release when upstream publishes one (`gcc-16.2.0`,
-   `binutils-2.46.1`, `make-4.4.1`, `coreutils-9.10`).
-3. Keep the release tarball and apply the upstream numbered patch series when
-   upstream publishes patches but no refreshed tarball (Bash).
-4. Use a pinned git commit only when upstream maintains a stable branch but
-   does not publish patch-level tarballs. glibc is the current example: pin
-   `release/2.43/master` or `release/2.44/master`, record the full commit, and
-   comment the branch in the recipe.
+- Prefer a stable upstream patch release. If upstream maintains fixes only
+  on a stable branch, record the branch and pin a reviewed commit, as in
+  glibc.
+- Pin each required submodule as a separate source at the commit recorded
+  by the parent. Set its extraction destination to the submodule path.
+  Generate configure scripts with Eternal build dependencies. Build steps
+  must work without network access.
+- Use an upstream release archive when the Git transport cannot supply a
+  pinned checkout or required generated files cannot yet be produced with
+  Eternal packages. Explain the exception in the recipe. Pin the archive
+  digest and use equivalent mirrors when available.
+- Keep existing release archives until the replacement Git build passes
+  the package tests. Check the release number when changing published RPMs.
 
-Do not default every package to git. A git checkout is not the artifact
-upstream tested, may omit generated files such as `configure`, and turns
-source selection into an arbitrary branch snapshot. Prefer releases because
-they are stable, mirrored and already include generated build files.
-
-Every source still needs a SHA-512 digest. For a git source, rpmx stores the
-deterministic archive in the CAS and records that archive's digest. Git
-locators may have a single URL when no equivalent mirror exists; the full
-commit and digest still pin the content.
+Check the digest and source layout with `rpmx fetch` and build the recipe
+with the native profile. A Git source may have one URL when there is no
+equivalent mirror.
 
 ## 6. Filesystem layout
 
@@ -1034,8 +1034,7 @@ Keep both recipes while the package participates in the initial ladder.
 - [ ] Build dependencies are package names; test-only packages are on tests.
 - [ ] `source-date-epoch` is explicit, derivable from the source, or covered
       by the repository fallback; `cpe` names the upstream project.
-- [ ] The source is the upstream release artifact, or a pinned git commit with
-      a documented reason.
+- [ ] The source pins an upstream Git commit or documents an archive exception.
 - [ ] No maintainers, local paths, secrets or bootstrap stage logic.
 - [ ] The commit changes this package only, and its `scope:` names it; see
       [`git-workflow.md`](git-workflow.md).
