@@ -46,7 +46,7 @@ class BuildWavesIntegration(unittest.TestCase):
         if cls.arch not in ('x86_64', 'aarch64'):
             raise RuntimeError('native x86_64 or aarch64 host required')
         cls.rpmx = os.environ.get('RPMX', 'rpmx')
-        for tool in (cls.rpmx, 'rpm', 'rpm2archive', 'podman', 'bwrap', 'createrepo_c', 'mergerepo_c', 'modifyrepo_c', 'git'):
+        for tool in (cls.rpmx, 'rpm', 'rpm2archive', 'readelf', 'podman', 'bwrap', 'createrepo_c', 'mergerepo_c', 'modifyrepo_c', 'git'):
             if not shutil.which(tool):
                 raise RuntimeError(f'integration test requires {tool}')
         output = os.environ.get('RPM_WAVE_TEST_OUTPUT')

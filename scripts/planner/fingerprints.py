@@ -8,6 +8,9 @@ from typing import BinaryIO, TypedDict
 from .model import Output
 
 
+DOCUMENTATION = ('/usr/share/doc/', '/usr/share/man/', '/usr/share/info/', '/usr/share/licenses/')
+
+
 class FingerprintRecord(Output):
     contract: list[list[str]]
     payload: list[list[str]]
@@ -67,8 +70,7 @@ def fingerprint(records: Iterable[FingerprintRecord], all_files: bool = False) -
         # documentation trees. Explicit policy providers retain every file.
         full = all_files or any(value.startswith('rpmx(') for value in record['provides'])
         files = [item for item in record['payload']
-                 if full or not item[0].startswith(('/usr/share/doc/', '/usr/share/man/',
-                                                    '/usr/share/info/', '/usr/share/licenses/'))]
+                 if full or not item[0].startswith(DOCUMENTATION)]
         if files or record['contract']:
             inputs[record['name']] = [record['contract'], files]
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()

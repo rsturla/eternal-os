@@ -24,6 +24,7 @@ from planner.repository import (
     read_remote, run, snapshot_key, verify_repairs, view, write,
 )
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
+from planner.impact import remember
 from planner.inputs import tree_inputs
 from planner.readiness import bootstrap_wave, resolve_targets
 from planner.graph import (
@@ -265,7 +266,7 @@ def advance(args: argparse.Namespace) -> None:
                 targets[arch] = {'rpms': rpms, 'requires': sorted({value for rpm in rpms for value in rpm['requires']}),
                                  'provides': sorted({value for rpm in rpms for value in rpm['provides']}),
                                  'consumed': record['consumed'],
-                                 'fingerprint': fingerprint(rpms, package in state['policy'])}
+                                 'fingerprint': remember(state, package, rpms)}
                 if 'locked' in record:
                     targets[arch]['locked'] = record['locked']
             if view is None:
