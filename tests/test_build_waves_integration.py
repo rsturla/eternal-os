@@ -1,6 +1,5 @@
 """Real RPMs and roots. Opt in with RUN_RPM_INTEGRATION=1; no build mocks."""
 
-import argparse
 import hashlib
 import importlib
 import sys
@@ -82,11 +81,16 @@ class BuildWavesIntegration(unittest.TestCase):
             if json.loads(state.read_text())['pending'] != [package]:
                 raise AssertionError('baseline dependency order changed')
             waves.LocalExecutor(artifacts, cls.cache, cls.rpmx).build_wave(state)
-            planner.advance(argparse.Namespace(state=state, artifacts=artifacts, final=False))
+            cls.advance(planner, state, artifacts)
         cls.published = cls.root / 'published'
-        planner.view(argparse.Namespace(state=state, artifacts=artifacts, output=cls.published / 'rolling'))
+        planner.view(planner.Export(state=state, artifacts=artifacts, rpmx=cls.rpmx,
+                                    output=cls.published / 'rolling'))
         cls.baseline = json.loads(state.read_text())
         cls.baseline_project = project
+
+    @classmethod
+    def advance(cls, planner, state, artifacts):
+        planner.advance(planner.Advance(state=state, artifacts=artifacts, cache=cls.cache, rpmx=cls.rpmx))
 
     @classmethod
     def project(cls, name):
@@ -170,7 +174,7 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         self.assertIn('wave-a', planned['blocked'])
         artifacts = project / '.work/artifacts'
         load(project, 'build-waves').LocalExecutor(artifacts, self.cache, self.rpmx).build_wave(state)
-        load(project, 'build-transaction').advance(argparse.Namespace(state=state, artifacts=artifacts, final=False))
+        self.advance(load(project, 'build-transaction'), state, artifacts)
         planned = json.loads(state.read_text())
         self.assertIn('wave-a', planned['pending'])
         self.assertNotIn('wave-a', planned['blocked'])
@@ -326,7 +330,7 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         state = project / '.work/transaction/state.json'
         artifacts = project / '.work/artifacts'
         waves.LocalExecutor(artifacts, self.cache, self.rpmx).build_wave(state)
-        planner.advance(argparse.Namespace(state=state, artifacts=artifacts, final=False))
+        self.advance(planner, state, artifacts)
         prepared = project / '.work/prepared-b'
         command(project, 'scripts/eternal-build', 'worker', 'prepare', '--package', 'wave-b',
                 '--output', prepared, '--transaction', state, '--candidates', artifacts,
@@ -354,7 +358,7 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         state = project / '.work/transaction/state.json'
         artifacts = project / '.work/artifacts'
         waves.LocalExecutor(artifacts, self.cache, self.rpmx).build_wave(state)
-        planner.advance(argparse.Namespace(state=state, artifacts=artifacts, final=False))
+        self.advance(planner, state, artifacts)
         result = json.loads(state.read_text())
         self.assertEqual(result['pending'], [])
         self.assertEqual(set(result['builds']), {'wave-a'})
