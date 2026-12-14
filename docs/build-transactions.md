@@ -49,7 +49,7 @@ tests and mandatory repairs. An empty selection skips recovery.
 | Delete `packages/foo/package.yaml` or rename its recipe directory | PR selection stops. Removing a recipe cannot retire its published RPMs. |
 | `packages/foo/README.md` or docs outside recipe directories | Nothing. A nested file such as `packages/foo/files/README.md` still counts as a recipe input. |
 | Shared profile, repository URL in a profile, `rpmx-defaults.yaml`, build infrastructure or CI parallelism | Nothing automatically. The next builds use the new settings. A URL edited in a recipe follows the recipe rule. |
-| `.rpmx-revision` | PRs build `eternal-release` as a smoke test if no recipe was selected. Otherwise the selected recipes exercise the new builder. |
+| `.rpmx-revision` | PRs build the recipe named in `.rpmx-canary` (currently `eternal-release`) as a smoke test if no recipe was selected. Otherwise the selected recipes exercise the new builder. |
 | Compiler, interpreter, generator or compiler-options recipe | Build the changed recipe. A change confined to tool bytes or default flags adds no consumers. |
 | Shared library implementation changes or gains an export | No extra builds if existing interfaces and requirements still work. |
 | A library loses a symbol without changing its SONAME | Rebuild consumers that use the lost symbol. Include possible users when imports or bindings are ambiguous. |

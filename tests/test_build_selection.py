@@ -31,6 +31,7 @@ class BuildSelectionTest(unittest.TestCase):
         )
         (self.root / 'profiles').mkdir()
         (self.root / 'profiles' / 'bootstrap.yaml').write_text('seed: fedora\n')
+        (self.root / '.rpmx-canary').write_text('eternal-release\n')
         (self.root / '.rpmx-revision').write_text('first\n')
         (self.root / 'rpmx-defaults.yaml').write_text('schema: 1\n')
         self.run_git('init', '-q')
@@ -147,6 +148,18 @@ class BuildSelectionTest(unittest.TestCase):
         (self.root / 'scripts/transaction-artifacts.py').touch()
         (self.root / 'packages/consumer/package.yaml').write_text('changed\n')
         self.assertEqual(self.selected(), ['consumer'])
+
+    def test_configured_canary_only_applies_to_builder_only_changes(self):
+        config = self.root / '.rpmx-canary'
+        config.write_text('consumer\n')
+        self.assertEqual(self.selected(), [])
+        (self.root / '.rpmx-revision').write_text('second\n')
+        self.assertEqual(self.selected(), ['consumer'])
+        config.write_text('unknown\n')
+        with self.assertRaisesRegex(SystemExit, 'canary package'):
+            self.policy().selected(['consumer'], 'HEAD')
+        (self.root / 'packages/glibc-2.44/patch').touch()
+        self.assertEqual(self.selected(), ['glibc-2.44'])
 
     def test_builder_change_selects_canary(self):
         (self.root / '.rpmx-revision').write_text('second\n')
