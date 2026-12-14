@@ -290,7 +290,7 @@ if [[ -f "$packages/build-state.json" ]]; then
 import json
 from pathlib import Path
 import sys
-from planner.evidence import authenticate
+from eternal_build.evidence.generation import authenticate
 
 authenticate('', json.loads(Path(sys.argv[1]).read_text()))
 PYTHON

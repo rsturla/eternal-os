@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Resolve recipe inputs against the same profile used by source preparation."""
 
 import copy

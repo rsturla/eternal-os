@@ -5,8 +5,9 @@ commit and tree IDs. These types neither validate nor rewrite persisted state.
 """
 
 from dataclasses import dataclass
-from .elf import Object
 from typing import NotRequired, TypedDict
+
+from .elf import Object
 
 
 class Output(TypedDict):

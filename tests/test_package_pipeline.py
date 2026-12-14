@@ -155,7 +155,7 @@ class ArtifactTest(unittest.TestCase):
     def test_source_worker_loads_repository_without_the_scheduler(self):
         script = (ROOT / 'scripts/package-artifacts.py').read_text()
         self.assertNotIn('build-transaction.py', script)
-        self.assertIn('from planner.repository import frozen_view', script)
+        self.assertIn('from eternal_build.adapters.repository import frozen_view', script)
 
     def test_source_preparation_rejects_inputs_changed_after_planning(self):
         recipe = self.root / 'packages/probe/package.yaml'

@@ -189,7 +189,7 @@ printf '%s\\n' '{version}' > %{{buildroot}}/opt/publish-test/{payload}
         state = json.loads((self.bucket / 'rolling/build-state.json').read_text())
         self.assertEqual(state['candidate_commit'], SHA)
         self.assertEqual(state['tree'], tree)
-        from planner.evidence import authenticate, read_index, restore
+        from eternal_build.evidence.generation import authenticate, read_index, restore
         base = (self.bucket / 'rolling').as_uri()
         authenticate(base, state)
         with self.assertRaises(subprocess.CalledProcessError):

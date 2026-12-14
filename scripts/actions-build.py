@@ -158,8 +158,8 @@ def restore(args):
                         raise ValueError('incomplete or foreign wave checkpoint')
                     continue
             if getattr(args, 'published', None):
-                from planner.evidence import authenticate
-                from planner.repository import read_remote
+                from eternal_build.evidence.generation import authenticate
+                from eternal_build.adapters.repository import read_remote
                 current = read_remote(args.published.rstrip('/') + '/build-state.json', json.load)
                 authenticate(args.published, current)
                 if current != state.get('published'):

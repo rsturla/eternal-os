@@ -5,7 +5,7 @@ import hashlib
 import json
 from typing import BinaryIO, TypedDict
 
-from .model import Output
+from eternal_build.domain.model import Output
 
 
 # RPM uses the same comparison bits for PROVIDEFLAGS and REQUIREFLAGS.

@@ -10,9 +10,9 @@ from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('recipe_inputs', ROOT / 'scripts/recipe-inputs.py')
-INPUTS = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(INPUTS)
+import sys
+sys.path.insert(0, str(ROOT / 'scripts'))
+from eternal_build.adapters import rpmx as INPUTS
 
 
 class RecipeInputs(unittest.TestCase):
