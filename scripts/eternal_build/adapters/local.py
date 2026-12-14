@@ -32,6 +32,6 @@ class LocalExecutor:
     def accept(self, state_path: Path, repository: Path) -> None:
         state = load_state(state_path)
         for arch in state['arches']:
-            artifacts.accept_batch(Acceptance(state=state_path, artifacts=self.artifacts,
+            artifacts.accept_batch(Acceptance(rpmx=self.rpmx, state=state_path, artifacts=self.artifacts,
                                                packages=sorted(state['builds']), arch=arch,
                                                repository=repository, output=self.artifacts))
