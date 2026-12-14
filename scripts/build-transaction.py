@@ -211,6 +211,7 @@ def reuse(args: argparse.Namespace) -> None:
 def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
     """Try the frozen snapshot first. Order repairs to avoid repeated work."""
     eligible = eligible_packages(state, waiting)
+    state.pop('snapshot', None)
     if not waiting:
         state['blocked'] = {}
         return []
@@ -230,6 +231,7 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
                                      arch, snapshot, cache, evidence, release)
 
     results = resolve_targets(eligible, architectures(state), probe)
+    state['snapshot'] = repository.name
     ready, state['blocked'] = decide_wave(state, eligible, results)
     if not ready:
         details = json.dumps(state['blocked'], sort_keys=True, indent=2)
