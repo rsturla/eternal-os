@@ -4,8 +4,6 @@
 # filesystem layout, release identity and shell come from separate recipes.
 # Keeping this name stable means `eternal-base` and other packages can depend
 # on `basesystem` even as the provider changes from Fedora to Eternal.
-#
-# The bootstrap variant lives in bootstrap/recipes/basesystem/package.yaml.
 schema: 2
 
 package:
