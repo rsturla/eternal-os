@@ -23,6 +23,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 
+from eternal_build.adapters.storage import load_state, write
 from eternal_build.adapters import filtering, rpmx
 from eternal_build.evidence import provenance
 from eternal_build.evidence.elf import parse
@@ -47,17 +48,6 @@ def capture(*args):
 def digest(path, algorithm='sha256'):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, algorithm).hexdigest()
-
-
-def write(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value, sort_keys=True, indent=2) + '\n')
-    temporary.replace(path)
-
-
-def load_state(path: Path) -> Transaction:
-    return json.loads(path.read_text())
 
 
 def primary(repository):

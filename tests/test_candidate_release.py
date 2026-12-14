@@ -48,7 +48,7 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
         targets[arch] = {'consumed': ['tool'], 'rpms': [{'file': rpm.name, 'name': identity[0], 'evr': identity[1:], 'sha256': ARTIFACTS.digest(rpm), 'source': 'publish-fixture' if binary else 'probe'}]}
     state = root / 'state.json'
     ARTIFACTS.write_json(state, {
-        'schema': 2, 'commit': SHA, 'tree': tree, 'pending': [], 'arches': list(ARCHES),
+        'schema': 2, 'commit': SHA, 'tree': tree, 'reasons': {}, 'pending': [], 'arches': list(ARCHES),
         'repositories': dict(zip(ARCHES, ARCHES)), 'builds': {'probe': {'wave': 0, 'targets': targets}},
         'catalog': {'probe': {'hash': 'recipe'}}, 'published': {}, 'build_release': 100, 'wave': 1,
         'baseline': baseline or dict.fromkeys(ARCHES, []),

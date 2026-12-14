@@ -18,6 +18,7 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 
 from eternal_build.adapters import rpmx as recipe_inputs
+from eternal_build.adapters.storage import load_state
 from eternal_build.adapters.repository import frozen_view
 from eternal_build.domain.requests import Accept, Acceptance, Prepare, Rebuild, Verify
 
@@ -132,7 +133,7 @@ def prepare(args: Prepare) -> None:
     recipe_data = yaml.safe_load(recipe.read_text())
     profile_path = (recipe.parent / recipe_data['build']['root']['profile']).resolve()
     profile = yaml.safe_load(profile_path.read_text())
-    transaction = json.loads(args.transaction.read_text()) if args.transaction else None
+    transaction = load_state(args.transaction) if args.transaction else None
     if transaction:
         if args.transaction is None or args.candidates is None:
             raise ValueError('transaction preparation requires the candidate directory')
@@ -344,7 +345,7 @@ def accept(args: Accept) -> None:
 
 
 def accept_batch(args: Acceptance) -> None:
-    state = json.loads(args.state.read_text())
+    state = load_state(args.state)
     packages = args.packages
     if (state['pending'] or not state.get('repositories') or args.arch not in state['arches']
             or not isinstance(packages, list) or not packages

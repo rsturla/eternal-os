@@ -13,6 +13,11 @@ from eternal_build.services import execution as WAVES
 
 
 class WaveExecutor(unittest.TestCase):
+    def checkpoint(self, pending):
+        return {'schema': 2, 'commit': 'commit', 'tree': 'tree', 'build_release': 1, 'arches': ['x86_64'],
+                'catalog': {'provider': {}}, 'pending': pending, 'wave': 0, 'interfaces': {}, 'builds': {},
+                'reasons': {p: ['requested'] for p in pending}}
+
     def test_direct_execution_uses_one_tool_for_all_phases(self):
         args = WAVES.Execute(state=Path('state'), artifacts=Path('pool'), output=Path('out'),
                              cache=Path('cache'), rpmx='/pinned/rpmx')
@@ -28,7 +33,7 @@ class WaveExecutor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             state = root / 'state.json'
-            state.write_text(json.dumps({'pending': [], 'builds': {}}))
+            state.write_text(json.dumps(self.checkpoint([])))
             args = WAVES.Execute(state=state, artifacts=root / 'artifacts', output=root / 'candidate',
                                       cache=root / 'cache', rpmx='unused', max_waves=8)
             WAVES.build(args, executor=Mock(spec=WAVES.Executor))
@@ -39,7 +44,7 @@ class WaveExecutor(unittest.TestCase):
             with self.subTest(worker_failure=failure), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 state = root / 'state.json'
-                state.write_text(json.dumps({'pending': ['provider'], 'wave': 0, 'interfaces': {}, 'builds': {}}))
+                state.write_text(json.dumps(self.checkpoint(['provider'])))
                 original = state.read_bytes()
                 calls = []
 

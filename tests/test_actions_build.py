@@ -71,8 +71,10 @@ class WaveTransport(unittest.TestCase):
     def snapshot(self, root):
         transaction = root / 'transaction'
         transaction.mkdir()
-        state = {'commit': SHA, 'wave': 4, 'pending': ['c'], 'arches': ['x86_64', 'aarch64'],
-                 'builds': {'a': {'wave': 0}, 'b': {'wave': 3}}}
+        targets = {'x86_64': {}, 'aarch64': {}}
+        state = {'schema': 2, 'tree': 'tree', 'build_release': 1, 'catalog': {p: {} for p in 'abc'},
+                 'reasons': {'c': ['requested']}, 'commit': SHA, 'wave': 4, 'pending': ['c'], 'arches': ['x86_64', 'aarch64'],
+                 'builds': {'a': {'wave': 0, 'targets': targets}, 'b': {'wave': 3, 'targets': targets}}}
         context = {'source_sha': SHA, 'source_ref': 'topic', 'root_run': 9, 'pr_number': 85,
                    'runs': {'0': 10, '3': 13}}
         (transaction / 'state.json').write_text(json.dumps(state))
@@ -104,7 +106,8 @@ class WaveTransport(unittest.TestCase):
             transaction = self.snapshot(Path(temporary))
             path = transaction / 'state.json'
             state = json.loads(path.read_text())
-            state['builds'] = {f'p{index}': {} for index in range(119)}
+            state['builds'] = {f'p{index}': state['builds']['a'] for index in range(119)}
+            state['catalog'].update({p: {} for p in state['builds']})
             path.write_text(json.dumps(state))
             with patch.object(ACTIONS.subprocess, 'check_output', return_value=SHA), patch.object(ACTIONS, 'outputs') as outputs:
                 ACTIONS.describe(argparse.Namespace(transaction=transaction))
@@ -157,7 +160,9 @@ class SnapshotReuse(unittest.TestCase):
     def download(self, run, name, destination, indexes):
         destination.mkdir(parents=True)
         if name.startswith('transaction-w'):
-            (destination / 'state.json').write_text(json.dumps({'schema': 2, 'commit': SHA, 'pending': []}))
+            (destination / 'state.json').write_text(json.dumps({
+                'schema': 2, 'commit': SHA, 'pending': [], 'catalog': {'done': {}, 'next': {}}, 'tree': 'tree',
+                'arches': ['x86_64'], 'build_release': 1, 'wave': 4, 'builds': {}, 'reasons': {}}))
             ACTIONS.save(destination, {'source_sha': SHA, 'source_ref': 'topic', 'pr_number': 85,
                                        'runs': {'3': 13}})
 
@@ -186,7 +191,8 @@ class SnapshotReuse(unittest.TestCase):
                     self.download(run, name, destination, indexes)
                     if name.startswith('transaction-w'):
                         state, context = ACTIONS.read(destination)
-                        state.update(wave=4, pending=['next'], builds={'done': {'wave': 3}})
+                        state.update(wave=4, pending=['next'], reasons={'next': ['requested']},
+                                     builds={'done': {'wave': 3, 'targets': {'x86_64': {}}}})
                         (destination / 'state.json').write_text(json.dumps(state))
                         ACTIONS.save(destination, dict(context, runs={'3': owner}))
 

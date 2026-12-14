@@ -3,6 +3,8 @@
 import argparse
 import json
 
+from eternal_build.adapters.storage import read_json
+from eternal_build.domain.state import validate
 from eternal_build.planner.graph import architectures, build_dependencies, dependencies, locked_inputs
 from eternal_build.domain.model import Transaction, input_view
 
@@ -37,13 +39,14 @@ def decision(state: Transaction, package: str) -> dict:
 
 
 def report(args: argparse.Namespace) -> None:
-    state = json.loads(args.state.read_text())
+    state = read_json(args.state)
     package = getattr(args, 'package', None)
     if 'catalog' in state:
+        transaction = validate(state)
         names = set(state['catalog'])
         if package and package not in names:
             raise ValueError(f'unknown recipe: {package}')
-        plans = {name: decision(state, name) for name in ([package] if package else sorted(names))}
+        plans = {name: decision(transaction, name) for name in ([package] if package else sorted(names))}
         result = {'wave': state['wave'], 'checkpoint': state.get('reused_from'), 'packages': plans}
     else:
         names = set(state['candidates']) | state['missing'].keys()
