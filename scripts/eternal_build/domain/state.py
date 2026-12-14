@@ -37,20 +37,15 @@ def validate(state: dict) -> Transaction:
     if (not isinstance(arches, list) or not arches or any(a not in ('x86_64', 'aarch64') for a in arches)
             or len(set(arches)) != len(arches)):
         raise InvalidState('invalid transaction architectures')
-    for key in ('catalog', 'builds', 'reasons'):
+    for key in ('catalog', 'builds', 'reasons', 'published', 'baseline', 'policy', 'interfaces', 'baseline_interfaces'):
         if not isinstance(state.get(key), dict):
             raise InvalidState(f'invalid transaction {key}')
     catalog = state['catalog']
-    for name, recipe in catalog.items():
-        if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_+.-]*', name) or not isinstance(recipe, dict):
-            raise InvalidState(f'invalid recipe in transaction catalog: {name}')
+    validate_catalog(state, arches)
     for name, reasons in state['reasons'].items():
         if (name not in catalog or not isinstance(reasons, list) or not reasons
                 or not all(isinstance(reason, str) and reason for reason in reasons)):
             raise InvalidState(f'invalid rebuild reasons for {name}')
-    interfaces = state.get('interfaces', {})
-    if not isinstance(interfaces, dict) or not all(isinstance(value, dict) for value in interfaces.values()):
-        raise InvalidState('invalid transaction interfaces')
     pending = state.get('pending')
     if (not isinstance(pending, list) or any(not isinstance(p, str) or p not in catalog for p in pending)
             or len(set(pending)) != len(pending) or not set(pending) <= state['reasons'].keys()
@@ -61,16 +56,66 @@ def validate(state: dict) -> Transaction:
         if not isinstance(sealed, dict) or set(sealed) != set(arches) or not all(
                 isinstance(value, str) and value for value in sealed.values()):
             raise InvalidState('invalid sealed repository identities')
+    validate_builds(state, arches)
+    return cast(Transaction, state)
+
+
+def validate_catalog(state: dict, arches: list[str]) -> None:
+    catalog = state['catalog']
+    if set(state['baseline']) != set(arches) or not all(
+            isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries)
+            for entries in state['baseline'].values()):
+        raise InvalidState('invalid baseline metadata')
+    requested = state.get('requested')
+    if not isinstance(requested, list) or any(not isinstance(p, str) or p not in catalog for p in requested):
+        raise InvalidState('invalid requested recipes')
+    for name, recipe in catalog.items():
+        if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_+.-]*', name) or not isinstance(recipe, dict):
+            raise InvalidState(f'invalid recipe in transaction catalog: {name}')
+        if not isinstance(recipe.get('hash'), str) or not recipe['hash']:
+            raise InvalidState(f'missing recipe hash for {name}')
+        plans = recipe.get('targets')
+        if not isinstance(plans, dict) or set(plans) != set(arches):
+            raise InvalidState(f'incomplete recipe targets for {name}')
+        for arch, plan in plans.items():
+            if not isinstance(plan, dict) or any(not isinstance(plan.get(key), list)
+                    for key in ('sources', 'outputs', 'provides', 'requires', 'build_requires')):
+                raise InvalidState(f'invalid recipe target for {name}/{arch}')
+
+
+def validate_builds(state: dict, arches: list[str]) -> None:
+    catalog = state['catalog']
+    interfaces = state['interfaces']
+    if set(interfaces) != set(state['builds']) or not all(isinstance(value, dict) for value in interfaces.values()):
+        raise InvalidState('invalid transaction interfaces')
     for name, build in state['builds'].items():
         if (name not in catalog or not isinstance(build, dict) or not counter(build.get('wave'))
                 or build['wave'] >= state['wave']):
             raise InvalidState(f'invalid completed wave for {name}')
+        if not isinstance(build.get('view'), dict):
+            raise InvalidState(f'missing build view for {name}')
         targets = build.get('targets')
         if not isinstance(targets, dict) or set(targets) != set(arches):
             raise InvalidState(f'incomplete build targets for {name}')
         for arch, target in targets.items():
             if not isinstance(target, dict):
                 raise InvalidState(f'invalid target for {name}/{arch}')
-            if 'fingerprint' in target and interfaces.get(name, {}).get(arch) != target['fingerprint']:
+            consumed = target.get('consumed')
+            if not isinstance(consumed, list) or not all(isinstance(provider, str) for provider in consumed):
+                raise InvalidState(f'invalid consumed providers for {name}/{arch}')
+            validate_inventory(name, arch, target.get('rpms'))
+            if (not isinstance(target.get('fingerprint'), str) or not target['fingerprint']
+                    or interfaces[name].get(arch) != target['fingerprint']):
                 raise InvalidState(f'inconsistent interface for {name}/{arch}')
-    return cast(Transaction, state)
+
+
+def validate_inventory(name: str, arch: str, rpms: object) -> None:
+    if not isinstance(rpms, list) or not rpms:
+        raise InvalidState(f'empty RPM inventory for {name}/{arch}')
+    files: set[str] = set()
+    for rpm in rpms:
+        if (not isinstance(rpm, dict) or not isinstance(rpm.get('file'), str)
+                or not re.fullmatch(r'[^/\\]+[.]rpm', rpm['file']) or rpm['file'] in files
+                or not isinstance(rpm.get('sha256'), str) or not re.fullmatch('[a-f0-9]{64}', rpm['sha256'])):
+            raise InvalidState(f'invalid RPM inventory for {name}/{arch}')
+        files.add(rpm['file'])

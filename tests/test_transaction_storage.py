@@ -5,6 +5,11 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+
+if __package__:
+    from .transaction_fixture import checkpoint
+else:
+    from transaction_fixture import checkpoint
 from unittest.mock import patch
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
@@ -17,10 +22,7 @@ class Checkpoints(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / 'state.json'
-        self.state = dict(schema=2, commit='commit', tree='tree', wave=1, build_release=1,
-                          arches=['x86_64'], catalog={'a': {}}, reasons={'a': ['repair']}, pending=['a'],
-                          builds={'a': {'wave': 0, 'targets': {'x86_64': {'fingerprint': 'one'}}}},
-                          interfaces={'a': {'x86_64': 'one'}})
+        self.state = checkpoint(wave=1, pending=['a'], completed={'a': 0})
         save_state(self.path, self.state)
 
     def test_inconsistent_states_never_replace_last_checkpoint(self):
@@ -33,6 +35,20 @@ class Checkpoints(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(InvalidState):
                 save_state(self.path, dict(self.state, **changes))
             self.assertEqual(load_state(self.path), self.state)
+
+    def test_incomplete_dispatch_and_inventory_data_are_rejected(self):
+        for key in ('catalog', 'published', 'baseline', 'policy', 'interfaces', 'requested'):
+            state = dict(self.state)
+            del state[key]
+            with self.subTest(key=key), self.assertRaises(InvalidState):
+                save_state(self.path, state)
+        for key in ('consumed', 'rpms', 'fingerprint'):
+            state = load_state(self.path)
+            del state['builds']['a']['targets']['x86_64'][key]
+            with self.subTest(key=key), self.assertRaises(InvalidState):
+                save_state(self.path, state)
+        with self.assertRaises(InvalidState):
+            save_state(self.path, dict(self.state, catalog={'a': {}}))
 
     def test_corrupt_documents_fail_before_dispatch(self):
         for data in ('null', '[1]', '{', '{"wave": 1, "wave": 2}'):
