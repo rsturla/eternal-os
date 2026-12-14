@@ -211,7 +211,7 @@ def initialise(args):
     for provider, consumers in policy.items():
         if provider not in recipes or not isinstance(consumers, list) or set(consumers) - recipes.keys() - {'*'}:
             raise ValueError(f'invalid rebuild policy: {provider}')
-    state = {'schema': 1, 'arches': list(arches), 'commit': args.commit, 'tree': capture('git', '-C', ROOT, 'rev-parse', 'HEAD^{tree}').strip(), 'catalog': recipes, 'baseline': baseline,
+    state = {'schema': 2, 'arches': list(arches), 'commit': args.commit, 'tree': capture('git', '-C', ROOT, 'rev-parse', 'HEAD^{tree}').strip(), 'catalog': recipes, 'baseline': baseline,
                        'published': previous, 'requirements': requirements, 'policy': policy, 'pending': selected, 'wave': 0,
                        'build_release': args.build_release, 'builds': {}, 'interfaces': {},
                        'baseline_interfaces': {}, 'requested': selected,
@@ -258,7 +258,9 @@ def reuse(args):
             'git', '-C', ROOT, 'status', '--porcelain', '--untracked-files=normal').strip():
         raise ValueError('reuse requires a clean checkout of the new commit')
     state = json.loads(args.previous.read_text())
-    if state.get('schema') != 1 or state['pending'] or not state['builds']:
+    if state.get('schema') != 2:
+        raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
+    if state['pending'] or not state['builds']:
         raise ValueError('reuse needs a settled build transaction')
     old_tree = capture('git', '-C', ROOT, 'rev-parse', state['commit'] + '^{tree}').strip()
     if old_tree != state['tree']:
@@ -341,47 +343,60 @@ def static_archives(path, names):
     return result
 
 
+def dependency_contract(query, evr):
+    """Ignore local release churn while preserving external version constraints."""
+    epoch, version, release = evr
+    own = f'{version}-{release}'
+    versions = {f'{epoch}:{own}'}
+    if epoch == '0':
+        versions.add(own)
+    contract = []
+    for kind in ('PROVIDE', 'REQUIRE'):
+        for line in query(f'[%{{{kind}NAME}}\t%{{{kind}FLAGS}}\t%{{{kind}VERSION}}\n]'):
+            name, flags, value = line.split('\t')
+            # Only sibling pins may require the source's exact EVR. Preserve
+            # RPM version floors and independently versioned capabilities.
+            less, greater, equal = 2, 4, 8
+            if int(flags) & (less | greater | equal) == equal and value in versions:
+                value = value.removesuffix('-' + release)
+            contract.append([kind, name, flags, value])
+    return sorted(contract)
+
+
 def inspect_rpm(path):
     def query(format):
         return capture('rpm', '-qp', '--qf', format, path).splitlines()
     name, source, arch = query('%{NAME}\n%{SOURCERPM}\n%{ARCH}\n')
     evr = query('%{EPOCHNUM}\n%{VERSION}\n%{RELEASE}\n')
     provides = query('[%{PROVIDENAME}\n]')
-    provider_capabilities = query('[%{PROVIDENAME} = %{PROVIDEVERSION}\n]')
-    # A changed public library payload is a possible ABI change. Headers and
-    # static libraries also invalidate consumers. This deliberately overbuilds
-    # rather than claiming that matching SONAMEs prove ABI compatibility.
-    sonames = {value.split('(')[0] for value in provides if '.so' in value}
-    public = []
+    # A library, a compiler executable and a generator module can all
+    # change consumer output. Keep one inventory so exclusions apply once.
     payload = []
-    files = [shlex.split(line) for line in capture('rpm', '-qp', '--dump', path).splitlines()]
+    files = [shlex.split(line) for line in capture('rpm', '-qp', '--dump', path).splitlines()
+             if not line.startswith(('/usr/share/sbom/', '/usr/share/rpmx/buildinfo/'))]
     archives = static_archives(path, {fields[0] for fields in files if fields[0].endswith('.a')})
     for fields in files:
-        filename, checksum = fields[0], fields[3]
-        checksum = archives.get(filename, checksum)
-        if not filename.startswith(('/usr/share/sbom/', '/usr/share/rpmx/buildinfo/')):
-            payload.append([filename, checksum, fields[4], fields[-1]])
-        if (Path(filename).name in sonames or
-                any(Path(filename).name.startswith(soname + '.') for soname in sonames) or
-                '/include/' in filename or filename.endswith('.a')):
-            public.append([filename, checksum, fields[4], fields[-1]])
-    interface = {'provides': sorted(value for value in provides if '.so' in value), 'files': sorted(public)}
+        filename = fields[0]
+        payload.append([filename, archives.get(filename, fields[3]), fields[4], fields[-1]])
     return {'name': name, 'source': source_name(source), 'arch': arch, 'evr': evr,
             'provides': provides, 'requires': query('[%{REQUIRENAME}\n]'),
-            'provider_capabilities': sorted(value for value in provider_capabilities if value.startswith('rpmx(')),
-            'interface': interface, 'payload': sorted(payload), 'sha512': digest(path, 'sha512'), 'sha256': digest(path), 'file': path.name}
+            'contract': dependency_contract(query, evr),
+            'payload': sorted(payload), 'sha512': digest(path, 'sha512'), 'sha256': digest(path), 'file': path.name}
 
 
 def fingerprint(records, all_files=False):
-    # Ignore RPM release counters, timestamps and package digests.
-    public = ({record['name']: record['payload'] for record in records} if all_files else
-              {record['name']: record['interface'] for record in records
-               if record['interface']['provides'] or record['interface']['files']})
-    # Portable providers may change compiler output, embedded code or generated
-    # sources without changing ELF interfaces. Ignore receipts and signatures.
-    providers = {record['name']: {'capabilities': record['provider_capabilities'], 'payload': record['payload']}
-                 for record in records if record.get('provider_capabilities')}
-    return hashlib.sha256(json.dumps([public, providers], sort_keys=True).encode()).hexdigest()
+    """Compare usable build inputs, including tools, generators and linker data."""
+    inputs = {}
+    for record in records:
+        # Tool inputs can live anywhere (including /usr/share). Exclude only
+        # documentation trees. Explicit policy providers retain every file.
+        full = all_files or any(value.startswith('rpmx(') for value in record['provides'])
+        files = [item for item in record['payload']
+                 if full or not item[0].startswith(('/usr/share/doc/', '/usr/share/man/',
+                                                    '/usr/share/info/', '/usr/share/licenses/'))]
+        if files or record['contract']:
+            inputs[record['name']] = [record['contract'], files]
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 
 def baseline_rpm(entry, directory):
@@ -442,7 +457,7 @@ def baseline_interface(state, package, arch, directory):
     return fingerprint(records, package in state['policy'])
 
 
-def planned_provides(state, provider, arch, repository):
+def planned_provides(state, provider, arch, repository, *, include_removed=False):
     """Potential providers for graph edges, including outputs not yet built."""
     if repository is None:
         return set()
@@ -450,38 +465,57 @@ def planned_provides(state, provider, arch, repository):
     records = list(state['baseline'][arch])
     if provider in state['builds']:
         records += state['builds'][provider]['targets'][arch]['rpms']
-    provides = set()
+    outputs = {}
     for output in target['outputs']:
-        name = output['name']
-        if any(fnmatch.fnmatchcase(name, pattern) for pattern in repository.get('exclude', [])):
-            continue
-        provides.update(output['provides'])
-        for record in records:
-            if record['name'] == name and record['source'] in target['sources']:
-                provides.update(record['provides'])
-    return provides
+        outputs.setdefault(output['name'], set()).update(output['provides'])
+    for record in records:
+        if record['source'] in target['sources'] and (include_removed or record['name'] in outputs):
+            outputs.setdefault(record['name'], set()).update(record['provides'])
+    return {value for name, values in outputs.items()
+            if not any(fnmatch.fnmatchcase(name, pattern) for pattern in repository.get('exclude', []))
+            for value in values}
+
+
+def previous_inputs(state, package, arch):
+    # The published lock is authoritative for indirect inputs until this
+    # recipe rebuilds, even if the new recipe no longer declares them.
+    providers = state.get('published', {}).get('consumed', {}).get(package, {}).get(arch, [])
+    if not isinstance(providers, list) or not all(isinstance(p, str) for p in providers):
+        raise ValueError(f'invalid published inputs for {package}/{arch}')
+    return sorted(set(providers).intersection(state['catalog']))
+
+
+def published_inputs(state):
+    """Keep the last successful lock for each unmodified recipe and arch."""
+    previous = state.get('published', {}).get('consumed', {})
+    result = {name: {arch: previous_inputs(state, name, arch) for arch in targets}
+              for name, targets in previous.items() if name in state['catalog']}
+    for name, build in state['builds'].items():
+        for arch, target in build['targets'].items():
+            result.setdefault(name, {})[arch] = target['consumed']
+    return result
 
 
 def dependencies(state, package, arch):
     target = state['catalog'][package]['targets'][arch]
-    requires = set(target['requires'])
+    requires = set(target['requires']) | set(target['build_requires'])
     input_capabilities = set()
     for record in state['baseline'][arch]:
         if record['source'] in target['sources']:
-            input_capabilities.update('rpmx(' + value[len('buildinput('):] for value in record['provides'] if value.startswith('buildinput('))
-    for record in state['baseline'][arch]:
-        if record['source'] in target['sources']:
             requires.update(record['requires'])
+            input_capabilities.update('rpmx(' + value[len('buildinput('):] for value in record['provides'] if value.startswith('buildinput('))
     build = state['builds'].get(package)
     if build:
         requires.update(build['targets'][arch]['requires'])
     result = set()
     for provider in state['catalog']:
-        provides = planned_provides(state, provider, arch, target['candidate_repository'])
+        provides = planned_provides(state, provider, arch, target['candidate_repository'], include_removed=True)
         if requires & provides or input_capabilities & provides or package in state['policy'].get(provider, []) or '*' in state['policy'].get(provider, []):
             result.add(provider)
     if build:
         result.update(build['targets'][arch]['consumed'])
+    else:
+        result.update(previous_inputs(state, package, arch))
     return result - {package}
 
 
@@ -494,12 +528,12 @@ def next_packages(state):
             for provider in dependencies(state, package, arch):
                 current = state['interfaces'].get(provider, {}).get(arch)
                 baseline = state['baseline_interfaces'].get(provider, {}).get(arch)
-                if current is None or current == baseline:
+                if current is None:
                     continue
                 built = state['builds'].get(package)
                 consumed = built['view'].get(provider, {}).get(arch, baseline) if built else baseline
                 if consumed != current:
-                    reasons.setdefault(package, set()).add(f'{provider} changed public inputs on {arch}')
+                    reasons.setdefault(package, set()).add(f'{provider} changed build inputs on {arch}')
     return {package: sorted(values) for package, values in sorted(reasons.items())}
 
 
@@ -544,8 +578,14 @@ def ready_packages(state, waiting):
 
 
 def select_wave(state, args, waiting):
-    """Gate graph candidates on real input resolution against one fixed view."""
-    eligible = ready_packages(state, waiting)
+    """Try the frozen snapshot first. Order repairs to avoid repeated work."""
+    initial = state['wave'] == state.get('wave_start', 0)
+    # A repair can require a specific provider revision even when the
+    # baseline resolves and the replacement's payload is byte-identical.
+    if initial and not state.get('requirements'):
+        eligible = sorted(waiting)
+    else:
+        eligible = ready_packages(state, waiting)
     state['blocked'] = {}
     if not waiting:
         return []

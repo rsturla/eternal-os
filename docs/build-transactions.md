@@ -16,16 +16,36 @@ for both architectures. That package then calls `_build-rpm.yml` on native
 runners. Packages do not wait for other packages' SRPMs before starting their
 binary builds.
 
-All packages in a wave consume the same fixed repository view. Once they
-finish, `build-transaction.py advance` checks their bytes and records their
-public interfaces and consumed providers. It selects the next ready packages.
-Build ordering and rebuild detection both apply the root profile's repository
-filters when matching providers. A compiler stream excluded from the root cannot
-trigger rebuilds just because it advertises the same library capabilities as the
-selected compiler. Recorded inputs and explicit rebuild policy still trigger
-rebuilds. Runtime requirements can trigger a rebuild, but do not add build-order
-edges. Seed-only roots do not wait for candidates they cannot consume. These
-inputs come from existing recipes and profiles.
+The first wave tries every selected recipe against one frozen repository view.
+A recipe can start as soon as its inputs resolve on every target architecture,
+even if a provider is also being rebuilt. Declare a minimum version when a build
+uses a new API. A missing requirement defers that recipe. An infrastructure
+failure or a failed build stops the transaction. With active provenance repair
+requirements, the planner orders providers first even in the initial wave.
+A repair can require a newer provider revision with identical payload bytes.
+
+After each wave, `build-transaction.py advance` verifies the artifacts and
+compares each provider's current fingerprint with the version the consumer
+actually saw. This includes a provider that reverted to its published version.
+If the fingerprint differs, the planner schedules the consumer again. When a
+provider drops an output, its previous capabilities still identify consumers
+that must resolve their requirements again.
+
+Follow-up waves order pending repairs by build dependencies to avoid rebuilding
+the same chain repeatedly. Members of a cycle can build together if their
+inputs resolve. Runtime requirements can trigger a rebuild without imposing
+build order. Both checks respect repository filters. Recorded inputs and
+explicit rebuild policy also trigger rebuilds.
+
+The fingerprint covers RPM capabilities and requirements, executable tools,
+generator modules, linker scripts, startup objects, headers, libraries and
+build metadata such as pkg-config and CMake files. It compares payload bytes
+conservatively, so an ABI-compatible change can still trigger a rebuild.
+Ordinary packages exclude documentation, man pages, info pages and licenses.
+Explicit policy and portable providers include those files too. Receipts,
+SBOMs and local release changes on self-provides and exact sibling pins are
+excluded from comparison. Version floors still participate.
+
 A continuation dispatch starts the next wave. Each run has its own job time
 limits; there is no long-running job waiting for the entire transaction.
 The transaction fails if its closure has not settled after 32 waves.
@@ -82,6 +102,10 @@ inputs enter the normal rebuild closure. Old candidates remain available as
 bootstrap inputs until their replacements build. Original SRPMs, locks, source
 records and consumed-provider views remain unchanged for retained builds.
 
+The planner uses transaction schema 2 for build-input fingerprints. Automatic
+reuse skips older snapshots. An explicit attempt to reuse an old snapshot fails
+before dispatch.
+
 Reused transactions keep their artifact generation numbers and receive a fresh
 32-wave budget. Every package runs acceptance against the new sealed repository
 on the new commit. Earlier acceptance results cannot satisfy that gate. Changes
@@ -134,7 +158,10 @@ Release preparation retains unchanged published binary and source RPMs. It
 rejects changed baseline packages outside the candidate's replaced source
 families. It then signs RPMs without recompilation. The publisher uploads RPMs
 before metadata indexes and writes `rolling/build-state.json` last. The build
-state records the merged commit, original candidate commit and recipe hashes.
+state records the merged commit, original candidate commit, recipe hashes and
+the providers locked for each recipe and architecture. New builds replace those
+records and unchanged recipes retain theirs. When older releases have no lock
+history, the planner infers dependencies from recipes, profiles and RPM metadata.
 Only one release can publish at a time. A release stops if main has moved before
 publication. Signing and storage credentials exist only in the release job.
 
@@ -174,7 +201,8 @@ continues to permit references to those APIs.
 
 `test-build-waves.yml` builds real A → B → C → D fixtures natively on both
 architectures. It verifies exact preceding-wave lock checksums, final installed
-behavior, unchanged interfaces, deliberate build and acceptance failures, the wave limit, and a binary rebuild in a fresh cache with no coordinator
+behavior, unchanged interfaces, a same-wave generator update, deliberate build
+and acceptance failures, the wave limit, and a binary rebuild in a fresh cache with no coordinator
 repository or candidate directories. See [the fixture instructions](../tests/fixtures/build-waves/README.md).
 
 `test_actions_build.py` checks artifact corruption, archive traversal, wave-to-run
@@ -184,7 +212,7 @@ separate from the native RPM tests so other adapters can reuse the latter.
 ## Input availability and new dependency chains
 
 A transaction can introduce a provider and its consumers in the same merge
-request. Planned recipe capabilities define dependency order. They do not prove
+request. Planned recipe capabilities order follow-up waves. They do not prove
 that an RPM is available for a build.
 
 Before dispatch, the planner builds one repository snapshot and runs `rpmx

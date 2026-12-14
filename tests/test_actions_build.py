@@ -158,7 +158,7 @@ class SnapshotReuse(unittest.TestCase):
     def download(self, run, name, destination, indexes):
         destination.mkdir(parents=True)
         if name.startswith('transaction-w'):
-            (destination / 'state.json').write_text(json.dumps({'commit': SHA, 'pending': []}))
+            (destination / 'state.json').write_text(json.dumps({'schema': 2, 'commit': SHA, 'pending': []}))
             ACTIONS.save(destination, {'source_sha': SHA, 'source_ref': 'topic', 'pr_number': 85,
                                        'runs': {'3': 13}})
 
@@ -173,6 +173,23 @@ class SnapshotReuse(unittest.TestCase):
             self.assertEqual(ACTIONS.read(args.output)[1]['runs'], {'3': 13})
             self.assertIn(SHA, fetch.call_args.args[0])
             outputs.assert_called_once_with({'restored': True})
+
+    def test_automatic_restore_skips_incompatible_fingerprints(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            args = self.args(Path(temporary))
+            args.run, args.previous_sha = None, SHA
+            def api(path, **kwargs):
+                if path.startswith('actions/runs?'):
+                    return {'workflow_runs': [self.api('actions/runs/13')]}
+                return self.api(path, **kwargs)
+            def old_snapshot(run, name, destination, indexes):
+                self.download(run, name, destination, indexes)
+                (destination / 'state.json').write_text(json.dumps({'schema': 1, 'commit': SHA, 'pending': []}))
+            with patch.object(ACTIONS, 'api', side_effect=api), \
+                    patch.object(ACTIONS, 'download', side_effect=old_snapshot), patch.object(ACTIONS, 'outputs') as outputs:
+                ACTIONS.restore(args)
+            outputs.assert_called_once_with({'restored': False})
+            self.assertFalse(args.output.exists())
 
     def test_another_pr_snapshot_cannot_supply_candidate_artifacts(self):
         with tempfile.TemporaryDirectory() as temporary:
