@@ -36,7 +36,7 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
     ARTIFACTS.write_json(bundle / 'manifest.json', {
         'schema': 2, 'package': 'probe', 'recipe_hash': 'recipe', 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
         'sources': [{'file': srpm.name, 'sha256': ARTIFACTS.digest(srpm)}],
-        'targets': dict.fromkeys(ARCHES, {}), 'test_profile': ARTIFACTS.digest(profile),
+        'targets': dict.fromkeys(ARCHES, {'consumed': ['tool']}), 'test_profile': ARTIFACTS.digest(profile),
         'has_tests': dict.fromkeys(ARCHES, True),
     })
     identity = (subprocess.check_output(['rpm', '-qp', '--qf', '%{NAME}\n%{EPOCHNUM}\n%{VERSION}\n%{RELEASE}', str(binary)], text=True).splitlines()
@@ -49,9 +49,9 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
         rpm.write_bytes(binary.read_bytes() if binary else arch.encode())
         ARTIFACTS.write_json(accepted / 'source-manifest.json', {
             'schema': 1, 'package': 'probe', 'arch': arch, 'source_manifest': ARTIFACTS.digest(bundle / 'manifest.json'),
-            'binaries': {rpm.name: ARTIFACTS.digest(rpm)}, 'acceptance': 'passed', 'acceptance_repository': arch,
+            'consumed': ['tool'], 'binaries': {rpm.name: ARTIFACTS.digest(rpm)}, 'acceptance': 'passed', 'acceptance_repository': arch,
         })
-        targets[arch] = {'rpms': [{'file': rpm.name, 'name': identity[0], 'evr': identity[1:], 'sha256': ARTIFACTS.digest(rpm), 'source': 'publish-fixture' if binary else 'probe'}]}
+        targets[arch] = {'consumed': ['tool'], 'rpms': [{'file': rpm.name, 'name': identity[0], 'evr': identity[1:], 'sha256': ARTIFACTS.digest(rpm), 'source': 'publish-fixture' if binary else 'probe'}]}
     state = root / 'state.json'
     ARTIFACTS.write_json(state, {
         'schema': 1, 'commit': SHA, 'tree': tree, 'pending': [], 'arches': list(ARCHES),
@@ -83,6 +83,18 @@ class AcceptedCandidate(unittest.TestCase):
     def test_exact_accepted_candidate_passes(self):
         state = EXPORT.verify_candidate(self.candidate, TREE, SHA)
         self.assertEqual(state['pending'], [])
+
+    def test_published_inputs_must_match_the_accepted_build(self):
+        path = self.candidate / 'packages/build-state.json'
+        self.rewrite(path, lambda data: data['consumed']['probe'].update(aarch64=[]))
+        with self.assertRaisesRegex(ValueError, 'published inputs'):
+            EXPORT.verify_candidate(self.candidate, TREE)
+
+    def test_planner_inputs_must_match_the_source_bundle(self):
+        path = self.candidate / 'state.json'
+        self.rewrite(path, lambda data: data['builds']['probe']['targets']['x86_64'].update(consumed=[]))
+        with self.assertRaisesRegex(ValueError, 'consumed inputs'):
+            EXPORT.verify_candidate(self.candidate, TREE)
 
     def test_rebase_keeps_tree_identity_but_unrelated_tree_or_producer_is_rejected(self):
         EXPORT.verify_candidate(self.candidate, TREE, SHA)
