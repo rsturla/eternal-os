@@ -1,0 +1,114 @@
+schema: 2
+
+package:
+  name: dav1d
+  version: "1.5.5"
+  release: 1
+  summary: AV1 video decoder
+  license: BSD-2-Clause
+  upstream: https://code.videolan.org/videolan/dav1d
+
+sources:
+  # Upstream tag 1.5.5
+  - name: dav1d-1.5.5
+    kind: git
+    digest: sha512:e737ef5d947a2f5de9dc2335cd7910c2ec9c035be16d00e7babcc8d76fe0ff0ceb7ee76d9c90704d0de40344487db344c2b8856ff7cf7c87e295db16dc3ca1af
+    locators:
+      - kind: git
+        url: https://code.videolan.org/videolan/dav1d.git
+        commit: 6c7bee685677fd997a431302be4fea8ea4017606
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, meson, ninja, nasm, pkgconf, bash, coreutils]
+  pipeline:
+    - uses: meson/setup
+      with:
+        args:
+          - --wrap-mode=nodownload
+          - --buildtype=release
+          - -Db_lto=true
+          - -Denable_tests=true
+          - -Denable_tools=true
+          - -Dfuzzing_engine=none
+          - -Dtestdata_tests=false
+    - uses: meson/compile
+    - uses: meson/install
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [dav1d, dav1d-libs, dav1d-devel]
+    - uses: strip
+  tests:
+    - name: upstream
+      argv: [meson, test, -C, build, --print-errorlogs]
+
+outputs:
+  - name: dav1d
+    files:
+      license: [/usr/share/licenses/dav1d/**]
+    dependencies:
+      run: ['dav1d-libs = ${package.version}-${package.release}']
+    tests:
+      - name: command
+        packages: [coreutils, grep]
+        script: |
+          dav1d --version 2>&1 | grep -F "${package.version}"
+
+  - name: dav1d-libs
+    files:
+      include: ['/usr/lib*/lib*.so.*', /usr/share/licenses/dav1d-libs/**]
+      license: [/usr/share/licenses/dav1d-libs/**]
+    tests:
+      - name: load
+        packages: [python3, binutils, grep]
+        script: |
+          # The NASM objects declare SHSTK only. Keep checking it and Arm BTI.
+          case "$RPMX_TARGET_ARCH" in
+            x86_64) property=SHSTK ;;
+            aarch64) property=BTI ;;
+            *) exit 1 ;;
+          esac
+          readelf -nW /usr/lib*/libdav1d.so.7 | grep -w "$property"
+          python3 -c 'import ctypes; ctypes.CDLL("libdav1d.so.7")'
+
+  - name: dav1d-devel
+    files:
+      include: ['@dev', /usr/share/licenses/dav1d-devel/**]
+      license: [/usr/share/licenses/dav1d-devel/**]
+    dependencies:
+      run: ['dav1d-libs = ${package.version}-${package.release}']
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <dav1d/dav1d.h>
+          int main(void) {
+              Dav1dSettings settings;
+              Dav1dContext *context = NULL;
+              dav1d_default_settings(&settings);
+              settings.n_threads = 1;
+              if (dav1d_open(&context, &settings) != 0) return 1;
+              dav1d_close(&context);
+              return context != NULL;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs dav1d) -o /tmp/test
+          /tmp/test
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
+        with:
+          paths: [/usr/lib, /usr/lib64]
+          # x86 assembly lacks IBT. The library test checks SHSTK and Arm BTI.
+          skip: [cf-protection]
+      - uses: test/hardening-check
+        with:
+          paths: [/usr/bin]
