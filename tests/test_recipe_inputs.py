@@ -33,7 +33,7 @@ class RecipeInputs(unittest.TestCase):
                 ('RPMX-INCLUDE-001', 'invalid recipe', False),
             ]):
                 output = root / str(index)
-                def execute(command, **options):
+                def execute(command, output):
                     self.assertIn('inputs', command)
                     self.assertIn('aarch64', command)
                     selected = yaml.safe_load((output / 'profile.yaml').read_text())
@@ -44,8 +44,9 @@ class RecipeInputs(unittest.TestCase):
                     (output / 'run-report.json').write_text(json.dumps({
                         'outcome': 'failed' if code else 'passed',
                         'primary': {'code': code, 'message': message} if code else None}))
-                    return subprocess.CompletedProcess(command, 4 if code else 0, 'report', 'detail')
-                with self.subTest(code=code, message=message), patch.object(INPUTS.subprocess, 'run', side_effect=execute):
+                    (output / 'stderr.log').write_text('detail')
+                    return 4 if code else 0
+                with self.subTest(code=code, message=message), patch.object(INPUTS, 'run_solver', side_effect=execute):
                     if code and not blocked:
                         with self.assertRaises(RuntimeError):
                             INPUTS.resolve('rpmx', recipe, 'aarch64', 'file:///snapshot', root / 'cas', output, 100)
@@ -70,3 +71,29 @@ class RecipeInputs(unittest.TestCase):
                         prepared | {'inputs': prepared['inputs'] | {'tests': {'t': prepared['inputs']['root']}}}):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 INPUTS.verify_resolution(planned, changed, 'x86_64')
+
+    def test_missing_report_and_timeout_are_fatal(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = ('rpmx', root / 'tool/package.yaml', 'x86_64', root / 'profile', root / 'cas', root)
+            for report in (None, [], {}, {'primary': None}, {'outcome': 'failed', 'primary': 'boom'}):
+                def execute(command, output):
+                    (output / 'stderr.log').write_text('killed')
+                    (output / 'run-report.json').write_text(json.dumps(report))
+                    return -9
+                with self.subTest(report=report), patch.object(INPUTS, 'run_solver', side_effect=execute), \
+                        self.assertRaisesRegex(RuntimeError, 'exit -9.*killed'):
+                    INPUTS.resolve_profile(*args)
+            with patch.object(INPUTS, 'run_solver', side_effect=subprocess.TimeoutExpired('rpmx', 1200)), \
+                    self.assertRaisesRegex(RuntimeError, 'timed out for tool/x86_64'):
+                INPUTS.resolve_profile(*args)
+            self.assertFalse((root / 'run-report.json').exists())
+
+    def test_timeout_retains_both_logs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'evidence'
+            with self.assertRaises(subprocess.TimeoutExpired):
+                INPUTS.run_solver(['sh', '-c', 'echo partial; echo detail >&2; sleep 30 & wait'],
+                                  output, timeout=0.5)
+            self.assertEqual((output / 'stdout.log').read_text(), 'partial\n')
+            self.assertEqual((output / 'stderr.log').read_text(), 'detail\n')

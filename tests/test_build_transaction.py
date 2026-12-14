@@ -8,6 +8,7 @@ import http.server
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -727,13 +728,27 @@ class WaveReadiness(unittest.TestCase):
             done.set()
 
         with self.assertRaisesRegex(RuntimeError, 'solver crashed'):
-            TX.resolve_targets(['a', 'b'], ['x86_64'], resolve)
+            TX.resolve_targets(['a', 'b'], ['x86_64'], resolve, workers=2)
         self.assertTrue(done.is_set())
         for workers in (0, 9):
             with self.assertRaises(ValueError):
                 TX.resolve_targets(['a'], ['x86_64'], resolve, workers)
         with self.assertRaisesRegex(ValueError, 'duplicate'):
             TX.resolve_targets(['a', 'a'], ['x86_64'], resolve)
+
+    def test_probe_reports_concurrent_failures_in_package_order(self):
+        barrier = threading.Barrier(2, timeout=5)
+
+        def fail(name, arch):
+            barrier.wait()
+            raise RuntimeError(f'failure in {name}')
+
+        with self.assertRaisesRegex(RuntimeError, 'a/x: failure in a\nb/x: failure in b'):
+            TX.resolve_targets(['b', 'a'], ['x'], fail, workers=2)
+        for invalid in ('auto', '', '0', '9', '12'):
+            with patch.dict(os.environ, ETERNAL_RESOLVE_WORKERS=invalid), self.assertRaisesRegex(
+                    ValueError, 'ETERNAL_RESOLVE_WORKERS'):
+                TX.resolve_targets(['a'], ['x'], fail)
 
     def test_decision_requires_exact_evidence_and_is_order_independent(self):
         state = fixture()

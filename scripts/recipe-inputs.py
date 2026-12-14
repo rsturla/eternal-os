@@ -3,6 +3,8 @@
 
 import copy
 import json
+import os
+import signal
 from pathlib import Path
 import subprocess
 
@@ -27,24 +29,53 @@ def resolve(rpmx, recipe, arch, repository, cache, output, build_release):
     return resolve_profile(rpmx, recipe, arch, profile, cache, output, build_release)
 
 
+def run_solver(command, output, timeout=1200):
+    """Stream diagnostics to disk and terminate the full resolver group on timeout."""
+    output.mkdir(parents=True, exist_ok=True)
+    with (output / 'stdout.log').open('wb') as stdout, (output / 'stderr.log').open('wb') as stderr:
+        with subprocess.Popen(command, stdout=stdout, stderr=stderr, start_new_session=True) as process:
+            try:
+                return process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                raise
+
+
 def resolve_profile(rpmx, recipe, arch, profile, cache, output, build_release=None):
     command = [rpmx, 'inputs', recipe, '--arch', arch, '--profile', profile,
                '--cache', cache, '--output', output, '--json']
     if build_release is not None:
         command.extend(['--build-release', build_release])
-    result = subprocess.run(list(map(str, command)), capture_output=True, text=True)
-    (output / 'stdout.log').write_text(result.stdout)
-    (output / 'stderr.log').write_text(result.stderr)
-    # Use the durable application report, not terminal text or exit status alone.
-    report = json.loads((output / 'run-report.json').read_text())
-    if result.returncode == 0 and report['outcome'] == 'passed':
+    report_path = output / 'run-report.json'
+    report_path.unlink(missing_ok=True)
+    target = f'{recipe.parent.name}/{arch}'
+    try:
+        code = run_solver(list(map(str, command)), output)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f'input resolution timed out for {target}, see {output}') from error
+
+    def failure(message):
+        stderr = (output / 'stderr.log').read_text(errors='replace')
+        return RuntimeError(f'{message} for {target} (exit {code}): {stderr}')
+
+    try:
+        report = json.loads(report_path.read_text())
+    except (OSError, ValueError) as error:
+        raise failure('no valid rpmx report') from error
+    if not isinstance(report, dict) or report.get('outcome') not in ('passed', 'failed'):
+        raise failure('no valid rpmx report')
+    if code == 0 and report['outcome'] == 'passed':
         return None
-    diagnostic = report.get('primary') or {}
-    if (diagnostic.get('code') == 'RPMX-ROOT-007'
-            and 'Failed to resolve the transaction' in diagnostic.get('message', '')):
+    diagnostic = report.get('primary')
+    if not isinstance(diagnostic, dict) or not isinstance(diagnostic.get('message'), str):
+        raise failure('no valid rpmx report')
+    if (code > 0 and report['outcome'] == 'failed' and diagnostic.get('code') == 'RPMX-ROOT-007'
+            and 'Failed to resolve the transaction' in diagnostic['message']):
         return diagnostic
-    raise RuntimeError(f'input resolution failed for {recipe.parent.name}/{arch}: '
-                       f'{diagnostic}\n{result.stderr}')
+    raise failure(f'input resolution failed with {diagnostic}')
 
 
 def verify_resolution(planned, prepared, arch):
