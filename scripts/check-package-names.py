@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Eternal package identities and Python stream names."""
+"""Check Eternal package identities, static dependencies and Python stream names."""
 
 from pathlib import Path
 import re
@@ -21,9 +21,21 @@ def check(root):
         name = data["package"]["name"]
         if name != path.parent.name:
             errors.append(f"{path}: source name must match its directory")
+        outputs = data.get("outputs", [])
+        output_names = {output["name"] for output in outputs}
+        for output in outputs:
+            static = output["name"]
+            if not static.endswith("-static"):
+                continue
+            devel = static.removesuffix("-static") + "-devel"
+            if devel not in output_names:
+                errors.append(f"{path}: {static} needs a matching {devel} output")
+            expected = devel + " = ${package.version}-${package.release}"
+            if expected not in output.get("dependencies", {}).get("run", []):
+                errors.append(f"{path}: {static} must list {expected} in dependencies.run")
         if re.fullmatch(r"python-\d+\.\d+", name):
             version = name.removeprefix("python-")
-            selector = next((output for output in data.get("outputs", [])
+            selector = next((output for output in outputs
                              if output["name"] == name + "-default"), None)
             expected = "python3 = ${package.version}-${package.release}"
             provides = selector.get("dependencies", {}).get("provides", []) if selector else []
@@ -41,7 +53,6 @@ def check(root):
             continue
         module = name.removeprefix("python-")
         expected = "python-${matrix.python.version}-" + module
-        outputs = data.get("outputs", [])
         if not outputs or outputs[0]["name"] != expected:
             errors.append(f"{path}: main output must be {expected}")
         for output in outputs[1:]:

@@ -13,6 +13,59 @@ names = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(names)
 
 
+class StaticDependencies(unittest.TestCase):
+    pin = "libstdc++-16-devel = ${package.version}-${package.release}"
+
+    def check_outputs(self, outputs, directory="packages"):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / directory / "gcc-16/package.yaml"
+            path.parent.mkdir(parents=True)
+            path.write_text(yaml.safe_dump({
+                "package": {"name": "gcc-16"},
+                "outputs": outputs,
+            }))
+            return names.check(root)
+
+    def test_static_can_require_other_packages_alongside_matching_devel(self):
+        self.assertEqual(self.check_outputs([
+            {"name": "libstdc++-16-static", "dependencies": {"run": ["other-devel", self.pin]}},
+            {"name": "libstdc++-16-devel"},
+        ]), [])
+
+    def test_matching_devel_must_be_a_sibling(self):
+        errors = self.check_outputs([
+            {"name": "libstdc++-16-static", "dependencies": {"run": [self.pin]}},
+            {"name": "gcc-16-devel"},
+        ])
+        self.assertIn("libstdc++-16-devel", errors[0])
+
+    def test_each_static_output_needs_its_own_exact_runtime_dependency(self):
+        for dependencies in (
+            {},
+            {"provides": [self.pin]},
+            {"run": ["libstdc++-16-devel"]},
+            {"run": [self.pin.replace(" = ", " >= ")]},
+            {"run": [self.pin.replace("-16", "-15")]},
+            {"run": [self.pin.replace("-${package.release}", "")]},
+        ):
+            with self.subTest(dependencies=dependencies):
+                errors = self.check_outputs([
+                    {"name": "gcc-16-devel"},
+                    {"name": "gcc-16-static", "dependencies": {"run": [
+                        "gcc-16-devel = ${package.version}-${package.release}"
+                    ]}},
+                    {"name": "libstdc++-16-devel"},
+                    {"name": "libstdc++-16-static", "dependencies": dependencies},
+                ])
+                self.assertEqual(len(errors), 1)
+                self.assertIn("libstdc++-16-static", errors[0])
+                self.assertIn(self.pin, errors[0])
+
+    def test_bootstrap_recipes_are_excluded(self):
+        self.assertEqual(self.check_outputs([{"name": "gcc-16-static"}], "bootstrap/recipes"), [])
+
+
 class PackageNames(unittest.TestCase):
     def fixture(self, output="python-${matrix.python.version}-demo", versions=("3.13", "3.14"), streams=("3.13", "3.14")):
         temporary = tempfile.TemporaryDirectory()
