@@ -112,8 +112,7 @@ packages.
 ## Incremental builds
 
 Every package has a content hash over its tracked recipe, context, profiles,
-build scripts, the pinned rpmx revision, and its in-tree build dependencies
-transitively. `scripts/build-all.sh` records the hash in `out/.stamps/` and
+RPM production helpers, repository defaults and the pinned rpmx revision. `scripts/build-all.sh` records the hash in `out/.stamps/` and
 skips a package when the stamp matches and its RPMs are present.
 
 `package.lock.json` files are local build metadata while the build root
@@ -129,10 +128,6 @@ make build-affected  # only packages affected since BASE
 make build-all       # force a full rebuild
 ```
 
-The package cache key includes `.cache-generation`; bump that file to force
-every package through a rebuild. This is how the whole repository is moved to
-a new release-counter format without touching individual recipes.
-
 `scripts/eternal_build/planner/inputs.py` defines the rules shared by PR selection, package
 hashes and candidate reuse. Recipe and context changes affect their owner.
 Profiles, compiler policy, defaults, RPM production helpers and unknown scripts
@@ -140,29 +135,26 @@ affect every package. Scheduling, transport and publication changes leave RPM
 inputs unchanged. A builder revision alone selects the `eternal-release` canary
 on PRs and invalidates all package hashes and reusable candidates.
 
-CI uses the same hash as a cache key. The release matrix still covers every
-package so the published repository is complete, but unchanged packages are
-restored from cache without running `rpmx build`.
+## Local and hosted transactions
 
-## Local and CI run the same commands
+Use `./scripts/eternal-build --help` for the commands shared by local builds and
+GitHub Actions. The [transaction guide](docs/build-transactions.md#running-the-build-application)
+includes a native build example and explains how to resume a completed wave.
 
-There is no CI-only build logic. Every workflow step calls a script in
-`scripts/`:
-
-| Local | CI |
+| Task | Command |
 | --- | --- |
-| `make bootstrap` | `setup-rpmx` builds the pinned revision or unpacks the CI artifact |
-| `make check` | `_lint.yml` calls `scripts/lint-all.sh` + `pre-commit` |
-| `make build` / `build-affected` | `_build-packages.yml` calls `scripts/build-all.sh` |
-| `make repo` | `scripts/publish-repo.sh` |
-| — | `scripts/publish-bucket.sh` uploads `rolling` and `archive` |
+| Select recipes and resolve inputs | `eternal-build init` |
+| Inspect a saved decision | `eternal-build plan` or `eternal-build explain NAME` |
+| Run the transaction locally | `eternal-build execute` |
+| Recover verified work | `eternal-build resume` |
+| Check an accepted candidate | `eternal-build verify` |
+| Prepare the release directory | `eternal-build publish` |
 
-The plan comes from `scripts/list-packages.sh`, `scripts/affected.sh`,
-and `scripts/package-hash.sh`; the rpmx revision comes from `.rpmx-revision`.
-Local builds and CI use the same entry points. Their resolved repository inputs
-can differ while the rolling repository changes.
+PR workers record the RPMs each build consumes. The planner uses this evidence
+to decide which consumers to rebuild. Release CI promotes the accepted candidate
+and carries forward unchanged RPMs from the verified baseline.
 
-The only difference is secret delivery. CI writes `RPMX_SIGNING_KEY` and
+CI writes `RPMX_SIGNING_KEY` and
 `RPMX_PUBLIC_KEY` to temporary files, and reads the `PACKAGES_S3_*`
 credentials and variables needed by `scripts/publish-bucket.sh`; locally, pass
 the files and environment directly:

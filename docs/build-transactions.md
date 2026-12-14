@@ -43,7 +43,7 @@ paths can differ across machines. Locked packages, build and test roles,
 recipe identity and payload checksums must match. Binary workers still
 verify the embedded build receipt.
 
-After each wave, `build-transaction.py advance` verifies the artifacts and
+After each wave, `eternal-build advance` verifies the artifacts and
 compares each provider's current fingerprint with the version the consumer
 actually saw. This includes a provider that reverted to its published version.
 If the fingerprint differs, the planner schedules the consumer again. When a
@@ -126,17 +126,69 @@ runs installed tests in batches of four packages on each architecture. It export
 `release-candidate` artifact after every acceptance job succeeds. This artifact
 expires after 14 days. Intermediate artifacts expire after seven days.
 
-## Execution adapters
+## Running the build application
 
-`build-transaction.py`, `package-artifacts.py`, and `transaction-artifacts.py`
-contain the shared planning, build, validation, and export operations. Their
-state and artifact formats have no GitHub identifiers.
+Start with `./scripts/eternal-build --help`. The command loads the Python package
+in `scripts/eternal_build`. No daemon or database is required. Keep the whole
+transaction directory, including the baseline and readiness records, together
+with its corresponding artifact pool.
 
-`build-waves.py` is the local execution adapter. It runs a wave, advances the
-planner, and repeats. It accepts the final repository and exports a candidate.
+| Component | Responsibility |
+| --- | --- |
+| `domain` | Typed requests, transaction records and checkpoint invariants |
+| `planner` | Input selection, consumer impact, wave decisions and readiness |
+| `evidence` | RPM fingerprints, ELF interfaces and signed release evidence |
+| `services` | Transaction lifecycle, package workers, bootstrap and release preparation |
+| `adapters` | Files, RPM tools, repository assembly, local execution and GitHub transport |
 
-`actions-build.py` is the GitHub transport adapter. The workflows execute the
-same operations and resume from uploaded snapshots. A separate `context.json`
+For a local native build, start from a clean checkout with the pinned rpmx and
+the [native test prerequisites](../tests/fixtures/build-waves/README.md).
+Use a new working directory for each transaction.
+
+```sh
+build=./scripts/eternal-build
+base=https://packages.eternal.sturla.tech
+work=.work/local
+state=$work/transaction/state.json
+"$build" init --state "$state" --arch "$(uname -m)" --build-release "$(date -u +%s)" \
+  --base-url "$base" --published "$base/rolling" --packages '["eternal-release"]'
+"$build" plan --state "$state"
+"$build" execute --state "$state" --artifacts "$work/artifacts" --output "$work/candidate"
+"$build" verify --candidate "$work/candidate"
+```
+
+`init` resolves inputs and records the first decision. `plan` and `explain` only
+read saved decisions. `execute` runs workers, advances the transaction, seals
+the repository, runs acceptance and exports the candidate. An empty transaction
+exits without a candidate. `verify` checks an accepted candidate against the
+checkout. Release preparation with `publish` requires both architectures and
+writes a local directory. The separate bucket publisher performs the upload.
+
+Checkpoint reads reject duplicate JSON keys, incompatible schemas, inconsistent
+wave numbers, incomplete targets and invalid RPM inventories. Workers still
+verify the actual RPM checksums and receipts. The coordinator validates each
+checkpoint before replacing the file atomically. Use one coordinator per
+transaction. Atomic replacement protects readers from partial writes and does
+not arbitrate concurrent changes.
+
+Operations emit JSON events alongside human diagnostics on stderr. Filter for
+`event` to find starts, completions, failures and wave decisions. Timings use
+`duration_ms`. Transaction events carry the source commit and release counter
+in `transaction`, plus a separate `wave`. Command results stay on stdout.
+
+### Local checks
+
+From the repository root, run `mypy` with the versions of mypy and types-PyYAML
+in `.github/workflows/_lint.yml`, then `python3 -m unittest discover -s tests`.
+The default suite includes [offline planner replays](../tests/fixtures/planner/README.md).
+Run the [native RPM suite](../tests/fixtures/build-waves/README.md) separately
+on each target architecture.
+
+### Execution adapters
+
+The local executor calls worker services in process. Hosted jobs invoke the
+same operations through `worker`, `advance`, `seal` and `candidate`. The older
+Python command names remain compatibility wrappers. A separate `context.json`
 records the source ref, originating workflow run, and each completed wave's run.
 The adapter downloads the precise artifact generations the planner selected,
 checks archive hashes, and reports the aggregate commit status. It refuses to
@@ -148,7 +200,7 @@ the wave number, producing run, source and candidate pool agree. Pending
 recipes return to readiness checks. A moved published generation prevents
 automatic reuse. A new PR can reuse a settled snapshot whose tree exactly matches
 its merged main base. The adapter discovers that snapshot through the merged PR. A manual start can select a completed build with `reuse_run`.
-The shared `build-transaction.py reuse` operation verifies the old commit/tree,
+The shared `eternal-build resume` operation verifies the old commit/tree,
 baseline metadata, binary inventories and checksums. It compares tracked recipe,
 context, profile, defaults, compiler-policy, rpmx and execution-script inputs.
 Repository assembly and interface comparison code remain inputs; scheduling,
@@ -191,7 +243,7 @@ cannot dispatch workers. Fork PRs still run lint, commit and freshness checks.
 A maintainer can mirror an explicitly reviewed fork SHA into the main repository:
 
 ```console
-GITHUB_REPOSITORY=rsturla/eternal-os python3 scripts/actions-build.py import-pr \
+GITHUB_REPOSITORY=rsturla/eternal-os ./scripts/eternal-build github import-pr \
   --number 123 --sha <reviewed-40-character-head-sha>
 ```
 
@@ -205,7 +257,7 @@ The local adapter remains available for builds without GitHub dispatch.
 `release.yml` promotes the accepted candidate from the merged PR. It does not
 call the old parallel build matrix. Rebase merges change commit IDs, so the
 adapter compares Git trees and locates the original PR head's successful CI run.
-The shared `transaction-artifacts.py release` command verifies the candidate
+The shared `eternal-build publish` command verifies the candidate
 inventory, RPM checksums, source manifests and final acceptance repository on
 every production architecture. It rejects a different tree or rpmx revision.
 
@@ -295,7 +347,7 @@ compatible seed or an explicit bootstrap stage to break such a cycle.
 
 ### Clean bootstrap entry point
 
-After verifying the local ladder, run `python3 scripts/build-waves.py --empty-baseline --plan-only`
+After verifying the local ladder, run `./scripts/eternal-build bootstrap --plan-only`
 to resolve the first downstream wave. Omit `--plan-only` to build through the native pass.
 This mode uses the same bounded probes and decision partition as a rolling transaction.
 It starts from the captured seed and verified ladder outputs, exposes completed outputs
@@ -323,13 +375,15 @@ index. A mismatch stops planning. Legacy generations use conservative decisions.
 
 ### Inspect a saved plan
 
-Run `python3 scripts/build-transaction.py plan --state .work/transaction/state.json`
+Run `./scripts/eternal-build plan --state .work/transaction/state.json`
 to see the dispatch decision and provider views. The `dry-run` alias reads the same
 file without running rpmx, touching the repository or writing new state. Replace
 `plan` with `explain NAME` for one recipe. Follow a changed provider by passing its
 name to `explain`. For a stalled bootstrap, pass the corresponding `wave.json` as
 the state. For example, `explain rpm` shows available and missing capabilities,
 while `explain dnf5` reports whether it is waiting for `rpm-devel`.
+
+### Final linkage checks
 
 Before signing the manifest, the publisher checks the complete release RPM
 inventory, including retained and external packages. It rejects missing dynamic
