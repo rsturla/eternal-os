@@ -16,3 +16,34 @@ To regenerate before the artifacts expire, download the four ZIPs with the names
 above. Verify them with `(cd DIRECTORY && sha256sum -c PATH_TO_SHA256SUMS)` using the adjacent checksum file. With PyYAML installed, run `python3 tests/fixtures/planner/capture.py DIRECTORY` from the repository
 root. The late repair retains only the dnf5 edge and uses #96's reason wording.
 The old snapshot supplies evidence for the ordering rule, not a schema migration.
+
+## Partial clean bootstrap
+
+The x86_64 RHEL experiment ran locally on the t3/rhel-rebootstrap worktree
+at f350a9e with an uncommitted eternal-rhel manifest. The recording covers
+that experiment only. It does not model or validate the committed Fedora
+bootstrap policy. The five stages used 105 distinct seed RPMs and produced
+six RPMs in the final Go self-host stage.
+No seed RPMs, credentials or published Eternal generation are needed to replay it.
+
+Regenerate with PyYAML and the original local evidence using
+`python3 tests/fixtures/planner/capture_bootstrap.py WORK EXPERIMENT`.
+WORK is the experiment's bootstrap work directory containing rhel-build,
+downstream-plan and smoke. EXPERIMENT contains catalog.json and verified.log.
+The experimental bootstrap.yaml must be adjacent to WORK. Add `--check` to
+compare the recording with the source manifest, inventory, locks, plans,
+catalogue, rejection log and both copies of each scdoc RPM. Capture checks
+the rpmx pin from the recorded Git commit, so that commit must be available
+locally for regeneration. The original files are private local artifacts. The stale
+Make digest comes from the rejection log. The test checks receipt agreement
+only. It does not exercise cache refresh.
+
+Each stage records its permitted repositories observed in the locks, new
+seed count, named non-seed inputs and verified output checksums. Two separate
+downstream runs are preserved. The initial plan admitted 33 recipes and
+deferred 81. We retain output names and unsatisfied capabilities, omitting
+satisfied requirements. The smaller smoke run limited rpm's prerequisites
+to four capabilities. Its next repository contained the scdoc RPM from
+the previous wave, leaving cmake, gcc-c++ and python3 unresolved. This was
+a stall of the smoke run only. Replay supplies recorded outcomes in place
+of external repository assembly and rpmx resolution.
