@@ -56,6 +56,18 @@ class ProviderSelection(unittest.TestCase):
         for name in ('pinned', 'indirect'):
             self.assertEqual(self.candidates(name), [])
 
+    def test_new_runtime_alternative_does_not_migrate_pinned_builds(self):
+        for arch in tx.ARCHES:
+            self.state['baseline'][arch].append(dict(
+                source='pinned', name='pinned', requires=['openssl-libs'], provides=['pinned']))
+            self.state['builds']['openssl4']['targets'][arch]['rpms'].append(dict(
+                source='openssl4', name='openssl4-libs', provides=['openssl-libs']))
+        self.state['surfaces']['four']['openssl4-libs'] = {'provides': ['openssl-libs']}
+        self.assertEqual(tx.next_packages(self.state), {})
+        self.assertEqual(self.candidates('pinned'), [])
+        self.state['policy']['openssl4'] = ['pinned']
+        self.assertIn('pinned', tx.next_packages(self.state))
+
     def test_exclusions_and_empty_and_missing_locks(self):
         target = self.state['catalog']['generic']['targets'][self.arch]
         target['candidate_repository']['exclude'] = ['openssl4*']
