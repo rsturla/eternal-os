@@ -3,6 +3,8 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import sys
 import unittest
@@ -77,6 +79,73 @@ class Rebootstrap(unittest.TestCase):
                 with patch.object(bootstrap.subprocess, 'check_output', return_value=json.dumps(receipt | change)):
                     with self.assertRaises(ValueError):
                         bootstrap.verify(output, 'x86_64', allowed)
+
+    @unittest.skipUnless(shutil.which(bootstrap.RPMX), 'requires rpmx')
+    def test_native_seed_inventory(self):
+        if subprocess.run([bootstrap.RPMX, 'inputs', '--help'], capture_output=True).returncode:
+            self.skipTest('requires the pinned rpmx with native input support')
+        for arch in ('x86_64', 'aarch64'):
+            with self.subTest(arch=arch):
+                packages = bootstrap.seed_packages(bootstrap.bootstrap_plan(arch))
+                self.assertEqual(len(packages), len(set(packages)))
+                self.assertTrue({'make', 'diffutils', 'gmp-devel', 'golang-bin'} <= set(packages))
+                self.assertFalse({'patch', 'golang-1.26'} & set(packages))
+
+    @patch.object(bootstrap.subprocess, 'check_output')
+    def test_capture_sees_only_declared_parents(self, rpmx):
+        def cell(packages, outputs):
+            return json.dumps({'plan': {
+                'source_assembly': {'steps': [{'needs_packages': ['assemble'], 'needs_sysroot': ['sdk']}]},
+                'cells': [{
+                    'package': 'source-only', 'version': '2', 'release': '1',
+                    'packages': packages, 'sysroot': ['new-devel >= 1'],
+                    'pipeline': [{'needs_packages': ['generator'], 'needs_sysroot': ['headers']}],
+                    'build_tests': [
+                        {'packages': ['check'], 'skip': None, 'optional': False, 'pipeline': [
+                            {'needs_packages': ['check-tool'], 'needs_sysroot': ['target-only']},
+                            {'needs_packages': [], 'needs_sysroot': [], 'needs': ['fallback']}]},
+                        {'packages': ['unused'], 'optional': True},
+                        {'packages': ['skipped'], 'optional': False, 'skip': 'not supported'}],
+                    'outputs': outputs,
+                }]}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp) / 'profile.yaml'
+            profile.write_text('packages: {install: [shell]}')
+            recipe = Path(tmp) / 'recipe.yaml'
+            recipe.write_text('package: {epoch: 1}')
+            stage = dict(profile=str(profile), arch='aarch64', extra_tools=['tool'], fixed_point=[],
+                         extra_sysroot=[], inputs=[], recipes=[recipe], seed=False, replaces={})
+            consumer = dict(stage, name='consumer', inputs=['parent'])
+            plan = {'stages': [dict(stage, name='parent'), consumer]}
+            rpmx.return_value = cell(['self'], [{'name': 'self', 'provides': []}])
+            self.assertIn('self', bootstrap.seed_packages(plan))
+            parent = cell([], [{'name': 'lib', 'provides': ['api = 3']}])
+            child = cell(['lib', 'api', 'new-tool', 'source-only'], [])
+            rpmx.side_effect = [parent, child, parent, child, parent, child]
+            expected = ['shell', 'tool', 'assemble', 'sdk', 'new-devel', 'generator', 'headers',
+                        'check', 'check-tool', 'fallback']
+            self.assertEqual(bootstrap.seed_packages(plan), expected + ['new-tool', 'source-only'])
+            consumer['inputs'] = []
+            self.assertEqual(bootstrap.seed_packages(plan), expected + ['lib', 'api', 'new-tool', 'source-only'])
+            consumer['replaces'] = {'replacement': ['lib']}
+            with self.assertRaisesRegex(ValueError, 'unavailable seed'):
+                bootstrap.seed_packages(plan)
+
+            consumer['seed'] = True
+            rpmx.side_effect = [parent, child]
+            self.assertIn('lib', bootstrap.seed_packages(plan))
+
+    def test_parent_must_satisfy_the_requested_version(self):
+        try:
+            __import__('rpm')
+        except ImportError:
+            self.skipTest('requires python3-rpm')
+        offers = {'lib = 1:2-1', 'api = 1', 'unversioned'}
+        self.assertTrue(bootstrap.provided('lib >= 1:2', offers))
+        self.assertFalse(bootstrap.provided('lib > 1:2-1', offers))
+        self.assertFalse(bootstrap.provided('api >= 2', offers))
+        self.assertFalse(bootstrap.provided('unversioned = 1', offers))
 
     def test_seed_has_no_external_repositories(self):
         ladder = yaml.safe_load((bootstrap.BASE / 'bootstrap.yaml').read_text())

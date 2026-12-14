@@ -10,12 +10,21 @@ The `rhel-bootstrap` environment supplies `RHEL_ORG_ID` and
 the main branch. Use an activation key with access to RHEL 10 BaseOS,
 AppStream and CodeReady Builder for both architectures.
 
+Before registration, capture uses the pinned rpmx to plan the selected
+architecture offline. It combines each profile's install list, stage tools
+and requirements from source assembly, build roots, sysroots, pipelines
+and mandatory build tests that run on that architecture.
+Only declared parent stages can supply local RPMs. Capture uses the Python
+RPM bindings to check versioned requirements against their binary outputs
+and explicit capabilities. DNF resolves the remaining
+names and their dependencies. The stage builds still enforce versions.
+
 After a forced shutdown, check for stale registrations prefixed with `eternal-`.
 
 ## Run locally
 
 Use a clean checkout and the pinned rpmx. Install Podman, bubblewrap, curl,
-rpm2cpio, cpio, createrepo_c, Python 3.11 or newer and PyYAML.
+rpm2cpio, cpio, createrepo_c, Python 3.11 or newer, python3-rpm and PyYAML.
 Supply both credentials through the environment for the capture command only.
 
 ```sh
