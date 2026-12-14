@@ -233,6 +233,20 @@ def load_bundle(bundle):
     return data
 
 
+def verify_build_receipt(rpm, receipt, inputs):
+    """Compare the embedded build inputs with the source worker's locked roots."""
+    expected = set()
+    for role, root in [('build', inputs['root']), ('sysroot', inputs.get('sysroot'))]:
+        if root:
+            expected.update((role, package['checksum']) for packages in root['packages'].values()
+                            for package in packages)
+    if not receipt or not receipt.get('roots_complete') or not expected:
+        raise ValueError(f'{rpm}: missing complete build-root provenance')
+    actual = {(item['root'], item['checksum']) for item in receipt['inputs']}
+    if actual != expected:
+        raise ValueError(f'{rpm}: consumed RPMs differ from locked build inputs')
+
+
 def rebuild(args):
     data = load_bundle(args.bundle)
     recipe_hash = subprocess.check_output([str(ROOT / 'scripts/package-hash.sh'), data['package']], text=True).split()[1]
@@ -265,6 +279,11 @@ def rebuild(args):
     binaries = {rpm.name: digest(rpm) for rpm in sorted(output.glob('*.rpm'))}
     if not binaries:
         raise ValueError('rpmx produced no binary RPMs')
+    inputs = json.loads(record.read_text())['inputs']
+    for name in binaries:
+        rpm = output / name
+        receipt = json.loads(subprocess.check_output([args.rpmx, 'provenance', rpm], text=True))
+        verify_build_receipt(rpm, receipt, inputs)
     write_json(output / 'source-manifest.json', {
         'schema': 1, 'package': data['package'], 'arch': args.arch,
         'source_manifest': digest(args.bundle / 'manifest.json'), 'binaries': binaries,
