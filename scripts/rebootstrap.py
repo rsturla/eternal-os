@@ -94,7 +94,7 @@ def check_inputs(records, allowed):
     return {item['checksum'] for item in records}
 
 
-def verify(output, arch, allowed):
+def verify(output, arch, allowed, *, check_receipt=None):
     report = json.loads((output / 'run-report.json').read_text())
     if report['outcome'] != 'passed':
         raise ValueError(f'build failed in {output}')
@@ -113,6 +113,8 @@ def verify(output, arch, allowed):
         if receipt['schema'] != 1 or receipt['roots_complete'] is not True:
             raise ValueError(f'incomplete build roots for {name}')
         consumed.update(check_inputs(receipt['inputs'], allowed))
+        if check_receipt:
+            check_receipt(directory / name, receipt)
     return binaries, consumed
 
 
