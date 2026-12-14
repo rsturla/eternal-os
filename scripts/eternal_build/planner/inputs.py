@@ -14,6 +14,7 @@ CANARY = 'eternal-release'
 # Keep this explicit. A new helper under scripts/ is a production input until
 # reviewed. In particular, repository assembly and RPM fingerprinting count.
 PLANNING = {
+    'scripts/eternal-build', 'scripts/eternal_build/cli.py',
     'scripts/bootstrap-waves.py', 'scripts/rebootstrap.py', 'scripts/rhel-seed.sh',
     'scripts/affected.sh', 'scripts/build-transaction.py', 'scripts/actions-build.py',
     'scripts/build-waves.py', 'scripts/transaction-artifacts.py',

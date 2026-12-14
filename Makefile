@@ -55,10 +55,10 @@ endif
 
 .PHONY: bootstrap-next bootstrap-distribution
 bootstrap-next:
-	RPMX=$(RPMX) python3 scripts/bootstrap-waves.py --plan-only
+	RPMX=$(RPMX) ./scripts/eternal-build bootstrap --plan-only
 
 bootstrap-distribution:
-	RPMX=$(RPMX) python3 scripts/bootstrap-waves.py
+	RPMX=$(RPMX) ./scripts/eternal-build bootstrap
 
 bootstrap-clean:
 	podman unshare rm -rf bootstrap/.work 2>/dev/null || rm -rf bootstrap/.work

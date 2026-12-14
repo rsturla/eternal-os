@@ -39,9 +39,8 @@ class BootstrapWaves(unittest.TestCase):
                   patch.object(waves.ladder, 'seed_inventory', return_value={}),
                   patch.object(waves.platform, 'machine', return_value=arch),
                   patch.object(waves.transaction, 'catalog', return_value=catalog),
-                  patch.object(sys, 'argv', ['bootstrap-waves.py', '--plan-only']),
                   patch.object(waves, 'wave', return_value={'make'}) as wave):
-                waves.main()
+                waves.run_bootstrap(plan_only=True)
             self.assertEqual(wave.call_args.args[4], {'make'})
             self.assertEqual(set(wave.call_args.args[5]), {'make', 'patch'})
 
@@ -98,7 +97,7 @@ class BootstrapWaves(unittest.TestCase):
 
 class EmptyBaseline(unittest.TestCase):
     def test_standard_entry_point_drops_seed_before_native_pass(self):
-        from eternal_build.services import execution as driver
+        from eternal_build import cli
         arch = 'x86_64'
         catalog = {'consumer': {'targets': {arch: {'build_requires': []}}}}
         phases = []
@@ -115,7 +114,6 @@ class EmptyBaseline(unittest.TestCase):
                   patch.object(waves.platform, 'machine', return_value=arch),
                   patch.object(waves, 'initial_outputs', return_value=({}, ['seed'], set())),
                   patch.object(waves.transaction, 'catalog', return_value=catalog),
-                  patch.object(sys, 'argv', ['build-waves.py', '--empty-baseline']),
                   patch.object(waves, 'wave', side_effect=run)):
-                driver.main()
+                cli.main(['bootstrap'])
         self.assertEqual(phases, [('initial-0', ['seed'], {'consumer'}), ('native-0', [], {'consumer'})])

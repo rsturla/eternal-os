@@ -42,7 +42,7 @@ jobs:
         run: |
           args=(--bundle .work/bundle --inputs .work/inputs --arch "$TARGET_ARCH" --output out
             --transaction .work/bundle/transaction.json)
-          python3 ./scripts/package-artifacts.py rebuild "${args[@]}"
+          ./scripts/eternal-build worker rebuild "${args[@]}"
       - name: Upload candidates
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

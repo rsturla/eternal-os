@@ -7,7 +7,6 @@ import signal
 from pathlib import Path
 import subprocess
 
-import yaml
 
 
 def executable() -> str:
@@ -15,6 +14,7 @@ def executable() -> str:
 
 
 def snapshot_profile(recipe, repository, destination):
+    import yaml
     document = yaml.safe_load(recipe.read_text())
     path = (recipe.parent / document['build']['root']['profile']).resolve()
     profile = yaml.safe_load(path.read_text())

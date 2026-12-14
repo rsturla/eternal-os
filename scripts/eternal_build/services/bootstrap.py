@@ -1,6 +1,5 @@
 """Discover downstream recipes after the explicit bootstrap stages."""
 
-import argparse
 import copy
 import json
 import os
@@ -111,14 +110,11 @@ def wave(arch, directory, profile, targets, waiting, built, seed, cache, plan_on
     return set(completed)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--plan-only', action='store_true', help='resolve the first wave without building it')
-    args = parser.parse_args(argv)
+def run_bootstrap(*, plan_only: bool = False) -> None:
     arch = platform.machine()
     run = ladder.BASE / '.work/rhel-build' / arch
     built, seed, production = initial_outputs(run, arch)
-    work = ladder.BASE / '.work' / ('downstream-plan' if args.plan_only else 'downstream') / arch
+    work = ladder.BASE / '.work' / ('downstream-plan' if plan_only else 'downstream') / arch
     work.mkdir(parents=True)
     catalog = transaction.catalog([arch], root_packages=[])
     for phase, path in [('initial', ladder.BASE / 'profiles/rhel.profile.yaml'),
@@ -136,10 +132,10 @@ def main(argv=None):
         while waiting:
             directory = work / f'{phase}-{number}'
             ready = wave(arch, directory, profile, targets, waiting, built, seed,
-                         work / 'cache/cas', args.plan_only)
+                         work / 'cache/cas', plan_only)
             if not ready:
-                raise SystemExit(f'No progress. See {directory / "wave.json"}')
-            if args.plan_only:
+                raise ValueError(f'No progress. See {directory / "wave.json"}')
+            if plan_only:
                 return
             waiting -= ready
             number += 1

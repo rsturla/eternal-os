@@ -41,7 +41,7 @@ jobs:
           if [ -n "$PR_NUMBER" ]; then args+=(--pr-number "$PR_NUMBER"); fi
           if [ -n "$REUSE_RUN" ]; then args+=(--run "$REUSE_RUN");
           elif [ -n "$PREVIOUS_SHA" ]; then args+=(--previous-sha "$PREVIOUS_SHA"); fi
-          python3 ./scripts/actions-build.py restore "${args[@]}"
+          ./scripts/eternal-build github restore "${args[@]}"
       - name: Plan dependency closure
         id: plan
         env:
@@ -55,7 +55,7 @@ jobs:
           args=(--ref "$SOURCE_REF")
           if [ -n "$PR_NUMBER" ]; then args+=(--pr-number "$PR_NUMBER"); fi
           if [ "$RESTORED" = true ]; then
-            python3 ./scripts/build-transaction.py reuse --state .work/transaction/state.json \
+            ./scripts/eternal-build resume --state .work/transaction/state.json \
               --previous .work/previous/state.json --artifacts .work/candidates \
               --build-release "$(date -u +%s)"
             args+=(--previous-context .work/previous/context.json)
@@ -63,15 +63,15 @@ jobs:
             selection=(--json)
             if [ -n "$BASE_REF" ]; then selection+=(--base "$BASE_REF"); fi
             packages=$(./scripts/affected.sh "${selection[@]}")
-            python3 ./scripts/build-transaction.py init --state .work/transaction/state.json \
+            ./scripts/eternal-build init --state .work/transaction/state.json \
               --packages "$packages" --base-url "$PACKAGES_BASE_URL" \
               --published "$PACKAGES_BASE_URL/rolling" --build-release "$(date -u +%s)"
           fi
-          python3 ./scripts/actions-build.py init "${args[@]}"
+          ./scripts/eternal-build github init "${args[@]}"
           if [ "$RESTORED" = true ] && jq -e '.pending == []' .work/transaction/state.json >/dev/null; then
-            python3 ./scripts/build-transaction.py seal --state .work/transaction/state.json \
+            ./scripts/eternal-build seal --state .work/transaction/state.json \
               --artifacts .work/candidates --output .work/repository
-            python3 ./scripts/actions-build.py sources --artifacts .work/candidates
+            ./scripts/eternal-build github sources --artifacts .work/candidates
             mv .work/candidates .work/pool
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -105,7 +105,7 @@ jobs:
       - name: Dispatch first dependency wave
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ./scripts/actions-build.py dispatch
+        run: ./scripts/eternal-build github dispatch
 
   failure:
     name: Report transaction failure
@@ -120,4 +120,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 ./scripts/actions-build.py status --sha "$SOURCE_SHA" --result failure
+        run: ./scripts/eternal-build github status --sha "$SOURCE_SHA" --result failure
