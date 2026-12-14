@@ -116,6 +116,12 @@ class WaveTransport(unittest.TestCase):
                 packages = [package for cell in matrix if cell['arch'] == arch for package in cell['packages']]
                 self.assertEqual(sorted(packages), sorted(state['builds']))
 
+    def test_empty_transaction_reports_success_without_dispatch(self):
+        state = {'commit': SHA, 'pending': [], 'builds': {}}
+        with patch.object(ACTIONS, 'read', return_value=(state, {})), patch.object(ACTIONS, 'status') as status:
+            ACTIONS.dispatch(argparse.Namespace(transaction=None))
+        status.assert_called_once_with(SHA, 'success', 'No RPM changes')
+
     def test_branch_movement_cannot_dispatch_a_different_checkout(self):
         with tempfile.TemporaryDirectory() as temporary:
             transaction = self.snapshot(Path(temporary))
@@ -259,6 +265,23 @@ class CandidateSelection(unittest.TestCase):
                 patch.object(ACTIONS, 'api', side_effect=self.api), patch.object(ACTIONS, 'outputs') as outputs:
             ACTIONS.candidate(args)
         outputs.assert_called_once_with({'run': 13, 'source_sha': SHA, 'skip': False})
+
+    def test_empty_transaction_skips_publication_after_rebase(self):
+        args = self.args()
+        args.run = None
+
+        def api(path):
+            if '/artifacts?' in path:
+                return {'artifacts': []}
+            if path == f'commits/{SHA}/status':
+                return {'statuses': [{'context': 'RPM transaction', 'state': 'success',
+                                      'description': 'No RPM changes'}]}
+            return self.api(path)
+
+        with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'), \
+                patch.object(ACTIONS, 'api', side_effect=api), patch.object(ACTIONS, 'outputs') as outputs:
+            ACTIONS.candidate(args)
+        outputs.assert_called_once_with({'skip': True})
 
     def test_expired_wrong_tree_failed_and_other_workflow_runs_cannot_release(self):
         for error in ('expired', 'tree', 'failed', 'workflow', 'repository'):

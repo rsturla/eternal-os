@@ -123,9 +123,9 @@ builder=0
 while IFS= read -r -d '' path; do
   [[ -n $path ]] || continue
   case "$path" in
-    scripts/affected.sh)
-      # This file only decides which packages to select; changing it does not
-      # change package output. The commit and lint checks still run.
+    scripts/affected.sh | scripts/transaction-artifacts.py | scripts/publish-repo.sh | scripts/publish-bucket.sh)
+      # Selection, candidate verification and publication do not build RPMs.
+      # Keep scanning for recipe changes and treat unknown scripts as inputs.
       ;;
     profiles/* | scripts/* | rpmx-defaults.yaml)
       global=1
