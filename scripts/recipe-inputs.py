@@ -100,3 +100,17 @@ def verify_resolution(planned, prepared, arch):
 
     if normalized(planned) != normalized(prepared):
         raise ValueError(f'prepared inputs differ from readiness locks for {arch}')
+
+
+def verify_build_receipt(rpm, receipt, inputs):
+    """Compare the embedded build inputs with the source worker's locked roots."""
+    expected = set()
+    for role, root in [('build', inputs['root']), ('sysroot', inputs.get('sysroot'))]:
+        if root:
+            expected.update((role, package['checksum']) for packages in root['packages'].values()
+                            for package in packages)
+    if not receipt or not receipt.get('roots_complete') or not expected:
+        raise ValueError(f'{rpm}: missing complete build-root provenance')
+    actual = {(item['root'], item['checksum']) for item in receipt['inputs']}
+    if actual != expected:
+        raise ValueError(f'{rpm}: consumed RPMs differ from locked build inputs')

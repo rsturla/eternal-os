@@ -71,19 +71,27 @@ class BootstrapWaves(unittest.TestCase):
             built = {}
 
             def resolve(rpmx, recipe, arch, path, cache, evidence):
+                (evidence / 'inputs').mkdir()
+                (evidence / 'inputs' / f'{arch}.json').write_text(json.dumps({
+                    'target': arch, 'inputs': {'root': {'packages': {'build': [{'checksum': 'seed'}]}}}}))
                 text = path.read_text()
                 self.assertIn('file://', text)
                 self.assertNotIn('remote', text)
                 self.assertEqual('- patch' in text, recipe.parent.name == 'gzip')
                 self.assertEqual(built, {})
 
-            with (patch.object(waves, 'freeze', return_value={'seed'}),
+            def verify(output, arch, allowed, check_receipt):
+                # Both versions are in the snapshot. Only one is in the planned lock.
+                checksum = 'seed' if output.name == 'gzip' else 'stale'
+                check_receipt(output, {'roots_complete': True, 'inputs': [{'root': 'build', 'checksum': checksum}]})
+                return {'gzip.rpm': 'abc'}, set()
+
+            with (patch.object(waves, 'freeze', return_value={'seed', 'stale'}),
                   patch.object(waves, 'provides', return_value={'gcc'}),
                   patch.object(waves.transaction.recipe_inputs, 'resolve_profile', side_effect=resolve),
                   patch.object(waves.subprocess, 'run'),
-                  patch.object(waves.ladder, 'verify', side_effect=[({'gzip.rpm': 'abc'}, set()),
-                                                                    ValueError('bad receipt')])):
-                with self.assertRaisesRegex(ValueError, 'bad receipt'):
+                  patch.object(waves.ladder, 'verify', side_effect=verify)):
+                with self.assertRaisesRegex(ValueError, 'differ from locked build inputs'):
                     waves.wave('x86_64', root / 'wave', profile, targets, set(targets),
                                built, ['seed'], root / 'cache', False)
             self.assertEqual(built, {})

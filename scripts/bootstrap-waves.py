@@ -104,7 +104,14 @@ def wave(arch, directory, profile, targets, waiting, built, seed, cache, plan_on
         subprocess.run([ladder.RPMX, 'build', ROOT / 'packages' / name / 'package.yaml',
                         '--profile', directory / 'inputs' / name / 'profile.yaml', '--arch', arch, '--cache', cache,
                         '--output', output], check=True)
-        binaries, _ = ladder.verify(output, arch, allowed)
+        planned = json.loads((directory / 'inputs' / name / 'inputs' / f'{arch}.json').read_text())
+        if planned['target'] != arch:
+            raise ValueError(f'incorrect readiness target for {name}/{arch}')
+
+        def check_receipt(rpm, receipt):
+            transaction.recipe_inputs.verify_build_receipt(rpm, receipt, planned['inputs'])
+
+        binaries, _ = ladder.verify(output, arch, allowed, check_receipt=check_receipt)
         completed[name] = [output / arch / filename for filename in binaries]
     built.update(completed)
     return set(completed)
