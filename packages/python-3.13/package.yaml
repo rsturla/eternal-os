@@ -22,7 +22,7 @@ schema: 2
 package:
   name: python-3.13
   version: "3.13.18"
-  release: 5
+  release: 6
   summary: The Python programming language (version 3.13)
   description: |
     Python is an interpreted, interactive, object-oriented programming
@@ -55,7 +55,8 @@ build:
     - expat-devel
     - libffi-devel
     - ncurses-devel
-    - openssl-devel
+    # This CPython stream calls TLSv1_method, removed in OpenSSL 4.
+    - openssl3-devel
     - readline-devel
     - sqlite-devel
     - xz-devel
