@@ -6,7 +6,7 @@ schema: 2
 package:
   name: libffi
   version: "3.8.0"
-  release: 1
+  release: 2
   summary: Portable foreign function interface library
   description: |
     libffi provides a portable, high level programming interface to various calling conventions.
@@ -34,7 +34,8 @@ build:
   pipeline:
     - uses: autotools/configure
       with:
-        args: [--disable-static]
+        # AX_CC_MAXOPT otherwise tunes libffi for the build runner's CPU.
+        args: [--disable-static, --without-gcc-arch]
     - uses: make/build
     - uses: make/install
     - runs: |
