@@ -51,6 +51,25 @@ class BuildSelectionTest(unittest.TestCase):
         (self.root / 'packages/glibc-2.44/package.yaml').write_text('changed\n')
         self.assertEqual(self.selected(), ['glibc-2.44'])
 
+    def test_publication_changes_preserve_recipe_selection(self):
+        for name in ('transaction-artifacts.py', 'publish-repo.sh', 'publish-bucket.sh'):
+            with self.subTest(name=name):
+                script = self.root / 'scripts' / name
+                script.write_text('changed\n')
+                self.assertEqual(self.selected(), [])
+                script.unlink()
+        (self.root / 'scripts/transaction-artifacts.py').touch()
+        (self.root / 'packages/consumer/package.yaml').write_text('changed\n')
+        self.assertEqual(self.selected(), ['consumer'])
+
+    def test_build_and_unknown_scripts_still_select_every_package(self):
+        for name in ('package-artifacts.py', 'new-helper.sh'):
+            with self.subTest(name=name):
+                script = self.root / 'scripts' / name
+                script.touch()
+                self.assertEqual(self.selected(), ['consumer', 'eternal-release', 'glibc-2.44'])
+                script.unlink()
+
     def test_profile_change_selects_all_packages(self):
         (self.root / 'profiles/bootstrap.yaml').write_text('changed\n')
         self.assertEqual(self.selected(), ['consumer', 'eternal-release', 'glibc-2.44'])
