@@ -50,10 +50,15 @@ class BuildSelectionTest(unittest.TestCase):
         output = subprocess.check_output([self.root / 'scripts/package-hash.sh'], cwd=self.root, text=True)
         return dict(line.split() for line in output.splitlines())
 
-    def test_selection_hashes_and_reuse_share_one_policy(self):
-        spec = importlib.util.spec_from_file_location('inputs', ROOT / 'scripts/eternal_build/planner/inputs.py')
+    def policy(self):
+        path = self.root / 'scripts/eternal_build/planner/inputs.py'
+        spec = importlib.util.spec_from_file_location('inputs', path)
         policy = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(policy)
+        return policy
+
+    def test_selection_hashes_and_reuse_share_one_policy(self):
+        policy = self.policy()
         all_names = sorted(self.hashes())
         for path, selection, invalidated in [
                 ('scripts/eternal-build', [], []),
@@ -83,6 +88,20 @@ class BuildSelectionTest(unittest.TestCase):
                 for name in all_names:
                     self.assertEqual(policy.tree_inputs(self.root, 'HEAD^', name) !=
                                      policy.tree_inputs(self.root, 'HEAD', name), name in invalidated)
+
+    def test_checkpoint_changes_are_independent_of_recipe_selection(self):
+        policy = self.policy()
+        for path in ['profiles/bootstrap.yaml', 'scripts/package-hash.sh',
+                     'scripts/eternal_build/adapters/filtering.py', 'scripts/eternal_build/planner/impact.py']:
+            with self.subTest(path=path):
+                file = self.root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text('changed')
+                self.run_git('add', path)
+                self.assertEqual(self.selected(), [])
+                diff = self.run_git('diff', '--name-only', 'HEAD', '--', *policy.CHECKPOINT_INPUTS)
+                self.assertEqual(diff.stdout.strip(), path)
+                self.run_git('commit', '-qm', 'change')
 
     def test_move_mode_and_deletion_invalidate_the_owning_recipes(self):
         source = self.root / 'packages/consumer/tool'

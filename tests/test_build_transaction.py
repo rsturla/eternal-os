@@ -692,6 +692,20 @@ class TransactionReuse(unittest.TestCase):
             self.assertEqual(state['wave_start'], 4)
             self.assertNotIn('repositories', state)
 
+    def test_explicit_resume_rejects_changed_checkpoint_inputs_before_copying(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _, args = self.snapshot(Path(temporary))
+
+            def capture(*command):
+                if 'diff' in command:
+                    self.assertIn('profiles', command)
+                    return 'profiles/eternal.profile.yaml'
+                return self.capture(*command)
+
+            with patch.object(TX, 'capture', side_effect=capture), self.assertRaisesRegex(ValueError, 'checkpoint inputs changed'):
+                TX.reuse(args)
+            self.assertFalse(args.state.parent.exists())
+
     def test_interrupted_resume_can_retry_without_mixing_baselines(self):
         with tempfile.TemporaryDirectory() as temporary:
             before, args = self.snapshot(Path(temporary))
