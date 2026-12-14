@@ -650,6 +650,43 @@ class WaveReadiness(unittest.TestCase):
                 self.assertEqual(TX.select_wave(state, args, {'x', 'y', 'z'}), ['x', 'y', 'z'])
                 self.assertEqual(state['blocked'], {})
 
+    def test_probes_overlap_but_results_remain_in_plan_order(self):
+        barrier = threading.Barrier(2, timeout=5)
+        completed = threading.Event()
+
+        def resolve(package, arch):
+            barrier.wait()
+            if package == 'a':
+                self.assertTrue(completed.wait(5))
+            else:
+                completed.set()
+            return {'message': package}
+
+        results = TX.resolve_targets(['b', 'a'], ['x86_64'], resolve, workers=2)
+        self.assertEqual(list(results), [('a', 'x86_64'), ('b', 'x86_64')])
+        self.assertEqual(results['a', 'x86_64'], {'message': 'a'})
+        self.assertEqual(results, TX.resolve_targets(['a', 'b'], ['x86_64'],
+                                                   lambda name, arch: {'message': name}, workers=1))
+
+    def test_probe_errors_join_workers_and_reject_invalid_plans(self):
+        done = threading.Event()
+        barrier = threading.Barrier(2, timeout=5)
+
+        def resolve(name, arch):
+            barrier.wait()
+            if name == 'a':
+                raise RuntimeError('solver crashed')
+            done.set()
+
+        with self.assertRaisesRegex(RuntimeError, 'solver crashed'):
+            TX.resolve_targets(['a', 'b'], ['x86_64'], resolve)
+        self.assertTrue(done.is_set())
+        for workers in (0, 9):
+            with self.assertRaises(ValueError):
+                TX.resolve_targets(['a'], ['x86_64'], resolve, workers)
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            TX.resolve_targets(['a', 'a'], ['x86_64'], resolve)
+
     def test_decision_requires_exact_evidence_and_is_order_independent(self):
         state = fixture()
         before = copy.deepcopy(state)

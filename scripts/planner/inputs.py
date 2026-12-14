@@ -17,7 +17,7 @@ PLANNING = {
     'scripts/affected.sh', 'scripts/package-hash.sh', 'scripts/actions-build.py',
     'scripts/build-waves.py', 'scripts/transaction-artifacts.py',
     'scripts/publish-repo.sh', 'scripts/publish-bucket.sh',
-    'scripts/planner/graph.py', 'scripts/planner/model.py',
+    'scripts/planner/graph.py', 'scripts/planner/model.py', 'scripts/planner/readiness.py',
 }
 
 
