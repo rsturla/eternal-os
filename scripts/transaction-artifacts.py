@@ -66,6 +66,7 @@ def stage(args):
         'schema': 1, 'commit': state['commit'], 'hashes': published,
         'build_release': state['build_release'] + state['wave'],
         'consumed': load('build-transaction').published_inputs(state),
+        'locked': load('build-transaction').published_locks(state),
     })
 
 
@@ -158,6 +159,10 @@ def verify_candidate(directory, tree, source_sha=None):
         for arch in state['arches']:
             record = json.loads((bundle / arch / 'source-manifest.json').read_text())
             consumed = build['targets'][arch]['consumed']
+            target = build['targets'][arch]
+            if any(('locked' in target) != ('locked' in other) or target.get('locked') != other.get('locked')
+                   for other in (data['targets'][arch], record)):
+                raise ValueError('candidate locked RPMs differ from the source lock')
             if consumed != data['targets'][arch]['consumed'] or consumed != record['consumed']:
                 raise ValueError('candidate consumed inputs differ from the source lock')
             expected = {rpm['file']: rpm['sha256'] for rpm in build['targets'][arch]['rpms']}
@@ -168,6 +173,8 @@ def verify_candidate(directory, tree, source_sha=None):
                     or record.get('acceptance_repository') != state['repositories'][arch]):
                 raise ValueError('candidate acceptance or binary identity differs')
     publication = json.loads((packages / 'build-state.json').read_text())
+    if publication.get('locked', {}) != load('build-transaction').published_locks(state):
+        raise ValueError('published locks differ from the accepted transaction')
     if publication.get('consumed') != load('build-transaction').published_inputs(state):
         raise ValueError('published inputs differ from the accepted transaction')
     return state

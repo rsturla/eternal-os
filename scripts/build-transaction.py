@@ -28,7 +28,7 @@ from planner.inputs import tree_inputs
 from planner.readiness import bootstrap_wave, resolve_targets
 from planner.graph import (
     ARCHES, architectures, build_dependencies, decide_wave, dependencies, eligible_packages, next_packages,
-    planned_provides, previous_inputs, published_inputs, ready_packages,
+    planned_provides, previous_inputs, published_inputs, published_locks, ready_packages,
 )
 from planner.model import (
     BuildTarget, Package, Published, Target, Transaction,
@@ -266,6 +266,8 @@ def advance(args: argparse.Namespace) -> None:
                                  'provides': sorted({value for rpm in rpms for value in rpm['provides']}),
                                  'consumed': record['consumed'],
                                  'fingerprint': fingerprint(rpms, package in state['policy'])}
+                if 'locked' in record:
+                    targets[arch]['locked'] = record['locked']
             if view is None:
                 raise ValueError(f"{package} has no architecture build view")
             state['builds'][package] = {'wave': wave, 'view': view, 'targets': targets}

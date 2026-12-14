@@ -54,12 +54,18 @@ Interfaces = dict[str, dict[str, str]]
 Consumed = dict[str, dict[str, list[str]]]
 
 
+# Source provider -> binary names present in a verified input lock.
+Locked = dict[str, list[str]]
+LockHistory = dict[str, dict[str, Locked]]
+
+
 class Published(TypedDict):
     hashes: dict[str, str]
     schema: NotRequired[int]
     commit: NotRequired[str]
     build_release: NotRequired[int]
     consumed: NotRequired[Consumed]
+    locked: NotRequired[LockHistory]
 
 
 class BuildTarget(TypedDict):
@@ -67,6 +73,7 @@ class BuildTarget(TypedDict):
     requires: list[str]
     provides: list[str]
     consumed: list[str]
+    locked: NotRequired[Locked]
     fingerprint: str
 
 

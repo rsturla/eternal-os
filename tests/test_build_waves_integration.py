@@ -239,6 +239,7 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         self.assertEqual([item[0] for item in new['payload'] if item not in old['payload']], ['/usr/bin/wave-c'])
         published = json.loads((project / '.work/candidate/packages/build-state.json').read_text())
         self.assertIn('wave-c', published['consumed']['wave-d'][self.arch])
+        self.assertIn('wave-c', published['locked']['wave-d'][self.arch]['wave-c'])
 
     def test_four_waves_use_exact_previous_rpms_and_accept_the_final_repository(self):
         project = self.scenario('four-waves')

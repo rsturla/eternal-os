@@ -137,6 +137,21 @@ class ArtifactTest(unittest.TestCase):
         path.write_bytes(b'Eternal bash bytes')
         self.assertEqual(artifacts.consumed_providers(path, package, transaction, 'x86_64'), {'bash'})
 
+    def test_unmapped_eternal_input_keeps_known_edges_without_claiming_complete_lock(self):
+        transaction = {'catalog': {'bash': {'targets': {'x86_64': {'sources': ['bash']}}}}, 'builds': {}}
+        known = {'name': 'bash', 'srpm': 'bash-1-1.src.rpm', 'origin': {'repository': 'eternal'},
+                 'checksum': 'sha512:a'}
+        unknown = dict(known, name='other', srpm=None, checksum='sha512:b')
+        inputs = {'root': {'packages': {'build': [known]}},
+                  'tests': {'smoke': {'packages': {'test': [unknown]}}}}
+
+        def history():
+            return artifacts.input_history(self.root, {'sha512/a', 'sha512/b'}, inputs, transaction, 'x86_64')
+
+        self.assertEqual(history(), {'consumed': ['bash']})
+        unknown['origin'] = {'repository': 'seed'}
+        self.assertEqual(history(), {'consumed': ['bash'], 'locked': {'bash': ['bash']}})
+
     def test_source_worker_loads_repository_without_the_scheduler(self):
         script = (ROOT / 'scripts/package-artifacts.py').read_text()
         self.assertNotIn('build-transaction.py', script)

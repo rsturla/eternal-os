@@ -92,6 +92,29 @@ def consumed_providers(path, package, transaction, arch):
     return consumed
 
 
+def input_history(cache, paths, inputs, transaction, arch):
+    locked = {}
+    complete = True
+    roots = [inputs['root'], inputs.get('sysroot'), *(inputs.get('tests') or {}).values()]
+    for root in filter(None, roots):
+        for packages in root['packages'].values():
+            for package in packages:
+                relative = package['checksum'].replace(':', '/', 1)
+                if relative not in paths:
+                    raise ValueError(f'dependency missing from inventory: {relative}')
+                providers = consumed_providers(cache / relative, package, transaction, arch)
+                if package['origin'].get('repository') == 'eternal' and not providers:
+                    # An unassigned baseline RPM makes this an incomplete lock.
+                    # Keep known edges and use whole-provider comparisons.
+                    complete = False
+                for provider in providers:
+                    locked.setdefault(provider, set()).add(package['name'])
+    evidence = {'consumed': sorted(locked)}
+    if complete:
+        evidence['locked'] = {provider: sorted(names) for provider, names in locked.items()}
+    return evidence
+
+
 def prepare(args):
     import yaml
 
@@ -154,7 +177,6 @@ def prepare(args):
                 raise ValueError(f'missing readiness lock: {planned}')
             recipe_inputs.verify_resolution(json.loads(planned.read_text()), data, arch)
         paths = set()
-        consumed = set()
         shutil.copy2(record, bundle / 'inputs' / record.name)
         # rpmx owns the inventory across build, sysroot, toolchain and test roles.
         for checksum in data['payloads']:
@@ -166,21 +188,15 @@ def prepare(args):
                 raise ValueError(f'corrupt dependency: {relative}')
             paths.add(relative)
         if transaction:
-            roots = [data['inputs']['root'], data['inputs'].get('sysroot')]
-            roots.extend((data['inputs'].get('tests') or {}).values())
-            for root in filter(None, roots):
-                for packages in root['packages'].values():
-                    for package in packages:
-                        relative = package['checksum'].replace(':', '/', 1)
-                        if relative not in paths:
-                            raise ValueError(f'dependency missing from inventory: {relative}')
-                        consumed.update(consumed_providers(args.cache / relative, package, transaction, arch))
+            evidence = input_history(args.cache, paths, data['inputs'], transaction, arch)
+        else:
+            evidence = {'consumed': []}
         archive = inputs / f'{arch}.tar.gz'
         with tarfile.open(archive, 'w:gz') as tar:
             for relative in sorted(paths):
                 tar.add(args.cache / relative, arcname=relative, recursive=False)
         targets[arch] = {'file': archive.name, 'sha256': digest(archive),
-                         'inputs': digest(bundle / 'inputs' / record.name), 'consumed': sorted(consumed)}
+                         'inputs': digest(bundle / 'inputs' / record.name), **evidence}
     if not targets:
         raise ValueError('rpmx produced no target input records')
     if transaction and set(targets) != set(transaction['arches']):
@@ -294,6 +310,7 @@ def rebuild(args):
         'source_manifest': digest(args.bundle / 'manifest.json'), 'binaries': binaries,
         'acceptance': 'pending', 'view': data.get('view', {}),
         'consumed': target.get('consumed', []),
+        **({'locked': target['locked']} if 'locked' in target else {}),
     })
 
 

@@ -42,6 +42,35 @@ def built(state, name, fingerprint, view=None):
 
 
 class RebuildClosure(unittest.TestCase):
+    def test_binary_locks_survive_publication_and_are_replaced_per_target(self):
+        state = fixture()
+        state['published'] = {'consumed': {'y': {'x86_64': ['x']}},
+                              'locked': {'y': {'x86_64': {'x': ['x-devel']}}}}
+        self.assertEqual(TX.published_locks(state), state['published']['locked'])
+        for value in (None, {}, {'x': []}, {'x': ['x', 'x']}, {'x': 'x-devel'}):
+            state['published']['locked']['y']['x86_64'] = value
+            with self.assertRaisesRegex(ValueError, 'invalid locked RPMs'):
+                TX.published_locks(state)
+        built(state, 'y', 'new')
+        self.assertEqual(TX.published_locks(state), {})
+        state['builds']['y']['targets']['aarch64']['locked'] = {}
+        self.assertEqual(TX.published_locks(state), {'y': {'aarch64': {}}})
+
+    def test_export_checks_locked_names_against_provider_inventories(self):
+        state = fixture()
+        built(state, 'y', 'new')
+        target = state['builds']['y']['targets']['x86_64']
+        for provider in ('unknown', 'x'):
+            target.update(consumed=[provider], locked={provider: ['x-tool']})
+            with self.assertRaisesRegex(ValueError, 'locked RPMs'):
+                TX.published_locks(state)
+        state['baseline']['x86_64'] = [{'name': 'x-tool', 'source': 'x'}]
+        self.assertEqual(TX.published_locks(state)['y']['x86_64'], {'x': ['x-tool']})
+        state['baseline']['x86_64'] = []
+        built(state, 'x', 'new')
+        state['builds']['x']['targets']['x86_64']['rpms'] = [{'name': 'x-tool'}]
+        self.assertEqual(TX.published_locks(state)['y']['x86_64'], {'x': ['x-tool']})
+
     def test_archive_metadata_does_not_rebuild_consumers_but_contents_and_order_do(self):
         def archive(entries, timestamp, owner):
             data = b'!<arch>\n'
