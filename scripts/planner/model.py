@@ -5,6 +5,7 @@ commit and tree IDs. These types neither validate nor rewrite persisted state.
 """
 
 from dataclasses import dataclass
+from .elf import Object
 from typing import NotRequired, TypedDict
 
 
@@ -19,6 +20,8 @@ class Provider(Output):
 
 
 class Surface(TypedDict):
+    objects: NotRequired[dict[str, Object]]
+    layout: NotRequired[str]
     arch: str
     provides: list[str]
     contract: str
@@ -29,6 +32,7 @@ class Surface(TypedDict):
 
 
 class Candidate(Provider):
+    objects: NotRequired[dict[str, Object]]
     exports: NotRequired[dict[str, str]]
     arch: str
     evr: list[str]

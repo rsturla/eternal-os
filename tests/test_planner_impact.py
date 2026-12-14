@@ -140,3 +140,46 @@ class SelectionTests(unittest.TestCase):
             self.assertIn('explicit build input', self.change([old], [new])[0])
         del self.consumer['locked']
         self.assertTrue(self.change([old], [new]))
+
+
+class DirectionalCompatibility(unittest.TestCase):
+    def test_versioned_symbol_removal_selects_its_user_only(self):
+        from planner.repository import elf_report
+        from planner.elf import parse
+        from planner.impact import affected_inputs
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / 'api.map'
+            script.write_text('API_1 { global: *; };')
+            library = root / 'libx.so.1'
+            path = '/usr/lib64/libx.so.1'
+
+            def compile_object(output, text, *flags):
+                subprocess.run(['cc', '-x', 'c', '-o', output, '-', *flags], check=True, input=text, text=True)
+                return parse(elf_report(output))
+
+            def provider(*names):
+                obj = compile_object(library, ''.join(f'int {name}(void) {{ return 1; }}' for name in names),
+                                     '-shared', '-fPIC', '-Wl,-soname,libx.so.1', f'-Wl,--version-script={script}')
+                record = rpm('x', path, str(names), library_interface(library))
+                record['objects'] = {path: obj}
+                return surfaces([record])
+
+            old = provider('foo', 'bar')
+            users = {name: compile_object(root / name,
+                     f'extern int {name}(void); int main(void) {{ return {name}(); }}',
+                     '-L', root, '-l:libx.so.1') for name in ('foo', 'bar')}
+            added = provider('foo', 'bar', 'extra')
+            removed = provider('bar')
+
+            def changes(new, objects):
+                return affected_inputs(old, new, {'x'}, {'x'}, objects)
+
+            for name, user in users.items():
+                self.assertIn(name + '@API_1', user['imports'])
+                self.assertFalse(changes(added, {name: user}))
+                self.assertEqual(bool(changes(removed, {name: user})), name == 'foo')
+            self.assertTrue(changes(removed, None))
+            self.assertTrue(changes(removed, {'bar': dict(users['bar'], dynamic=True)}))
+            self.assertTrue(changes(removed, {'bar': dict(users['bar'], needed=[])}))
+            self.assertFalse(changes(added, None))

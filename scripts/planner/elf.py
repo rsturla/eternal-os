@@ -1,0 +1,76 @@
+"""Directional ELF compatibility using GNU readelf in the C locale."""
+
+import re
+from typing import TypedDict
+
+
+class Object(TypedDict):
+    target: list[str]
+    soname: str
+    needed: list[str]
+    exports: dict[str, str]
+    imports: list[str]
+    dynamic: bool
+
+
+def parse(report: str) -> Object | None:
+    sonames = re.findall(r'\(SONAME\).*?\[([^\]]+)\]', report)
+    counts = re.findall(r"Symbol table '.dynsym' contains (\d+) entries:", report)
+    header = re.findall(r'^\s*(Class|Data|Machine|Flags):[ \t]*(.+)$', report, re.MULTILINE)
+    if len(sonames) > 1 or len(counts) != 1 or len(header) != 4 or len(dict(header)) != 4:
+        return None
+    imports, exports = set(), {}
+    dynamic = False
+    rows = 0
+    for line in report.splitlines():
+        fields = line.split()
+        if not fields or not re.fullmatch(r'\d+:', fields[0]):
+            continue
+        if fields[0] != f'{rows}:' or len(fields) < 7:
+            return None
+        rows += 1
+        _, _, size, kind, binding, visibility, section, *names = fields
+        if binding == 'LOCAL' or visibility in ('HIDDEN', 'INTERNAL'):
+            continue
+        if not names or len(names) > 2 or (len(names) == 2 and not re.fullmatch(r'\(\d+\)', names[1])):
+            return None
+        name = names[0]
+        if section == 'UND':
+            imports.add(name)
+            dynamic |= name.partition('@')[0] in ('dlopen', 'dlmopen', 'dlsym', 'dlvsym')
+            continue
+        # A default definition satisfies both unversioned and versioned imports.
+        signature = ' '.join([kind, binding, visibility, '' if kind in ('FUNC', 'IFUNC') else size])
+        for key in ([name.split('@@')[0], name.replace('@@', '@')] if '@@' in name else [name]):
+            if key in exports:
+                return None
+            exports[key] = signature
+    if not rows or rows != int(counts[0]):
+        return None
+    return Object(target=[v for _, v in sorted(header)], soname=next(iter(sonames), ''),
+                  needed=sorted(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', report)),
+                  exports=exports, imports=sorted(imports), dynamic=dynamic)
+
+
+def losses(old: Object, new: Object) -> set[str] | None:
+    """None requires conservative handling. An empty set proves no export loss."""
+    if not old['soname'] or old['soname'] != new['soname'] or old['target'] != new['target']:
+        return None
+    return {key for key, signature in old['exports'].items() if new['exports'].get(key) != signature}
+
+
+def affected(old: Object, new: Object, consumers: dict[str, Object] | None) -> bool:
+    lost = losses(old, new)
+    if lost is None or (lost and not consumers):
+        return True
+    if not lost:
+        return False
+    assert consumers
+    # Include weak references and possible indirect bindings. A copy relocation
+    # may put a reference in the executable's defined symbol table.
+    direct = False
+    for obj in consumers.values():
+        if obj['dynamic'] or lost.intersection(obj['imports']) or lost.intersection(obj['exports']):
+            return True
+        direct |= old['soname'] in obj['needed'] and old['target'] == obj['target']
+    return not direct
