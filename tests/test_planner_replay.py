@@ -25,7 +25,7 @@ def replay(state, waiting, results):
     def resolve(rpmx, recipe, arch, repository, cache, output, release):
         name = recipe.parent.name
         evidence = args.state.parent / 'readiness' / f'wave-{state["wave"]}' / name / arch
-        snapshot = view.call_args.args[0].output.resolve().as_uri()
+        snapshot = view.return_value.resolve().as_uri()
         expected = (TX.RPMX, ROOT / 'packages' / name / 'package.yaml', snapshot, args.cache,
                     evidence, state['build_release'] + state['wave'])
         actual = (rpmx, recipe, repository, cache, output, release)
@@ -33,7 +33,7 @@ def replay(state, waiting, results):
             raise AssertionError(f'{name}/{arch} resolver arguments: {actual!r} != {expected!r}')
         return remaining.pop((name, arch))
 
-    with tempfile.TemporaryDirectory() as temporary, patch.object(TX, 'view') as view, \
+    with tempfile.TemporaryDirectory() as temporary, patch.object(TX, 'frozen_view', return_value=Path('/snapshot')) as view, \
             patch.object(TX.recipe_inputs, 'resolve', side_effect=resolve), patch('sys.stderr'):
         args = argparse.Namespace(state=Path(temporary) / 'state.json', cache=Path(temporary) / 'cache')
         ready = TX.select_wave(state, args, waiting)

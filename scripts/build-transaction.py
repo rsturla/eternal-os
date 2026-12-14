@@ -403,6 +403,50 @@ def baseline_interface(state: Transaction, package: str, arch: str, directory: P
     return fingerprint(records, package in state['policy'])
 
 
+def snapshot_key(state: Transaction) -> str:
+    """Bind rpmx's repository URL to immutable input bytes, even at the same EVR."""
+    identity = {
+        'tree': state['tree'],
+        'release': state['build_release'] + state['wave'],
+        'arches': list(architectures(state)),
+        'recipes': {name: entry['hash'] for name, entry in state['catalog'].items()},
+        'baseline': state['baseline'],
+        'candidates': {name: {arch: {rpm['file']: rpm['sha256'] for rpm in target['rpms']}
+                              for arch, target in build['targets'].items()}
+                       for name, build in state['builds'].items()},
+    }
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def frozen_view(state: Transaction, path: Path, artifacts: Path, cache: Path) -> Path:
+    """Publish a complete local snapshot atomically for readiness and shared SRPMs."""
+    root = cache.resolve().parent / 'transactions'
+    root.mkdir(parents=True, exist_ok=True)
+    directory = root / snapshot_key(state)
+    repository = directory / 'repository'
+    if not directory.exists():
+        with tempfile.TemporaryDirectory(dir=root) as temporary:
+            staged = Path(temporary) / 'snapshot'
+            output = staged / 'repository'
+            view(argparse.Namespace(state=path, artifacts=artifacts, output=output), state=state)
+            manifest = {str(file.relative_to(output)): digest(file)
+                        for file in sorted(output.rglob('*')) if file.is_file()}
+            write(staged / 'files.json', manifest)
+            try:
+                staged.rename(directory)
+                return repository
+            except OSError:
+                if not directory.is_dir():
+                    raise
+    # A concurrent producer can win the rename. Never consume an incomplete
+    # snapshot, even if rpmx already has a lock for its URL.
+    expected = json.loads((directory / 'files.json').read_text())
+    if not expected or expected != {str(file.relative_to(repository)): digest(file)
+                                    for file in repository.rglob('*') if file.is_file()}:
+        raise ValueError('frozen repository contents changed')
+    return repository
+
+
 def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
     """Try the frozen snapshot first. Order repairs to avoid repeated work."""
     eligible = eligible_packages(state, waiting)
@@ -411,23 +455,21 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
         return []
     artifacts = getattr(args, 'artifacts', Path('.work/candidates'))
     cache = getattr(args, 'cache', Path(os.environ.get('RPMX_CACHE', Path.home() / '.cache/rpmx/cas')))
-    with tempfile.TemporaryDirectory(prefix='eternal-readiness-') as temporary:
-        repository = Path(temporary) / 'repository'
-        view(argparse.Namespace(state=args.state, artifacts=artifacts, output=repository), state=state)
-        snapshot = repository.resolve().as_uri()
-        release = state['build_release'] + state['wave']
-        directory = args.state.parent / 'readiness' / f'wave-{state["wave"]}'
+    repository = frozen_view(state, args.state, artifacts, cache)
+    snapshot = repository.resolve().as_uri()
+    release = state['build_release'] + state['wave']
+    directory = args.state.parent / 'readiness' / f'wave-{state["wave"]}'
 
-        def probe(package: str, arch: str):
-            evidence = directory / package / arch
-            if evidence.exists():
-                shutil.rmtree(evidence)
-            print(f'Checking inputs for {package}/{arch}', file=sys.stderr, flush=True)
-            return recipe_inputs.resolve(RPMX, ROOT / 'packages' / package / 'package.yaml',
-                                         arch, snapshot, cache, evidence, release)
+    def probe(package: str, arch: str):
+        evidence = directory / package / arch
+        if evidence.exists():
+            shutil.rmtree(evidence)
+        print(f'Checking inputs for {package}/{arch}', file=sys.stderr, flush=True)
+        return recipe_inputs.resolve(RPMX, ROOT / 'packages' / package / 'package.yaml',
+                                     arch, snapshot, cache, evidence, release)
 
-        workers = int(os.environ.get('ETERNAL_RESOLVE_WORKERS', '8'))
-        results = resolve_targets(eligible, architectures(state), probe, workers)
+    workers = int(os.environ.get('ETERNAL_RESOLVE_WORKERS', '8'))
+    results = resolve_targets(eligible, architectures(state), probe, workers)
     ready, state['blocked'] = decide_wave(state, eligible, results)
     if not ready:
         details = json.dumps(state['blocked'], sort_keys=True, indent=2)
