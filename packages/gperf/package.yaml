@@ -1,0 +1,70 @@
+schema: 2
+
+package:
+  name: gperf
+  version: "3.3"
+  release: 1
+  summary: Perfect hash function generator
+  license: GPL-3.0-or-later
+  upstream: https://www.gnu.org/software/gperf/
+
+sources:
+  # Savannah rejects the shallow fetch used by rpmx. The Git build also
+  # needs a separate gnulib checkout during bootstrap.
+  - name: gperf-3.3.tar.gz
+    kind: archive
+    digest: sha512:246b75b8ce7d77d6a8725cd15f1cf2e68da404812573af1d5bf32dbe6ad4228f48757baefc77bcb1f5597c2397043c04d31d8a04ab507bfa7a80f85e1ab6045f
+    locators:
+      - kind: https
+        url: https://ftp.gnu.org/gnu/gperf/gperf-3.3.tar.gz
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, pkgconf, gcc-c++]
+  pipeline:
+    - uses: autotools/configure
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+        rm -f "$STAGE/usr/share/info/dir"
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [gperf, gperf-doc]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, grep]
+      argv: [make, check]
+
+outputs:
+  - name: gperf
+    files:
+      license: [/usr/share/licenses/gperf/**]
+    tests:
+      - name: generate-lookup
+        packages: [gcc, glibc-devel]
+        script: |
+          printf 'alpha\nbeta\n' | gperf -L ANSI-C -I > /tmp/lookup.c
+          cat >> /tmp/lookup.c <<'EOF'
+          int main(void) {
+              return !in_word_set("alpha", 5) || in_word_set("gamma", 5) != 0;
+          }
+          EOF
+          gcc /tmp/lookup.c -o /tmp/lookup
+          /tmp/lookup
+
+  - name: gperf-doc
+    files:
+      include: ['@doc', '@man', '@info', /usr/share/licenses/gperf-doc/**]
+      license: [/usr/share/licenses/gperf-doc/**]
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
