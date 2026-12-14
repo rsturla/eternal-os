@@ -30,18 +30,18 @@ build:
   - bash
   - coreutils
   - python3.14
-  - python3-build
-  - python3-setuptools
-  - python3-wheel
-  - python3-pip
+  - python-3.14-build
+  - python-3.14-setuptools
+  - python-3.14-wheel
+  - python-3.14-pip
   pipeline:
   - uses: python/build-wheel
     with:
-      build-package: python3-build
+      build-package: python-3.14-build
       python: /usr/bin/python3.14
   - uses: python/install-wheel
     with:
-      pip-package: python3-pip
+      pip-package: python-3.14-pip
       python: /usr/bin/python3.14
   - uses: license/copy
     with:
