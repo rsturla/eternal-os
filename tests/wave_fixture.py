@@ -7,6 +7,8 @@ import re
 import shutil
 import subprocess
 
+BASELINE_RELEASE = 100
+
 
 def digest(path, algorithm='sha256'):
     with path.open('rb') as stream:
@@ -43,7 +45,7 @@ def tools(project, resolve, arch, rpmx, empty, directory):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(path, target)
     failure = resolve(rpmx, project / 'packages/wave-a/package.yaml',
-                      arch, (empty / 'rolling').as_uri(), cas, output, 100)
+                      arch, (empty / 'rolling').as_uri(), cas, output, BASELINE_RELEASE)
     if failure is not None:
         raise RuntimeError(f'cannot resolve native fixture tools: {failure}')
     record = json.loads((output / 'inputs' / f'{arch}.json').read_text())
@@ -61,3 +63,58 @@ def tools(project, resolve, arch, rpmx, empty, directory):
         shutil.copyfile(cas / path, saved / path)
     print(f'Native tool mirror: {len(payloads)} verified RPMs', flush=True)
     return destination
+
+
+def identity(project, arch, rpmx, packages):
+    # The generated tree includes scripts, the rpmx pin, recipes, fixture
+    # sources and both profiles (including the resolved toolset digest).
+    tree = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=project, text=True).strip()
+    return {'tree': tree, 'arch': arch, 'rpmx': digest(Path(shutil.which(rpmx))),
+            'release': BASELINE_RELEASE, 'packages': list(packages)}
+
+
+def inventory(root):
+    files = {}
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError('invalid fixture cache')
+    for item in root.rglob('*'):
+        if item.is_symlink() or not (item.is_dir() or item.is_file()):
+            raise ValueError('unexpected fixture cache entry')
+        if item.is_file():
+            files[item.relative_to(root).as_posix()] = digest(item)
+    return files
+
+
+def restore(directory, work, key, load_state):
+    """Ignore incomplete or damaged cache entries. The planner rechecks every RPM."""
+    source = directory / 'work'
+    try:
+        manifest = json.loads((directory / 'manifest.json').read_bytes())
+        if not isinstance(manifest, dict) or manifest.get('inputs') != key:
+            return False
+        if manifest.get('files') != inventory(source):
+            return False
+        state = load_state(source / 'transaction/state.json')
+        if state['tree'] != key['tree'] or state['arches'] != [key['arch']] or state['pending']:
+            return False
+        if state['build_release'] != key['release'] or sorted(state['builds']) != sorted(key['packages']):
+            return False
+        if any(state['builds'][name]['wave'] != wave for wave, name in enumerate(key['packages'])):
+            return False
+    except (KeyError, TypeError, OSError, ValueError):
+        return False
+    shutil.copytree(source, work)
+    return True
+
+
+def save(directory, work, key):
+    """Retain settled evidence and outputs, omitting the per-wave input archives."""
+    if directory.exists():
+        shutil.rmtree(directory)
+    output = directory / 'work'
+    shutil.copytree(work / 'transaction', output / 'transaction')
+    for item in (work / 'artifacts').iterdir():
+        if item.name.startswith(('source-w', 'binary-w')):
+            shutil.copytree(item, output / 'artifacts' / item.name)
+    manifest = {'inputs': key, 'files': inventory(output)}
+    (directory / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True))

@@ -53,3 +53,54 @@ class ToolMirror(unittest.TestCase):
 
         fixture.tools(self.root, resolve, 'arch', 'rpmx', self.root, cache)
         self.assertEqual(list(saved.iterdir()), [saved / self.key])
+
+
+class BaselineCache(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.work = root / 'work'
+        self.seed = root / 'seed'
+        self.destination = root / 'restored'
+        self.key = dict(arch='x86_64', tree='tree', rpmx='tool', release=100, packages=['a'])
+        (self.work / 'transaction').mkdir(parents=True)
+        (self.work / 'transaction/state.json').write_text(json.dumps(
+            dict(arches=['x86_64'], tree='tree', pending=[], build_release=100, builds={'a': {'wave': 0}})))
+        for name in ('prepared-w0', 'binary-w0', 'source-w0'):
+            directory = self.work / 'artifacts' / name
+            directory.mkdir(parents=True)
+            (directory / 'data').write_bytes(b'content')
+        fixture.save(self.seed, self.work, self.key)
+
+    def restore(self, key):
+        return fixture.restore(self.seed, self.destination, key, lambda path: json.loads(path.read_bytes()))
+
+    def test_inconsistent_state_misses_even_with_a_matching_file_inventory(self):
+        path = self.work / 'transaction/state.json'
+        state = json.loads(path.read_bytes())
+        for change in ({'build_release': 99}, {'builds': {}}, {'builds': {'a': {'wave': 1}}}):
+            with self.subTest(change=change):
+                path.write_text(json.dumps(dict(state, **change)))
+                fixture.save(self.seed, self.work, self.key)
+                self.assertFalse(self.restore(self.key))
+                self.assertFalse(self.destination.exists())
+        with self.subTest('invalid state'):
+            def invalid(path):
+                raise ValueError('incomplete build targets')
+            self.assertFalse(fixture.restore(self.seed, self.destination, self.key, invalid))
+
+    def test_preserve_evidence_without_build_root_archives(self):
+        self.assertTrue(self.restore(self.key))
+        self.assertEqual(sorted(p.name for p in (self.destination / 'artifacts').iterdir()),
+                         ['binary-w0', 'source-w0'])
+
+    def test_changed_inputs_and_partial_or_corrupt_output_are_misses(self):
+        for name in self.key:
+            self.assertFalse(self.restore(dict(self.key, **{name: 'changed'})))
+        data = self.seed / 'work/artifacts/binary-w0/data'
+        data.write_bytes(b'bad')
+        self.assertFalse(self.restore(self.key))
+        data.unlink()
+        self.assertFalse(self.restore(self.key))
+        data.symlink_to(self.work / 'artifacts/binary-w0/data')
+        self.assertFalse(self.restore(self.key))
+        self.assertFalse(self.destination.exists())
