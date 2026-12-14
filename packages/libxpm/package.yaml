@@ -1,0 +1,128 @@
+schema: 2
+
+package:
+  name: libxpm
+  version: "3.5.20"
+  release: 1
+  summary: X Pixmap library and validator
+  license: MIT
+  upstream: https://gitlab.freedesktop.org/xorg/lib/libxpm
+
+sources:
+  # Upstream tag libXpm-3.5.20
+  - name: libXpm-3.5.20
+    kind: git
+    digest: sha512:44e8ff7411fdf95e77603d1e95399c45392baaa383084b4e4348cec04a8be94f13428bf2fff3c5d224900cfded3c8948af542002c75ebef6d1afee63fa9e45ac
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/lib/libxpm.git
+        commit: 34f15baa50a14e1bb8e33ed42d8f252a06446fd8
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gettext, pkgconf-devel, autoconf, automake, m4, libtool, perl, gcc, make, bash, coreutils, pkgconf, xorg-macros-devel]
+  sysroot: [xorgproto-devel, libx11-devel, libxt-devel, libxext-devel]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        # Keep the viewer in the command package, outside the library closure.
+        # Plain XPM decoding remains enabled without gzip/pipe support.
+        args: [--disable-static, --disable-open-zfile]
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+    - uses: license/copy
+      with:
+        files: [COPYING, COPYRIGHT]
+        outputs: [libxpm, libxpm-libs, libxpm-devel, libxpm-doc]
+    - uses: strip
+
+outputs:
+  - name: libxpm
+    summary: X Pixmap validator
+    files:
+      include: [/usr/bin/*, /usr/share/licenses/libxpm/**]
+      license: [/usr/share/licenses/libxpm/**]
+    dependencies:
+      run:
+        - libxpm-libs = ${package.version}-${package.release}
+    tests:
+      - name: validate
+        packages: [coreutils]
+        script: |
+          cat > /tmp/test.xpm <<'EOF'
+          /* XPM */
+          static char *test[] = {
+          "2 1 2 1",
+          "a c #FF0000",
+          "b c #0000FF",
+          "ab"
+          };
+          EOF
+          cxpm /tmp/test.xpm
+          test -x /usr/bin/sxpm
+
+  - name: libxpm-libs
+    summary: X Pixmap runtime library
+    files:
+      include: [/usr/lib*/libXpm.so.*, /usr/share/licenses/libxpm-libs/**]
+      license: [/usr/share/licenses/libxpm-libs/**]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libXpm.so.4")'
+
+  - name: libxpm-devel
+    summary: X Pixmap library development files
+    files:
+      include: ['@dev', /usr/share/licenses/libxpm-devel/**]
+      license: [/usr/share/licenses/libxpm-devel/**]
+    dependencies:
+      run:
+        - libxpm-libs = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.xpm <<'EOF'
+          /* XPM */
+          static char *test[] = {
+          "2 1 2 1",
+          "a c #FF0000",
+          "b c #0000FF",
+          "ab"
+          };
+          EOF
+          cat > /tmp/test.c <<'EOF'
+          #include <X11/xpm.h>
+          int main(void) {
+              if (XpmLibraryVersion() != XpmIncludeVersion) return 1;
+              XpmImage image = {0};
+              if (XpmReadFileToXpmImage("/tmp/test.xpm", &image, NULL) != XpmSuccess)
+                  return 2;
+              int valid = image.width == 2 && image.height == 1 && image.ncolors == 2
+                  && image.data[0] != image.data[1];
+              XpmFreeXpmImage(&image);
+              return !valid;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs xpm) -o /tmp/test
+          /tmp/test
+
+  - name: libxpm-doc
+    summary: X Pixmap library documentation
+    files:
+      include: ['@man', '@doc', /usr/share/licenses/libxpm-doc/**]
+      license: [/usr/share/licenses/libxpm-doc/**]
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
