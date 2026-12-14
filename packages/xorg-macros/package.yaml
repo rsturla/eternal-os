@@ -1,0 +1,52 @@
+schema: 2
+
+package:
+  name: xorg-macros
+  version: "1.20.2"
+  release: 1
+  summary: X.Org shared Autotools macros
+  license: MIT
+  upstream: https://gitlab.freedesktop.org/xorg/util/macros
+
+sources:
+  # Upstream tag util-macros-1.20.2
+  - name: xorg-macros-1.20.2
+    kind: git
+    digest: sha512:9678be90e6427bd29b5abdd730b02b64ac8d770e3b342fe227d14be158593f3a474ff04a43621852d4245e9588451472b0bdc581dc38e0e2e2846b46bf81d452
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/util/macros.git
+        commit: a9d71e3fd8e6758b70be31c586921bbbcd2a8449
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [autoconf, automake, m4, libtool, perl, make, bash, coreutils, pkgconf]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [xorg-macros-devel]
+
+outputs:
+  - name: xorg-macros-devel
+    summary: X.Org shared Autotools macros
+    arch: noarch
+    files:
+      include: ['@pkgconfig', /usr/share/aclocal/**, /usr/share/licenses/xorg-macros-devel/COPYING]
+      license: [/usr/share/licenses/xorg-macros-devel/COPYING]
+    tests:
+      - name: pkg-config
+        packages: [pkgconf]
+        script: |
+          test "$(pkg-config --modversion xorg-macros)" = "1.20.2"
+          test -f "$(pkg-config --variable=datadir xorg-macros)/aclocal/xorg-macros.m4"
