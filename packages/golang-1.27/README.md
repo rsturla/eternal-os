@@ -2,11 +2,9 @@
 
 This stream builds from the upstream source archive with Eternal `golang-1.26`.
 The build resolves `GOROOT_BOOTSTRAP` through `go-1.26`, without a default selector.
-The Fedora-seeded variant remains in `bootstrap/recipes/golang-1.27/`.
-`bootstrap/bootstrap.yaml` builds that seed before the production recipes.
-Production installed tests check co-installation with the other Eternal stream.
-The bootstrap variants retain the Fedora co-installation test. This keeps
-Fedora Go out of the production build and test dependencies.
+The ladder builds `bootstrap/recipes/golang-1.26/` with the seed compiler.
+Both production streams use that Eternal Go 1.26 build. Production installed
+tests check co-installation with the other Eternal stream.
 
 The implementation owns `go-1.27`, `gofmt-1.27` and its private tree at
 `/usr/lib64/golang-1.27`. The optional `golang-1.27-default` output owns
