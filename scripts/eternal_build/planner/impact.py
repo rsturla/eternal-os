@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 import hashlib
+from importlib import import_module
 import json
 import re
 
@@ -82,28 +83,46 @@ def remember(state: Transaction, provider: str, records: list[Candidate]) -> str
     return key
 
 
-def contract_changed(old: Surface, new: Surface, constraints: set[str] | None) -> bool:
+Clause = tuple[str, str, str]
+
+
+def satisfies(requirement: Clause, offers: set[Clause]) -> bool:
+    """Let librpm compare a versioned requirement with concrete capabilities."""
+    name, flags, version = requirement
+    if not version or '-' in version:
+        # Fingerprints omit the local release. Never guess about release pins.
+        return False
+    try:
+        rpm = import_module('rpm')
+    except ImportError:
+        return False
+    required = rpm.ds((name, int(flags), version), rpm.RPMTAG_REQUIRENAME)
+    return any(required.Compare(rpm.ds((cap, int(bits), evr), rpm.RPMTAG_PROVIDENAME))
+               for cap, bits, evr in offers if cap == name and evr)
+
+
+def contract_changed(old: Surface, new: Surface, constraints: set[Clause] | None) -> bool:
     if old['contract'] == new['contract'] and old['provides'] == new['provides']:
         return False
     if ('clauses' not in old or 'clauses' not in new
             or not set(old['provides']).issubset(new['provides'])):
         return True
-    # Keep dependency changes conservative. An added capability cannot
-    # invalidate an existing requirement. A new version of an existing
-    # capability matters only to consumers that constrain its version.
-    def clauses(surface: Surface, kind: str) -> set[tuple[str, ...]]:
-        return {tuple(row[1:]) for row in surface['clauses'] if row[0] == kind}
 
-    if clauses(old, 'REQUIRE') != clauses(new, 'REQUIRE'):
-        return True
-    removed = clauses(old, 'PROVIDE') - clauses(new, 'PROVIDE')
-    return any(constraints is None or name in constraints for name, *_ in removed)
+    def offers(surface: Surface) -> set[Clause]:
+        return {(name, flags, version) for kind, name, flags, version in surface['clauses']
+                if kind == 'PROVIDE'}
+
+    current = offers(new)
+    changed = {name for name, _, _ in offers(old) - current}
+    if constraints is None:
+        return bool(changed)
+    return any(not satisfies(req, current) for req in constraints if req[0] in changed)
 
 
 def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
                     locked: set[str], runtime: set[str],
                     consumers: dict[str, Object] | None = None,
-                    constraints: set[str] | None = None) -> set[str]:
+                    constraints: set[Clause] | None = None) -> set[str]:
     """Classify changes for this consumer. A source can ship several unrelated RPMs."""
     changes = set()
     for name in before.keys() | after.keys() | locked:
