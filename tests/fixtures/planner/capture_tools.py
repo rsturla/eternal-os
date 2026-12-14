@@ -3,7 +3,6 @@
 from collections import defaultdict
 import json
 from pathlib import Path
-import runpy
 import sys
 import tempfile
 from zipfile import ZipFile
@@ -16,7 +15,7 @@ from eternal_build.planner.impact import surfaces
 from eternal_build.adapters.repository import inspect_rpm
 
 PROVIDERS = ['binutils', 'libffi', 'perl-5.44', 'python-3.15']
-input_history = runpy.run_path(str(ROOT / 'scripts/package-artifacts.py'))['input_history']
+from eternal_build.services.artifacts import input_history
 
 
 def locks(archive, state):

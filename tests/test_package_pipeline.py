@@ -2,13 +2,13 @@
 
 import argparse
 import hashlib
-import importlib.util
 import io
 import json
 from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -16,14 +16,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'scripts' / f'{name}.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-artifacts = load('package-artifacts')
+sys.path.insert(0, str(ROOT / 'scripts'))
+from eternal_build.services import artifacts
 
 
 class ArtifactTest(unittest.TestCase):
@@ -78,7 +72,7 @@ class ArtifactTest(unittest.TestCase):
         sleep.assert_not_called()
 
     def test_pool_keeps_only_latest_canonical_bytes_and_rejects_tampering(self):
-        pool = load('transaction-artifacts')
+        from eternal_build.services import publication as pool
         directory = self.root / 'artifacts/binary-w2-example-x86_64/example/x86_64'
         directory.mkdir(parents=True)
         rpm = directory / 'example.rpm'
@@ -153,7 +147,7 @@ class ArtifactTest(unittest.TestCase):
         self.assertEqual(history(), {'consumed': ['bash'], 'locked': {'bash': ['bash']}})
 
     def test_source_worker_loads_repository_without_the_scheduler(self):
-        script = (ROOT / 'scripts/package-artifacts.py').read_text()
+        script = (ROOT / 'scripts/eternal_build/services/artifacts.py').read_text()
         self.assertNotIn('build-transaction.py', script)
         self.assertIn('from eternal_build.adapters.repository import frozen_view', script)
 

@@ -2,7 +2,9 @@
 
 import argparse
 import hashlib
-import importlib.util
+import importlib
+import sys
+from unittest.mock import patch
 import json
 import os
 from pathlib import Path
@@ -20,10 +22,14 @@ PACKAGES = ['wave-a', 'wave-b', 'wave-c', 'wave-d']
 
 
 def load(project, name):
-    spec = importlib.util.spec_from_file_location(name, project / 'scripts' / (name + '.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # Each fixture has its own checkout, recipe catalog and production inputs.
+    modules = {'build-waves': 'execution', 'build-transaction': 'transaction',
+               'transaction-artifacts': 'publication'}
+    with patch.dict(sys.modules), patch.object(sys, 'path', [str(project / 'scripts'), *sys.path]):
+        for key in list(sys.modules):
+            if key == 'eternal_build' or key.startswith('eternal_build.'):
+                del sys.modules[key]
+        return importlib.import_module('eternal_build.services.' + modules[name])
 
 
 def command(project, *arguments, success=True):

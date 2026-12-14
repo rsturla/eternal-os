@@ -1,10 +1,10 @@
 """Check the RHEL bootstrap trust boundary without subscription access."""
 
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -12,9 +12,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('rebootstrap', ROOT / 'scripts/rebootstrap.py')
-bootstrap = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(bootstrap)
+sys.path.insert(0, str(ROOT / 'scripts'))
+from eternal_build.services import ladder as bootstrap
 
 
 class Rebootstrap(unittest.TestCase):

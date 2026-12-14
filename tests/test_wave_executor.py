@@ -1,16 +1,15 @@
 """The coordinator must reject failed or incomplete execution adapters."""
 
 import argparse
-import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('waves', ROOT / 'scripts/build-waves.py')
-WAVES = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(WAVES)
+sys.path.insert(0, str(ROOT / 'scripts'))
+from eternal_build.services import execution as WAVES
 
 
 class WaveExecutor(unittest.TestCase):

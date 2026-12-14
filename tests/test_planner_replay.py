@@ -2,10 +2,10 @@
 
 import argparse
 from copy import deepcopy
-import importlib.util
 from itertools import product
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -13,9 +13,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures/planner'
-SPEC = importlib.util.spec_from_file_location('transaction', ROOT / 'scripts/build-transaction.py')
-TX = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(TX)
+sys.path.insert(0, str(ROOT / 'scripts'))
+from eternal_build.services import transaction as TX
 
 
 def replay(state, waiting, results):
@@ -93,9 +92,8 @@ class BootstrapReplay(unittest.TestCase):
         self.arch = self.data['arch']
 
         self.stages = {stage['name']: stage for stage in self.data['stages']}
-        spec = importlib.util.spec_from_file_location('artifacts', ROOT / 'scripts/package-artifacts.py')
-        self.artifacts = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.artifacts)
+        from eternal_build.services import artifacts
+        self.artifacts = artifacts
 
     def test_recorded_bootstrap_provenance(self):
         # These revisions identify the historical experiment even after rpmx advances.

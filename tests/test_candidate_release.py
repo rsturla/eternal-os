@@ -1,25 +1,19 @@
 """Exercise the accepted-candidate interface without a GitHub or signing credential."""
 
 import argparse
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'scripts' / f'{name}.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-EXPORT = load('transaction-artifacts')
-ARTIFACTS = load('package-artifacts')
+sys.path.insert(0, str(ROOT / 'scripts'))
+from eternal_build.services import publication as EXPORT
+from eternal_build.services import artifacts as ARTIFACTS
 SHA = 'a' * 40
 TREE = 'b' * 40
 ARCHES = ('x86_64', 'aarch64')

@@ -5,20 +5,19 @@ import copy
 import errno
 import hashlib
 import http.server
-import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import tempfile
 import threading
+import sys
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('transaction', ROOT / 'scripts/build-transaction.py')
-TX = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(TX)
+sys.path.insert(0, str(ROOT / 'scripts'))
+from eternal_build.services import transaction as TX
 
 
 def fixture():
@@ -928,7 +927,7 @@ class OfflineReport(unittest.TestCase):
             before = path.read_bytes()
 
             def run(*args):
-                return json.loads(subprocess.check_output([sys.executable, TX.__file__, *args, '--state', path], cwd=tmp))
+                return json.loads(subprocess.check_output([sys.executable, ROOT / 'scripts/build-transaction.py', *args, '--state', path], cwd=tmp))
 
             plans = run('plan')['packages']
             self.assertEqual(plans, run('dry-run')['packages'])

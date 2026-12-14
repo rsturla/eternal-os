@@ -1,6 +1,5 @@
 """Exercise bootstrap readiness without a network, credentials or RPM builds."""
 
-import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -9,10 +8,8 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('waves', ROOT / 'scripts/bootstrap-waves.py')
-waves = importlib.util.module_from_spec(SPEC)
-with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
-    SPEC.loader.exec_module(waves)
+sys.path.insert(0, str(ROOT / 'scripts'))
+from eternal_build.services import bootstrap as waves
 
 
 class BootstrapWaves(unittest.TestCase):
@@ -101,9 +98,7 @@ class BootstrapWaves(unittest.TestCase):
 
 class EmptyBaseline(unittest.TestCase):
     def test_standard_entry_point_drops_seed_before_native_pass(self):
-        spec = importlib.util.spec_from_file_location('driver', ROOT / 'scripts/build-waves.py')
-        driver = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(driver)
+        from eternal_build.services import execution as driver
         arch = 'x86_64'
         catalog = {'consumer': {'targets': {arch: {'build_requires': []}}}}
         phases = []
@@ -120,9 +115,7 @@ class EmptyBaseline(unittest.TestCase):
                   patch.object(waves.platform, 'machine', return_value=arch),
                   patch.object(waves, 'initial_outputs', return_value=({}, ['seed'], set())),
                   patch.object(waves.transaction, 'catalog', return_value=catalog),
-                  patch.object(driver, 'load', return_value=waves) as load,
                   patch.object(sys, 'argv', ['build-waves.py', '--empty-baseline']),
                   patch.object(waves, 'wave', side_effect=run)):
                 driver.main()
-                load.assert_called_once_with('bootstrap-waves')
         self.assertEqual(phases, [('initial-0', ['seed'], {'consumer'}), ('native-0', [], {'consumer'})])
