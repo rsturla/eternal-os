@@ -15,6 +15,11 @@ import unittest
 
 import yaml
 
+if __package__:
+    from . import wave_fixture
+else:
+    import wave_fixture
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'tests/fixtures/build-waves'
 PACKAGES = ['wave-a', 'wave-b', 'wave-c', 'wave-d']
@@ -69,8 +74,13 @@ class BuildWavesIntegration(unittest.TestCase):
         cls.empty = cls.root / 'empty'
         (cls.empty / 'pool').mkdir(parents=True)
         (cls.empty / 'rolling' / cls.arch).mkdir(parents=True)
+        cls.tools = os.environ.get('RPM_WAVE_TOOLS')
+        cls.storage = Path(os.environ.get('RPM_WAVE_CACHE', cls.root / 'fixture-cache')).resolve() / cls.arch
+        probe = cls.project('tools')
+        command(probe, 'createrepo_c', '--outputdir', cls.empty / 'rolling' / cls.arch, cls.empty / 'pool')
+        cls.tools = wave_fixture.tools(probe, load(probe, 'build-transaction').recipe_inputs.resolve,
+                                       cls.arch, cls.rpmx, cls.empty, cls.storage)
         project = cls.project('baseline')
-        command(project, 'createrepo_c', '--outputdir', cls.empty / 'rolling' / cls.arch, cls.empty / 'pool')
         cls.initialise(project, cls.empty, PACKAGES, release=100)
         waves = load(project, 'build-waves')
         planner = load(project, 'build-transaction')
@@ -104,7 +114,7 @@ class BuildWavesIntegration(unittest.TestCase):
         (project / 'rebuild-requirements.yaml').write_text('schema: 1\nrequirements: []\n')
         profile = yaml.safe_load((FIXTURE / 'profile.yaml').read_text())
         profile['archs'] = [cls.arch]
-        if mirror := os.environ.get('RPM_WAVE_TOOLS'):
+        if mirror := cls.tools:
             profile['repositories'][1]['baseurl'] = Path(mirror).resolve().as_uri() + '/$basearch'
         (project / 'profiles').mkdir()
         for filename in ('bootstrap.profile.yaml', 'eternal.profile.yaml'):
