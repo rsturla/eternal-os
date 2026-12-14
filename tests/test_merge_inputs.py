@@ -72,8 +72,9 @@ class MergeInputs(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 github.freshness(args)
             outputs.assert_called_once()
-            with patch.dict(os.environ, GITHUB_REF_NAME='gh-readonly-queue/main/pr-42-abc'):
-                pull['base']['sha'] = 'main'
+            base = self.git('rev-parse', 'main')
+            with patch.dict(os.environ, GITHUB_REF_NAME=f'gh-readonly-queue/main/pr-42-{base}'):
+                pull['base']['sha'] = self.git('rev-parse', 'main^')
                 with self.assertRaises(subprocess.CalledProcessError):
                     github.status('a' * 40, 'success', 'accepted', 'https://example.org')
                 api.assert_called_with('pulls/42')
@@ -83,6 +84,23 @@ class MergeInputs(unittest.TestCase):
             pull['base']['ref'] = 'other'
             with self.assertRaisesRegex(ValueError, 'targeting main'):
                 github.freshness(args)
+
+    def test_queue_ci_title_ignores_previous_package_merge(self):
+        self.git('switch', '-qc', 'ci')
+        self.change('scripts/new-check')
+        self.git('switch', '-q', 'main')
+        old = self.git('rev-parse', 'HEAD')
+        self.change('packages/brotli/package.yaml')
+        base = self.git('rev-parse', 'HEAD')
+        self.git('merge', '-q', '--no-edit', 'ci')
+        pull = {'title': 'ci: improve checks', 'base': {'sha': old}}
+        with (chdir(self.root), patch.dict(os.environ, GITHUB_REF_NAME=f'gh-readonly-queue/main/pr-42-{base}'),
+              patch.object(github, 'api', return_value=pull) as api):
+            github.status(self.git('rev-parse', 'HEAD'), 'success', 'accepted', 'https://example.org')
+            self.assertTrue(api.call_args.args[0].startswith('statuses/'))
+            os.environ['GITHUB_REF_NAME'] = 'gh-readonly-queue/main/pr-42-invalid'
+            with self.assertRaisesRegex(ValueError, 'invalid merge group'):
+                github.status('a' * 40, 'success', 'accepted', 'https://example.org')
 
     def test_same_package_needs_rebase_even_when_files_do_not_conflict(self):
         self.change('packages/a/files/README.md')
