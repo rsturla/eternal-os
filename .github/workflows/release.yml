@@ -6,6 +6,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
+      full_publication:
+        description: Stage the entire repository from readable rolling indexes and RPMs.
+        type: boolean
+        default: false
       candidate_run:
         description: Successful CI run with the accepted candidate. Empty discovers the merged PR.
         type: string
@@ -80,13 +84,15 @@ jobs:
             chmod 0644 "$RUNNER_TEMP/signing/rpmx.asc.pub"
           fi
 
-      - name: Prepare signed release without rebuilding
+      - name: Prepare accepted release without rebuilding
         if: steps.candidate.outputs.skip != 'true'
         env:
           SOURCE_SHA: ${{ steps.candidate.outputs.source_sha }}
+          FULL_PUBLICATION: ${{ inputs.full_publication }}
         run: |
           args=(--candidate .work/candidate --output out --source-sha "$SOURCE_SHA"
             --base-url "$PACKAGES_BASE_URL")
+          if [ "$FULL_PUBLICATION" != true ]; then args+=(--incremental); fi
           if [ -f "$RUNNER_TEMP/signing/rpmx.asc" ]; then
             args+=(--signing-key "$RUNNER_TEMP/signing/rpmx.asc")
           fi

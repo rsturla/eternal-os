@@ -138,6 +138,45 @@ accepted CI run as `candidate_run` in the Release workflow. Coordinate manual
 publication with CI so only one writer updates the bucket. Preserve signed
 manifests and their referenced evidence objects for rollback.
 
+## Incremental publication
+
+The Release workflow runs `scripts/eternal-build publish --incremental` for
+an existing rolling repository. It checks the accepted candidate and fetches
+the three rolling indexes and their checksummed metadata. It compares retained
+binary packages with the accepted baseline. Existing RPM identities in a retry
+still require a download to compare immutable headers and preserve original
+signatures.
+
+The release directory contains the candidate RPMs and a `.rolling` directory
+of previous metadata. Keep them together. Only use this directory with
+`scripts/publish-bucket.sh` against the original bucket. It is incomplete as
+a standalone mirror.
+
+The publisher adds the candidate to the archive. It removes all replaced
+source families from the previous rolling metadata and merges the candidate.
+It checks that every resulting package has the expected checksum and rolling
+location, and that the archive contains the same bytes. Before uploading,
+it checks the rolling and archive indexes against the bucket and lists
+both channels to confirm that every retained RPM exists. A mismatch stops
+publication. Keep a single writer per bucket. The rolling build manifest is
+uploaded last.
+
+When signing is enabled the publisher verifies the previous indexes and
+manifest with the release key, checks the signed evidence against the full
+binary inventory, inspects the new RPMs and rechecks ELF linkage across the
+combined inventory. The first signed generation uses full staging. Unsigned
+releases use the existing queue acceptance checks and publish no signed
+evidence.
+
+Select `full_publication` on a manual Release run to regenerate metadata
+from readable rolling indexes and retained RPMs. There is no archive fallback.
+Only signed releases generate evidence. Signing preserves immutable retained
+RPMs, including previously unsigned ones. This option does not rotate keys.
+The equivalent local command omits `--incremental`. If a prior
+publication stopped partway through an index update, inspect the bucket and
+the release logs before retrying. A change to an unrelated package requires
+a fresh accepted candidate.
+
 ## Recovering history from the #99 release
 
 The [independent audit](../tests/fixtures/planner/README.md#receipt-recovery)
