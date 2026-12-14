@@ -35,7 +35,7 @@ sources:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [cmake, make, gcc, gcc-c++, bash, coreutils, pkgconf, python3, scdoc]
   sysroot:
     - bzip2-devel

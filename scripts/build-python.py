@@ -107,7 +107,7 @@ def main():
         str(root / "scripts/package-hash.sh"), *order
     ).splitlines())
     hashes = bootstrap_hashes(order, hashes)
-    profile_path = (args.profile or root / "profiles/bootstrap-python.profile.yaml").resolve()
+    profile_path = (args.profile or root / "profiles/native.profile.yaml").resolve()
     profile = yaml.safe_load(profile_path.read_text())
     variant = hashlib.sha256(json.dumps([
         build_args, str(profile_path), profile,
@@ -177,7 +177,7 @@ def main():
                             available.add(capability)
             subprocess.run([rpmx, "repo", "--rpms", str(local), "--output", str(local)], check=True)
             if not any(r["id"] == "python-local" for r in profile["repositories"]):
-                profile["repositories"].insert(0, {"id": "python-local", "baseurl": local.as_uri()})
+                profile["repositories"].insert(0, {"id": "python-local", "priority": 1, "baseurl": local.as_uri()})
 
 
 if __name__ == "__main__":

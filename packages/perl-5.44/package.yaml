@@ -52,7 +52,7 @@ sources:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   # The Compress::Raw modules read these while they build, not while they
   # configure, so they have to be in the environment of every build step.
   environment:

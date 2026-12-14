@@ -25,7 +25,7 @@ sources:
     strip-components: 1
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages:
   - gcc
   - meson

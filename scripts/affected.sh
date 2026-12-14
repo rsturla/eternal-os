@@ -136,7 +136,7 @@ while IFS= read -r -d '' path; do
       builder=1
       ;;
     packages/openssf-compiler-options/*)
-      # Every C/C++ build installs this package through the bootstrap profile.
+      # Every C/C++ build installs this package through the native profile.
       global=1
       break
       ;;

@@ -32,7 +32,7 @@ sources:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [gcc, make, bash, coreutils]
   environment:
     FORCE_UNSAFE_CONFIGURE: "1"

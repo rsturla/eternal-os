@@ -36,7 +36,7 @@ patches:
 
 build:
   root:
-    profile: ../../profiles/bootstrap.profile.yaml
+    profile: ../../profiles/native.profile.yaml
   packages: [golang-1.26, gcc, bash, coreutils, findutils, sed, grep, diffutils, binutils]
   sysroot: [glibc-devel]
   environment:
