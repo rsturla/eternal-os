@@ -1,5 +1,6 @@
 """Real RPMs and roots. Opt in with RUN_RPM_INTEGRATION=1; no build mocks."""
 
+import fcntl
 import hashlib
 import importlib
 import sys
@@ -76,26 +77,39 @@ class BuildWavesIntegration(unittest.TestCase):
         (cls.empty / 'rolling' / cls.arch).mkdir(parents=True)
         cls.tools = os.environ.get('RPM_WAVE_TOOLS')
         cls.storage = Path(os.environ.get('RPM_WAVE_CACHE', cls.root / 'fixture-cache')).resolve() / cls.arch
+        # A second local invocation must not replace the live tool mirror.
+        cls.storage.mkdir(parents=True, exist_ok=True)
+        lock = cls.enterClassContext((cls.storage / 'fixture.lock').open('a'))
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         probe = cls.project('tools')
         command(probe, 'createrepo_c', '--outputdir', cls.empty / 'rolling' / cls.arch, cls.empty / 'pool')
         cls.tools = wave_fixture.tools(probe, load(probe, 'build-transaction').recipe_inputs.resolve,
                                        cls.arch, cls.rpmx, cls.empty, cls.storage)
         project = cls.project('baseline')
-        cls.initialise(project, cls.empty, PACKAGES, release=100)
         waves = load(project, 'build-waves')
         planner = load(project, 'build-transaction')
         state = project / '.work/transaction/state.json'
         artifacts = project / '.work/artifacts'
-        # Seed the published baseline through the real shared-SRPM build path.
-        for package in PACKAGES:
-            if json.loads(state.read_text())['pending'] != [package]:
-                raise AssertionError('baseline dependency order changed')
-            waves.LocalExecutor(artifacts, cls.cache, cls.rpmx).build_wave(state)
-            cls.advance(planner, state, artifacts)
+        key = wave_fixture.identity(project, cls.arch, cls.rpmx, PACKAGES)
+        seed = cls.storage / 'seed'
+        hit = wave_fixture.restore(seed, project / '.work', key, planner.load_state)
+        if not hit:
+            cls.initialise(project, cls.empty, PACKAGES, release=wave_fixture.BASELINE_RELEASE)
+            # Seed the published baseline through the real shared-SRPM build path.
+            for package in PACKAGES:
+                if json.loads(state.read_text())['pending'] != [package]:
+                    raise AssertionError('baseline dependency order changed')
+                waves.LocalExecutor(artifacts, cls.cache, cls.rpmx).build_wave(state)
+                cls.advance(planner, state, artifacts)
         cls.published = cls.root / 'published'
         planner.view(planner.Export(state=state, artifacts=artifacts, rpmx=cls.rpmx,
                                     output=cls.published / 'rolling'))
         cls.baseline = json.loads(state.read_text())
+        if cls.baseline['pending'] or sorted(cls.baseline['builds']) != PACKAGES:
+            raise AssertionError('incomplete native baseline')
+        if not hit:
+            wave_fixture.save(seed, project / '.work', key)
+        print('Native baseline:', 'restored' if hit else 'built', flush=True)
         cls.baseline_project = project
 
     @classmethod
@@ -471,7 +485,8 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         project = self.project('failed-acceptance')
         # The old baseline builds successfully. Its installed tests require
         # the new marker, so these exact old RPMs must fail acceptance.
-        shutil.copytree(self.baseline_project / '.work', project / '.work')
+        shutil.copytree(self.baseline_project / '.work', project / '.work',
+                        ignore=shutil.ignore_patterns('prepared-w*'))
         self.assertNotEqual(self.build(project, success=False).returncode, 0)
         self.assertTrue((project / '.work/artifacts/acceptance-repository').is_dir())
         accepted = project / f'.work/artifacts/accepted-wave-a-{self.arch}/wave-a/{self.arch}'
