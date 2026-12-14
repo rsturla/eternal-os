@@ -2,26 +2,14 @@
 """Plan dependency rebuilds and assemble fixed repository views for one main build."""
 
 import argparse
-import gzip
-import hashlib
-import http.client
 import importlib.util
 import json
 import os
 from pathlib import Path
-import re
-import shlex
 import shutil
-import socket
-import subprocess
 import sys
-import tarfile
 import tempfile
-import time
 import urllib.error
-import urllib.parse
-import urllib.request
-import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +17,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / 'scripts') not in sys.path:
     sys.path.insert(0, str(ROOT / 'scripts'))
 
+from planner import repository
+from planner.repository import (
+    RPMX, baseline_interface, baseline_packages, baseline_rpm, binary_directory, capture,
+    checked_binaries, digest, frozen_view, inspect_rpm, load_state, primary, provenance,
+    read_remote, run, snapshot_key, verify_repairs, view, write,
+)
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
 from planner.inputs import tree_inputs
 from planner.readiness import resolve_targets
@@ -37,16 +31,8 @@ from planner.graph import (
     planned_provides, previous_inputs, published_inputs, ready_packages,
 )
 from planner.model import (
-    BuildTarget, Candidate, Package, Published, Target, Transaction,
+    BuildTarget, Package, Published, Target, Transaction,
 )
-
-RPMX = os.environ.get('RPMX', 'rpmx')
-_PROVENANCE_SPEC = importlib.util.spec_from_file_location('build_provenance', ROOT / 'scripts/build-provenance.py')
-if _PROVENANCE_SPEC is None or _PROVENANCE_SPEC.loader is None:
-    raise ImportError("cannot load provenance helper")
-provenance = importlib.util.module_from_spec(_PROVENANCE_SPEC)
-_PROVENANCE_SPEC.loader.exec_module(provenance)
-
 
 _INPUTS_SPEC = importlib.util.spec_from_file_location('recipe_inputs', ROOT / 'scripts/recipe-inputs.py')
 if _INPUTS_SPEC is None or _INPUTS_SPEC.loader is None:
@@ -55,92 +41,8 @@ recipe_inputs = importlib.util.module_from_spec(_INPUTS_SPEC)
 _INPUTS_SPEC.loader.exec_module(recipe_inputs)
 
 
-def run(*args):
-    subprocess.run([str(arg) for arg in args], check=True, stdout=sys.stderr)
-
-
-def capture(*args):
-    return subprocess.check_output([str(arg) for arg in args], text=True)
-
-
-def digest(path, algorithm='sha256'):
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, algorithm).hexdigest()
-
-
-def write(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value, sort_keys=True, indent=2) + '\n')
-    temporary.replace(path)
-
-
-def load_state(path: Path) -> Transaction:
-    return json.loads(path.read_text())
-
-
 def capability(requirement):
     return requirement.split()[0]
-
-
-def primary(repository):
-    index = ET.parse(repository / 'repodata/repomd.xml')
-    href = index.find("{*}data[@type='primary']/{*}location").get('href')
-    path = repository / href
-    data = path.read_bytes()
-    return ET.fromstring(gzip.decompress(data) if data[:2] == b'\x1f\x8b' else data)
-
-
-def source_name(filename):
-    if not filename or not filename.endswith('.src.rpm'):
-        raise ValueError(f'missing source identity: {filename}')
-    return filename[:-8].rsplit('-', 2)[0]
-
-
-def open_url(url):
-    request = urllib.request.Request(url, headers={'User-Agent': 'eternal-package-builder/1'})
-    return urllib.request.urlopen(request, timeout=120)
-
-
-def read_remote(url, consume):
-    """Retry a complete GET, including failures while reading its response."""
-    for delay in (15, 45, None):
-        try:
-            with open_url(url) as response:
-                return consume(response)
-        except (urllib.error.URLError, ConnectionError, TimeoutError, http.client.IncompleteRead) as error:
-            if isinstance(error, urllib.error.HTTPError):
-                retryable = error.code in (408, 429, 500, 502, 503, 504)
-                error.close()
-            elif isinstance(error, urllib.error.URLError):
-                retryable = isinstance(error.reason, (ConnectionError, TimeoutError)) or (
-                    isinstance(error.reason, socket.gaierror) and error.reason.errno == socket.EAI_AGAIN)
-            else:
-                retryable = True
-            if not retryable or delay is None:
-                raise
-            print(f'Repository download failed; retrying in {delay}s: {error}', file=sys.stderr, flush=True)
-            time.sleep(delay)
-
-
-def baseline_packages(repository):
-    records = []
-    for package in primary(repository):
-        version = package.find('{*}version')
-        location = package.find('{*}location')
-        href = location.get('href')
-        base = location.get('{http://www.w3.org/XML/1998/namespace}base', '')
-        checksum = package.find('{*}checksum')
-        records.append({
-            'name': package.findtext('{*}name'),
-            'source': source_name(package.findtext('{*}format/{*}sourcerpm')),
-            'provides': [entry.get('name') for entry in package.findall('{*}format/{*}provides/{*}entry')],
-            'requires': [entry.get('name') for entry in package.findall('{*}format/{*}requires/{*}entry')],
-            'url': urllib.parse.urljoin(base.rstrip('/') + '/', href) if base else href,
-            'checksum': f'{checksum.get("type")}:{checksum.text}',
-            **({'evr': [version.get('epoch', '0'), version.get('ver'), version.get('rel')]} if version is not None else {}),
-        })
-    return records
 
 
 def catalog(arches=ARCHES, *, root_packages=None) -> dict[str, Package]:
@@ -306,147 +208,6 @@ def reuse(args: argparse.Namespace) -> None:
     emit(state)
 
 
-def static_archives(path, names):
-    if not names:
-        return {}
-    result = {}
-    with path.open('rb') as source, subprocess.Popen(
-            ['rpm2archive', '-n', '-'], stdin=source, stdout=subprocess.PIPE) as process:
-        with tarfile.open(fileobj=process.stdout, mode='r|') as payload:
-            for entry in payload:
-                name = '/' + entry.name.removeprefix('./').lstrip('/')
-                if name in names and entry.isfile():
-                    result[name] = archive_fingerprint(payload.extractfile(entry))
-        # Consume tar padding before waiting for the producer.
-        process.stdout.read()
-        if process.wait():
-            raise subprocess.CalledProcessError(process.returncode, process.args)
-    return result
-
-
-def inspect_rpm(path: Path) -> Candidate:
-    def query(format):
-        return capture('rpm', '-qp', '--qf', format, path).splitlines()
-    name, source, arch = query('%{NAME}\n%{SOURCERPM}\n%{ARCH}\n')
-    evr = query('%{EPOCHNUM}\n%{VERSION}\n%{RELEASE}\n')
-    provides = query('[%{PROVIDENAME}\n]')
-    # A library, a compiler executable and a generator module can all
-    # change consumer output. Keep one inventory so exclusions apply once.
-    payload = []
-    files = [shlex.split(line) for line in capture('rpm', '-qp', '--dump', path).splitlines()
-             if not line.startswith(('/usr/share/sbom/', '/usr/share/rpmx/buildinfo/'))]
-    archives = static_archives(path, {fields[0] for fields in files if fields[0].endswith('.a')})
-    for fields in files:
-        filename = fields[0]
-        payload.append([filename, archives.get(filename, fields[3]), fields[4], fields[-1]])
-    return {'name': name, 'source': source_name(source), 'arch': arch, 'evr': evr,
-            'provides': provides, 'requires': query('[%{REQUIRENAME}\n]'),
-            'contract': dependency_contract(query, evr),
-            'payload': sorted(payload), 'sha512': digest(path, 'sha512'), 'sha256': digest(path), 'file': path.name}
-
-
-def baseline_rpm(entry, directory):
-    algorithm, expected = entry['checksum'].split(':', 1)
-    path = directory / (expected + '.rpm')
-    if not path.exists():
-        def acquire(response):
-            with tempfile.TemporaryDirectory(prefix='.download-', dir=directory) as temporary:
-                staged = Path(temporary) / 'package.rpm'
-                with staged.open('wb') as output:
-                    shutil.copyfileobj(response, output)
-                length = response.headers.get('Content-Length')
-                if length is not None and staged.stat().st_size != int(length):
-                    raise http.client.IncompleteRead(b'', int(length) - staged.stat().st_size)
-                if digest(staged, algorithm) != expected:
-                    raise ValueError(f'published package checksum mismatch: {entry["url"]}')
-                staged.replace(path)
-        read_remote(entry['url'], acquire)
-        return path
-    if digest(path, algorithm) != expected:
-        raise ValueError(f'published package checksum mismatch: {entry["url"]}')
-    return path
-
-
-def verify_repairs(state: Transaction, artifacts: Path, requirements=None) -> None:
-    """Verify exact candidate bytes and unchanged baseline before acceptance."""
-    requirements = provenance.load() if requirements is None else requirements
-    if not requirements:
-        return
-    with tempfile.TemporaryDirectory(prefix='eternal-repair-gate-') as temporary:
-        for arch in architectures(state):
-            replaced = set()
-            for package, build in state['builds'].items():
-                # Promotion and queue stage into the canonical package layout;
-                # native workers still use their wave artifact directories.
-                directory = artifacts / package / arch
-                if not directory.exists():
-                    directory = binary_directory(artifacts, package, arch, build['wave'])
-                for rpm in build['targets'][arch]['rpms']:
-                    path = directory / rpm['file']
-                    if digest(path) != rpm['sha256']:
-                        raise ValueError(f'changed repair candidate: {path}')
-                    provenance.verify(path, requirements, arch)
-                    replaced.add(rpm['source'])
-            for entry in state['baseline'][arch]:
-                if entry['source'] not in replaced:
-                    provenance.verify(baseline_rpm(entry, Path(temporary)), requirements, arch)
-
-
-def baseline_interface(state: Transaction, package: str, arch: str, directory: Path) -> str:
-    records = []
-    sources = state['catalog'][package]['targets'][arch]['sources']
-    for entry in state['baseline'][arch]:
-        if entry['source'] not in sources:
-            continue
-        path = baseline_rpm(entry, directory)
-        records.append(inspect_rpm(path))
-    return fingerprint(records, package in state['policy'])
-
-
-def snapshot_key(state: Transaction) -> str:
-    """Bind rpmx's repository URL to immutable input bytes, even at the same EVR."""
-    identity = {
-        'tree': state['tree'],
-        'release': state['build_release'] + state['wave'],
-        'arches': list(architectures(state)),
-        'recipes': {name: entry['hash'] for name, entry in state['catalog'].items()},
-        'baseline': state['baseline'],
-        'candidates': {name: {arch: {rpm['file']: rpm['sha256'] for rpm in target['rpms']}
-                              for arch, target in build['targets'].items()}
-                       for name, build in state['builds'].items()},
-    }
-    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-
-
-def frozen_view(state: Transaction, path: Path, artifacts: Path, cache: Path) -> Path:
-    """Publish a complete local snapshot atomically for readiness and shared SRPMs."""
-    root = cache.resolve().parent / 'transactions'
-    root.mkdir(parents=True, exist_ok=True)
-    directory = root / snapshot_key(state)
-    repository = directory / 'repository'
-    if not directory.exists():
-        with tempfile.TemporaryDirectory(dir=root) as temporary:
-            staged = Path(temporary) / 'snapshot'
-            output = staged / 'repository'
-            view(argparse.Namespace(state=path, artifacts=artifacts, output=output), state=state)
-            manifest = {str(file.relative_to(output)): digest(file)
-                        for file in sorted(output.rglob('*')) if file.is_file()}
-            write(staged / 'files.json', manifest)
-            try:
-                staged.rename(directory)
-                return repository
-            except OSError:
-                if not directory.is_dir():
-                    raise
-    # A concurrent producer can win the rename. Never consume an incomplete
-    # snapshot, even if rpmx already has a lock for its URL.
-    expected = json.loads((directory / 'files.json').read_text())
-    if not expected or expected != {str(file.relative_to(repository)): digest(file)
-                                    for file in repository.rglob('*') if file.is_file()}:
-        raise ValueError('frozen repository contents changed')
-    return repository
-
-
 def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
     """Try the frozen snapshot first. Order repairs to avoid repeated work."""
     eligible = eligible_packages(state, waiting)
@@ -476,23 +237,6 @@ def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
         raise ValueError(f'no buildable package in the dependency closure; '
                          f'provide a compatible seed or explicit bootstrap stage:\n{details}')
     return ready
-
-
-def binary_directory(artifacts, package, arch, wave):
-    return artifacts / f'binary-w{wave}-{package}-{arch}' / package / arch
-
-
-def checked_binaries(directory, package, arch):
-    record = json.loads((directory / 'source-manifest.json').read_text())
-    if record['package'] != package or record['arch'] != arch or not record['binaries']:
-        raise ValueError(f'invalid binary record: {directory}')
-    if set(record['binaries']) != {path.name for path in directory.glob('*.rpm')}:
-        raise ValueError(f'incomplete candidate: {directory}')
-    for name, expected in record['binaries'].items():
-        path = directory / name
-        if Path(name).name != name or path.is_symlink() or digest(path) != expected:
-            raise ValueError(f'candidate checksum mismatch: {path}')
-    return record
 
 
 def advance(args: argparse.Namespace) -> None:
@@ -541,93 +285,6 @@ def advance(args: argparse.Namespace) -> None:
 def emit(state: Transaction) -> None:
     print(json.dumps({'packages': state['pending'], 'wave': state['wave'],
                       'complete': not state['pending'], 'built': sorted(state['builds'])}, separators=(',', ':')))
-
-
-def localise_repository(repository):
-    """Make file-backed baseline entries portable within the snapshot.
-
-    DNF escapes '+' in file:// xml:base locations but then opens the escaped
-    filename literally. Use checksum filenames and the snapshot's own base.
-    HTTP locations stay remote and retain their original URLs.
-    """
-    metadata = primary(repository)
-    changed = False
-    for entry in metadata:
-        location = entry.find('{*}location')
-        base = location.get('{http://www.w3.org/XML/1998/namespace}base', '')
-        if not base.startswith('file:'):
-            continue
-        url = urllib.parse.urlparse(urllib.parse.urljoin(base.rstrip('/') + '/', location.get('href')))
-        if url.netloc not in ('', 'localhost'):
-            raise ValueError('file repository must be local')
-        source = Path(urllib.parse.unquote(url.path))
-        checksum = entry.find('{*}checksum')
-        if digest(source, checksum.get('type')) != checksum.text:
-            raise ValueError(f'local baseline checksum mismatch: {source}')
-        filename = checksum.text + '.rpm'
-        shutil.copy2(source, repository / filename)
-        location.set('href', filename)
-        location.attrib.pop('{http://www.w3.org/XML/1998/namespace}base')
-        changed = True
-    if changed:
-        with tempfile.TemporaryDirectory(prefix='eternal-local-repo-') as temporary:
-            xml = Path(temporary) / 'primary.xml'
-            ET.register_namespace('', 'http://linux.duke.edu/metadata/common')
-            ET.register_namespace('rpm', 'http://linux.duke.edu/metadata/rpm')
-            ET.ElementTree(metadata).write(xml, encoding='utf-8', xml_declaration=True)
-            run('modifyrepo_c', '--mdtype', 'primary', '--compress', '--compress-type=gz',
-                '--unique-md-filenames', xml, repository / 'repodata')
-
-
-def view(args: argparse.Namespace, state: Transaction | None = None) -> None:
-    if state is None:
-        state = load_state(args.state)
-    spec = importlib.util.spec_from_file_location('filter_rolling', ROOT / 'scripts/filter-rolling.py')
-    if spec is None or spec.loader is None:
-        raise ImportError('cannot load repository filter')
-    filtering = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(filtering)
-    for arch in architectures(state):
-        destination = args.output / arch
-        if not state['builds']:
-            shutil.copytree(args.state.parent / 'baseline' / arch, destination)
-            localise_repository(destination)
-            continue
-        with tempfile.TemporaryDirectory(prefix='eternal-view-') as temporary:
-            scratch = Path(temporary)
-            pool = scratch / 'pool'
-            pool.mkdir()
-            replaced = set()
-            for package, build in state['builds'].items():
-                directory = binary_directory(args.artifacts, package, arch, build['wave'])
-                record = checked_binaries(directory, package, arch)
-                for rpm in build['targets'][arch]['rpms']:
-                    source = directory / rpm['file']
-                    if record['binaries'].get(rpm['file']) != rpm['sha256'] or (pool / source.name).exists():
-                        raise ValueError(f'duplicate or changed candidate: {source}')
-                    shutil.copy2(source, pool / source.name)
-                    replaced.add(rpm['source'])
-            run(RPMX, 'repo', '--rpms', pool, '--output', scratch / 'new')
-            filtering.filter_repository(args.state.parent / 'baseline' / arch, scratch / 'old', replaced)
-            run('mergerepo_c', '--all', '--repo', scratch / 'old', '--repo', scratch / 'new',
-                '--outputdir', destination, '--no-database', '--nogroups', '--noupdateinfo', '--compress-type=gz')
-            metadata = primary(destination)
-            for entry in metadata:
-                location = entry.find('{*}location')
-                href = location.get('href')
-                filename = Path(urllib.parse.unquote(href)).name
-                if filename in {path.name for path in pool.iterdir()}:
-                    location.set('href', filename)
-                    location.attrib.pop('{http://www.w3.org/XML/1998/namespace}base', None)
-            ET.register_namespace('', 'http://linux.duke.edu/metadata/common')
-            ET.register_namespace('rpm', 'http://linux.duke.edu/metadata/rpm')
-            xml = scratch / 'primary.xml'
-            ET.ElementTree(metadata).write(xml, encoding='utf-8', xml_declaration=True)
-            run('modifyrepo_c', '--mdtype', 'primary', '--compress', '--compress-type=gz',
-                '--unique-md-filenames', xml, destination / 'repodata')
-            for path in pool.iterdir():
-                shutil.copy2(path, destination / path.name)
-            localise_repository(destination)
 
 
 def seal(args: argparse.Namespace) -> None:
