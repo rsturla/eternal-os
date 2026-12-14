@@ -1,5 +1,6 @@
 """Exercise package selection and cache keys against a small git checkout."""
 
+import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -19,6 +20,8 @@ class BuildSelectionTest(unittest.TestCase):
         (self.root / 'scripts').mkdir()
         for name in ('affected.sh', 'package-hash.sh', 'list-packages.sh'):
             shutil.copy2(ROOT / 'scripts' / name, self.root / 'scripts' / name)
+        (self.root / 'scripts/planner').mkdir()
+        shutil.copy2(ROOT / 'scripts/planner/inputs.py', self.root / 'scripts/planner')
         for name in ('glibc-2.44', 'consumer', 'eternal-release'):
             path = self.root / 'packages' / name / 'package.yaml'
             path.parent.mkdir(parents=True)
@@ -46,6 +49,54 @@ class BuildSelectionTest(unittest.TestCase):
     def hashes(self):
         output = subprocess.check_output([self.root / 'scripts/package-hash.sh', 'glibc-2.44', 'consumer'], cwd=self.root, text=True)
         return dict(line.split() for line in output.splitlines())
+
+    def test_selection_hashes_and_reuse_share_one_policy(self):
+        spec = importlib.util.spec_from_file_location('inputs', ROOT / 'scripts/planner/inputs.py')
+        policy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(policy)
+        all_names = ['consumer', 'eternal-release', 'glibc-2.44']
+        for path, selection, invalidated in [
+                ('scripts/planner/graph.py', [], []),
+                ('scripts/planner/model.py', [], []),
+                ('scripts/transaction-artifacts.py', [], []),
+                ('scripts/planner/fingerprints.py', all_names, all_names),
+                ('scripts/planner/unknown.py', all_names, all_names),
+                ('scripts/recipe-inputs.py', all_names, all_names),
+                ('profiles/bootstrap.yaml', all_names, all_names),
+                ('packages/openssf-compiler-options/files/flags', all_names, all_names),
+                ('packages/consumer/files/a b', ['consumer'], ['consumer']),
+                ('.rpmx-revision', ['eternal-release'], all_names)]:
+            with self.subTest(path=path):
+                before = self.hashes()
+                file = self.root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text('new contents\n')
+                self.assertEqual(self.selected(), selection)
+                after = self.hashes()
+                self.assertEqual({n for n in before if before[n] != after[n]}, set(invalidated) & before.keys())
+                self.run_git('add', path)
+                self.run_git('commit', '-qm', 'change')
+                self.assertEqual(self.hashes(), after)
+                for name in all_names:
+                    self.assertEqual(policy.tree_inputs(self.root, 'HEAD^', name) !=
+                                     policy.tree_inputs(self.root, 'HEAD', name), name in invalidated)
+
+    def test_move_mode_and_deletion_invalidate_the_owning_recipes(self):
+        source = self.root / 'packages/consumer/tool'
+        source.write_text('tool')
+        self.run_git('add', '.')
+        self.run_git('commit', '-qm', 'tool')
+        before = self.hashes()
+        source.chmod(0o755)
+        self.assertNotEqual(self.hashes()['consumer'], before['consumer'])
+        self.run_git('mv', 'packages/consumer/tool', 'packages/glibc-2.44/tool')
+        self.assertEqual(self.selected(), ['consumer', 'glibc-2.44'])
+        self.assertTrue(all(self.hashes()[name] != before[name] for name in before))
+        self.run_git('commit', '-qm', 'move')
+        moved = self.hashes()
+        (self.root / 'packages/glibc-2.44/tool').unlink()
+        self.assertNotEqual(moved['glibc-2.44'], self.hashes()['glibc-2.44'])
+        self.assertEqual(self.selected(), ['glibc-2.44'])
 
     def test_recipe_change_selects_only_its_source(self):
         (self.root / 'packages/glibc-2.44/package.yaml').write_text('changed\n')

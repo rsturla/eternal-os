@@ -2,7 +2,6 @@
 """Plan dependency rebuilds and assemble fixed repository views for one main build."""
 
 import argparse
-import ast
 import gzip
 import hashlib
 import http.client
@@ -31,6 +30,7 @@ if str(ROOT / 'scripts') not in sys.path:
     sys.path.insert(0, str(ROOT / 'scripts'))
 
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
+from planner.inputs import tree_inputs
 from planner.graph import (
     ARCHES, architectures, build_dependencies, decide_wave, dependencies, eligible_packages, next_packages,
     planned_provides, previous_inputs, published_inputs, ready_packages,
@@ -249,32 +249,7 @@ def initialise(args: argparse.Namespace) -> None:
 
 
 def build_inputs(tree, package):
-    """Compare tracked build inputs independently of scheduling and Git history.
-
-    Locked SRPM execution stays in package-artifacts.py and rpmx. Scheduling,
-    transport and export scripts do not change that execution. Everything else
-    in scripts/ remains an input, so new or unknown build helpers fail closed.
-    """
-    scheduling = {'scripts/actions-build.py', 'scripts/build-waves.py', 'scripts/transaction-artifacts.py',
-                  'scripts/publish-repo.sh', 'scripts/publish-bucket.sh', 'scripts/planner/model.py'}
-    paths = [f'packages/{package}', 'packages/openssf-compiler-options', 'profiles',
-             'scripts', '.rpmx-revision', 'rpmx-defaults.yaml']
-    entries = capture('git', '-C', ROOT, 'ls-tree', '-rz', tree, '--', *paths)
-    result = {path: metadata for entry in entries.split('\0') if entry
-              for metadata, path in [entry.split('\t', 1)] if path not in scheduling}
-    planner = 'scripts/build-transaction.py'
-    if planner in result:
-        # Repo assembly and ABI interpretation are build inputs even though
-        # they share a file with scheduling. Unknown functions stay inputs.
-        scheduling_functions = {'initialise', 'reuse', 'build_inputs', 'next_packages',
-                                'ready_packages', 'select_wave', 'advance', 'main', 'emit'}
-        syntax = ast.parse(capture('git', '-C', ROOT, 'show', f'{tree}:{planner}'))
-        syntax.body = [node for node in syntax.body
-                       if not isinstance(node, ast.FunctionDef) or node.name not in scheduling_functions]
-        syntax.body = [node for node in syntax.body if not (
-            isinstance(node, ast.Import) and all(alias.name == 'ast' for alias in node.names))]
-        result[planner] = hashlib.sha256(ast.dump(syntax).encode()).hexdigest()
-    return result
+    return tree_inputs(ROOT, tree, package)
 
 
 def reuse(args: argparse.Namespace) -> None:
