@@ -24,7 +24,7 @@ from planner.repository import (
     read_remote, run, snapshot_key, verify_repairs, view, write,
 )
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
-from planner.impact import remember, tool_transitions
+from planner.impact import compare_tools, remember, tool_transitions
 from planner.inputs import tree_inputs
 from planner.readiness import bootstrap_wave, resolve_targets
 from planner.graph import (
@@ -302,9 +302,22 @@ def seal(args: argparse.Namespace) -> None:
     write(args.state, state)
 
 
+def propose_tools(args: argparse.Namespace) -> None:
+    import yaml
+    rule, files = compare_tools(inspect_rpm(args.before), inspect_rpm(args.after), args.reason)
+    for path in files:
+        print(f'Changed: {path}', file=sys.stderr)
+    print(yaml.safe_dump({'$future-tools': [rule]}, sort_keys=False), end='')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     operations = parser.add_subparsers(dest='operation', required=True)
+    compare = operations.add_parser('compare-tools', help='show changed files and propose a tool policy for review')
+    compare.add_argument('before', type=Path)
+    compare.add_argument('after', type=Path)
+    compare.add_argument('--reason', required=True)
+    compare.set_defaults(function=propose_tools)
     for name, function in [('init', initialise), ('reuse', reuse), ('advance', advance), ('view', view), ('seal', seal)]:
         command = operations.add_parser(name)
         command.add_argument('--state', type=Path, required=True)

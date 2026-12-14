@@ -173,3 +173,36 @@ class SelectionTests(unittest.TestCase):
         for invalid in [None, {}, [rule, rule], [None], [{}]]:
             with self.assertRaisesRegex(ValueError, 'tool transition'):
                 TX.tool_transitions(invalid, self.state['catalog'], TX.ARCHES)
+
+
+class ReviewToolChanges(unittest.TestCase):
+    def setUp(self):
+        self.old, self.new = [dict(rpm('x', '/usr/bin/ar', v), source='x', arch='x86_64') for v in ('a', 'b')]
+
+    def test_proposal_round_trips_through_policy_validation(self):
+        import argparse
+        import io
+        import yaml
+        with patch.object(TX, 'inspect_rpm', side_effect=[self.old, self.new]), \
+                patch('sys.stdout', new_callable=io.StringIO) as output, \
+                patch('sys.stderr', new_callable=io.StringIO) as diagnostics:
+            TX.propose_tools(argparse.Namespace(before='v1', after='v2', reason='archive timestamps'))
+        self.assertEqual(diagnostics.getvalue(), 'Changed: /usr/bin/ar\n')
+        rule, = TX.tool_transitions(yaml.safe_load(output.getvalue())['$future-tools'],
+                                    helpers.fixture()['catalog'], TX.ARCHES)
+        self.assertEqual(rule['before'], surfaces([self.old])['x']['tools'])
+        self.assertEqual(rule['after'], surfaces([self.new])['x']['tools'])
+
+    def test_refuse_mixed_changes_or_mismatched_identity(self):
+        for changes in [dict(source='other'), dict(arch='aarch64'), dict(name='other'), dict(contract=[]),
+                        dict(provides=['rpmx(compiler)']), dict(payload=[]),
+                        dict(payload=[['/usr/bin/ar', 'b', '0100644', 'X']])]:
+            with self.assertRaises(ValueError):
+                TX.compare_tools(self.old, {**self.new, **changes}, 'review')
+        with self.assertRaisesRegex(ValueError, 'link changed at /usr/bin/ar'):
+            TX.compare_tools(self.old, dict(self.new, payload=[['/usr/bin/ar', 'b', '0100755', 'other']]), 'review')
+        for path in ('/usr/lib64/perl/CORE/config.h', '/usr/lib64/libx.a', '/usr/lib64/libx.so.1'):
+            old, new = [dict(r, payload=r['payload'] + rpm('x', path, v)['payload'])
+                        for r, v in [(self.old, 'a'), (self.new, 'b')]]
+            with self.assertRaisesRegex(ValueError, 'tool-only'):
+                TX.compare_tools(old, new, 'review')

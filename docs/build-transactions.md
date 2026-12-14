@@ -103,6 +103,18 @@ change only to future builds, add a `$future-tools` list to
 records the decision and its evidence. Use one direction per binary and
 architecture. Remove obsolete entries after rollout.
 
+To inspect a pair of native RPMs locally, run the following command.
+
+```sh
+python3 scripts/build-transaction.py compare-tools old.rpm new.rpm \
+  --reason 'Deterministic archive timestamps only affect future builds.'
+```
+
+It lists changed files on stderr and prints a proposed YAML block on stdout.
+Review the actual changes and check the source recipe name before adding the
+entry. The command never edits policy. It declines to propose a rule for mixed
+ABI, header or contract changes, added or removed files, or changed permissions.
+
 The rule suppresses only the tool-content reason for that transition. It
 cannot bypass missing locks, changed RPM contracts, ABI or incorporated code,
 explicit rebuild policy, portable provider repairs or final acceptance.
