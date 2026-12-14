@@ -4,8 +4,21 @@ run-name: >-
       || format('{0} · Test dependency waves', github.ref_name) }}
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/test-build-waves.yml
+      - .github/actions/setup-rpmx/**
+      - .rpmx-revision
+      - scripts/**
+      - tests/test_build_waves_integration.py
+      - tests/wave_fixture.py
+      - tests/fixtures/build-waves/**
+      - LICENSE
   pull_request:
     paths:
+      - tests/run_build_waves.py
+      - tests/wave_fixture.py
       - .github/workflows/test-build-waves.yml
       - .github/actions/setup-rpmx/**
       - .rpmx-revision
@@ -37,11 +50,32 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rpmx
-      - name: Test real dependency rebuilds
+      - name: Restore native fixture inputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: fixture
+        with:
+          path: &fixture-paths |
+            ${{ runner.temp }}/rpm-wave-cache/${{ matrix.arch }}/payloads
+            ${{ runner.temp }}/rpm-wave-cache/${{ matrix.arch }}/seed
+          key: native-wave-v1-${{ matrix.arch }}-${{ github.sha }}
+          restore-keys: native-wave-v1-${{ matrix.arch }}-
+      - name: Prepare the baseline on main or test real dependency rebuilds
         env:
           RUN_RPM_INTEGRATION: "1"
           RPM_WAVE_TEST_OUTPUT: ${{ runner.temp }}/rpm-wave-evidence
-        run: python3 -m unittest discover -s tests -p test_build_waves_integration.py -v
+          RPM_WAVE_CACHE: ${{ runner.temp }}/rpm-wave-cache
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            python3 tests/run_build_waves.py --prepare-only
+          else
+            python3 tests/run_build_waves.py --jobs 2
+          fi
+      - name: Save verified inputs for future pull requests
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.fixture.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *fixture-paths
+          key: ${{ steps.fixture.outputs.cache-primary-key }}
       - name: Upload build and acceptance evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
