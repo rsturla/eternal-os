@@ -15,7 +15,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
-from test_candidate_release import ARCHES, SHA, candidate_fixture, load
+from test_candidate_release import ARCHES, SHA, candidate_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,7 +160,7 @@ printf '%s\\n' '{version}' > %{{buildroot}}/opt/publish-test/{payload}
         self.inputs('1', kept=True)
         self.publish()
         shutil.copytree(self.bucket / 'rolling/x86_64', self.bucket / 'rolling/aarch64')
-        planner = load('build-transaction')
+        from eternal_build.adapters import repository as planner
         baseline = {}
         for arch in ARCHES:
             frozen = self.work / 'baseline' / arch

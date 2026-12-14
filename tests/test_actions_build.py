@@ -2,20 +2,19 @@
 
 import argparse
 import hashlib
-import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('actions_build', ROOT / 'scripts/actions-build.py')
-ACTIONS = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(ACTIONS)
+sys.path.insert(0, str(ROOT / 'scripts'))
+from eternal_build.adapters import github as ACTIONS
 SHA = 'a' * 40
 
 

@@ -18,7 +18,11 @@ PLANNING = {
     'scripts/affected.sh', 'scripts/build-transaction.py', 'scripts/actions-build.py',
     'scripts/build-waves.py', 'scripts/transaction-artifacts.py',
     'scripts/publish-repo.sh', 'scripts/publish-bucket.sh',
-    'scripts/eternal_build/planner/report.py', 'scripts/eternal_build/planner/graph.py', 'scripts/eternal_build/domain/model.py', 'scripts/eternal_build/planner/readiness.py',
+    'scripts/eternal_build/planner/report.py', 'scripts/eternal_build/planner/graph.py',
+    'scripts/eternal_build/domain/model.py', 'scripts/eternal_build/planner/readiness.py',
+    'scripts/eternal_build/services/transaction.py', 'scripts/eternal_build/services/publication.py',
+    'scripts/eternal_build/services/execution.py', 'scripts/eternal_build/services/bootstrap.py',
+    'scripts/eternal_build/services/ladder.py', 'scripts/eternal_build/adapters/github.py',
 }
 
 
