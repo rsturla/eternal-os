@@ -90,6 +90,8 @@ def read_index(base: str, arch: str, ref: str, inventory: list[Any]) -> list[Can
     if len(remaining) != len(records) or len(records) != len(inventory):
         raise ValueError(f'evidence inventory differs for {arch}')
     for rpm in records:
+        if rpm['arch'] not in (arch, 'noarch'):
+            raise ValueError(f'foreign evidence RPM for {arch}')
         for algorithm in ('sha256', 'sha512'):
             identity = (rpm['name'], rpm['source'], tuple(rpm['evr']), algorithm + ':' + rpm[algorithm])
             if identity in remaining:
@@ -100,13 +102,24 @@ def read_index(base: str, arch: str, ref: str, inventory: list[Any]) -> list[Can
     return records
 
 
+def bind_dependencies(records: list[Candidate], inventory: list[Any]) -> None:
+    # Repo generators can filter internal requirements. Use signed RPM headers
+    # as the planner's authority, even for retained or external source families.
+    signed = {algorithm + ':' + rpm[algorithm]: rpm for rpm in records for algorithm in ('sha256', 'sha512')}
+    for entry in inventory:
+        rpm = signed[entry['checksum']]
+        entry.update(provides=rpm['provides'], requires=rpm['requires'])
+
+
 def restore(state: Transaction, base: str) -> None:
     refs = state['published'].get('evidence')
     if refs is None:
         return
     for arch in state['arches']:
         families: dict[str, list[Candidate]] = defaultdict(list)
-        for rpm in read_index(base, arch, refs[arch], state['baseline'][arch]):
+        records = read_index(base, arch, refs[arch], state['baseline'][arch])
+        bind_dependencies(records, state['baseline'][arch])
+        for rpm in records:
             families[rpm['source']].append(rpm)
         for name, recipe in state['catalog'].items():
             records = [rpm for source in recipe['targets'][arch]['sources'] for rpm in families[source]]

@@ -276,6 +276,24 @@ assemble_repo() {
 assemble_repo "$packages" "$release"
 if [[ -f "$packages/build-state.json" ]]; then
   if [[ -d "$packages/evidence" ]]; then
+    if [[ -z $public_key && -n $signing_key ]]; then
+      install -d -m 0700 "$stage_root/keyring"
+      gpg --homedir "$stage_root/keyring" --batch --import "$signing_key"
+      public_key="$stage_root/public.asc"
+      gpg --homedir "$stage_root/keyring" --batch --armor --export >"$public_key"
+    fi
+    if [[ ! -s $public_key ]]; then
+      echo "signed build evidence requires a verification key" >&2
+      exit 1
+    fi
+    ETERNAL_METADATA_KEY="$public_key" PYTHONPATH="$root/scripts" python3 - "$packages/build-state.json" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+from planner.evidence import authenticate
+
+authenticate('', json.loads(Path(sys.argv[1]).read_text()))
+PYTHON
     cp -r "$packages/evidence" "$output/$release/evidence"
   fi
   cp "$packages/build-state.json" "$output/$release/build-state.json"

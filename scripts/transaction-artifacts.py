@@ -60,14 +60,19 @@ def stage(args):
                     raise ValueError('invalid accepted filename')
                 shutil.copy2(source / name, destination / name)
         artifacts.verify(argparse.Namespace(bundle=bundle, output=args.output))
+    artifacts.write_json(args.output / 'build-state.json', publication_state(state))
+
+
+def publication_state(state):
+    planner = load('build-transaction')
     published = dict(state['published'].get('hashes', {}))
     published.update({package: state['catalog'][package]['hash'] for package in state['builds']})
-    artifacts.write_json(args.output / 'build-state.json', {
+    return {
         'schema': 1, 'commit': state['commit'], 'hashes': published,
         'build_release': state['build_release'] + state['wave'],
-        'consumed': load('build-transaction').published_inputs(state),
-        'locked': load('build-transaction').published_locks(state),
-    })
+        'consumed': planner.published_inputs(state),
+        'locked': planner.published_locks(state),
+    }
 
 
 def pool(args):
@@ -173,10 +178,13 @@ def verify_candidate(directory, tree, source_sha=None):
                     or record.get('acceptance_repository') != state['repositories'][arch]):
                 raise ValueError('candidate acceptance or binary identity differs')
     publication = json.loads((packages / 'build-state.json').read_text())
-    if publication.get('locked', {}) != load('build-transaction').published_locks(state):
+    expected = publication_state(state)
+    if publication.get('locked', {}) != expected['locked']:
         raise ValueError('published locks differ from the accepted transaction')
-    if publication.get('consumed') != load('build-transaction').published_inputs(state):
+    if publication.get('consumed') != expected['consumed']:
         raise ValueError('published inputs differ from the accepted transaction')
+    if publication != expected:
+        raise ValueError('publication metadata differs from the verified transaction')
     return state
 
 
@@ -268,7 +276,7 @@ def prepare_release(args):
         for rpm in sorted(args.output.rglob('*.rpm')):
             if rpm not in retained:
                 subprocess.run([os.environ.get('RPMX', 'rpmx'), 'sign', '--signing-key', str(args.signing_key), str(rpm)], check=True)
-    build_state = json.loads((args.output / 'build-state.json').read_text())
+    build_state = publication_state(state)
     build_state.update(commit=commit, candidate_commit=state['commit'], tree=tree)
     if args.signing_key:
         from planner.evidence import publish
