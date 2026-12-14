@@ -12,7 +12,7 @@ schema: 2
 package:
   name: binutils
   version: "2.46.1"
-  release: 1
+  release: 2
   summary: A GNU collection of binary utilities
   description: |
     The GNU binutils are a collection of binary tools: the linker, assembler,
@@ -62,6 +62,8 @@ build:
           - --disable-gprofng
           - --disable-nls
           - --disable-shared
+          # GCC hashes intermediate archives to identify compatible precompiled headers.
+          - --enable-deterministic-archives
     - uses: make/build
       with:
         args: [tooldir=/usr]
@@ -76,7 +78,11 @@ build:
       with:
         files: [COPYING3, COPYING3.LIB]
         outputs: [binutils, binutils-devel, binutils-static, binutils-doc]
+    # strip also rewrites archive headers. Use the newly built deterministic
+    # tool, including when the build root still has the previous binutils.
     - uses: strip
+      env:
+        STRIP: ./binutils/strip-new
 
   tests:
     - name: build
@@ -99,6 +105,20 @@ outputs:
           ld --version | grep -q 'GNU ld'
           as --version | grep -q 'GNU assembler'
           objdump --version | grep -q 'GNU objdump'
+
+      - name: deterministic-archives
+        packages: [bash-binsh, diffutils]
+        script: |
+          set -eu
+          printf '.globl example\nexample: .long 1\n' | as -o example.o
+          ar rcD expected.a example.o
+          ar rc actual.a example.o
+          cmp expected.a actual.a
+          ranlib actual.a
+          cmp expected.a actual.a
+          ar rcDT expected-thin.a example.o
+          ar rcT actual-thin.a example.o
+          cmp expected-thin.a actual-thin.a
 
   - name: binutils-devel
     summary: Binutils development headers and libraries
