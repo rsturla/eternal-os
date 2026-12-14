@@ -1,0 +1,73 @@
+schema: 2
+
+package:
+  name: xorgproto
+  version: "2026.1"
+  release: 1
+  summary: X.Org protocol headers
+  # The bundled COPYING notices also carry vendor-specific X permission grants.
+  license: MIT AND X11 AND BSD-2-Clause AND SGI-B-2.0 AND LicenseRef-Xorgproto-Legacy
+  upstream: https://gitlab.freedesktop.org/xorg/proto/xorgproto
+
+sources:
+  # Upstream tag xorgproto-2026.1
+  - name: xorgproto-2026.1
+    kind: git
+    digest: sha512:3faac660a94348adfbf5f3de68daffb28c3918b26367ac30014fd67ae907945a421050e8a9e9d42c960fc8d29535df1cdf350c90381be979723baa992b5b38c9
+    locators:
+      - kind: git
+        url: https://gitlab.freedesktop.org/xorg/proto/xorgproto.git
+        commit: 6d3907b6d5dc4aa7d7ee6ee5d7d8714e7466630b
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [pkgconf-devel, autoconf, automake, m4, libtool, perl, make, bash, coreutils, pkgconf, xorg-macros-devel]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args: [--disable-specs, --enable-legacy]
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+    - uses: license/copy
+      with:
+        files: [COPYING*]
+        outputs: [xorgproto-devel, xorgproto-legacy-devel]
+
+outputs:
+  - name: xorgproto-devel
+    summary: X.Org protocol headers
+    arch: noarch
+    files:
+      include: ['@dev', '@pkgconfig', /usr/share/licenses/xorgproto-devel/**]
+      exclude: [/usr/share/pkgconfig/printproto.pc, /usr/share/pkgconfig/trapproto.pc]
+      license: [/usr/share/licenses/xorgproto-devel/**]
+    tests:
+      - name: pkg-config
+        packages: [pkgconf, gcc, glibc-devel]
+        script: |
+          pkg-config --cflags xproto
+          pkg-config --cflags xextproto xf86miscproto
+          printf '%s\n' '#include <X11/Xproto.h>' '#include <X11/extensions/XI2proto.h>' > /tmp/proto.c
+          gcc -fsyntax-only /tmp/proto.c
+
+  # These two metadata files require Xau and Xt, which need the core headers.
+  - name: xorgproto-legacy-devel
+    summary: X Print and XTrap protocol metadata
+    arch: noarch
+    files:
+      include: [/usr/share/pkgconfig/printproto.pc, /usr/share/pkgconfig/trapproto.pc, /usr/share/licenses/xorgproto-legacy-devel/**]
+      license: [/usr/share/licenses/xorgproto-legacy-devel/**]
+    dependencies:
+      run: ['xorgproto-devel = ${package.version}-${package.release}']
+    tests:
+      - name: legacy-protocols
+        packages: [pkgconf]
+        script: |
+          pkg-config --exists printproto trapproto
