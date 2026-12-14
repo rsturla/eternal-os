@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / 'scripts') not in sys.path:
     sys.path.insert(0, str(ROOT / 'scripts'))
 
-from planner import repository
+from planner import evidence, repository
 from planner.repository import (
     RPMX, baseline_interface, baseline_packages, baseline_rpm, binary_directory, capture,
     checked_binaries, digest, frozen_view, inspect_rpm, load_state, primary, provenance,
@@ -98,6 +98,7 @@ def initialise(args: argparse.Namespace) -> None:
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
+        evidence.authenticate(args.published, previous)
         args.build_release = max(args.build_release, previous.get('build_release', 0) + 1)
         if previous.get('commit'):
             run('git', '-C', ROOT, 'merge-base', '--is-ancestor', previous['commit'], args.commit)
@@ -147,6 +148,8 @@ def initialise(args: argparse.Namespace) -> None:
                        'build_release': args.build_release, 'builds': {}, 'interfaces': {},
                        'baseline_interfaces': {}, 'requested': selected,
                        'repairs': sorted(repair_reasons), 'reasons': reasons}
+    if args.published:
+        evidence.restore(state, args.published)
     state['pending'] = select_wave(state, args, set(selected))
     write(args.state, state)
     emit(state)

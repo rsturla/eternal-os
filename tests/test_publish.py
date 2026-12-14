@@ -189,6 +189,26 @@ printf '%s\\n' '{version}' > %{{buildroot}}/opt/publish-test/{payload}
         state = json.loads((self.bucket / 'rolling/build-state.json').read_text())
         self.assertEqual(state['candidate_commit'], SHA)
         self.assertEqual(state['tree'], tree)
+        from planner.evidence import authenticate, read_index
+        base = (self.bucket / 'rolling').as_uri()
+        authenticate(base, state)
+        with self.assertRaises(subprocess.CalledProcessError):
+            authenticate(base, dict(state, tree='tampered'))
+        for arch in ARCHES:
+            directory = self.work / 'published' / arch
+            command('mergerepo_c', '--repo', base + '/' + arch, '--outputdir', directory,
+                    '--no-database', '--nogroups', '--noupdateinfo', '--compress-type=gz')
+            inventory = planner.baseline_packages(directory)
+            ref = state['evidence'][arch]
+            self.assertEqual(len(read_index(base, arch, ref, inventory)), 2)
+            with self.assertRaisesRegex(ValueError, 'RPM mismatch'):
+                read_index(base, arch, ref, [dict(item, checksum='sha256:bad') for item in inventory])
+            path = self.bucket / 'rolling/evidence' / ref
+            data = path.read_bytes()
+            path.write_bytes(data + b'x')
+            with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                read_index(base, arch, ref, inventory)
+            path.write_bytes(data)
         # Reusing the same candidate keeps existing signatures and exact RPM bytes.
         retry = self.work / 'retry-release'
         args[args.index('--output') + 1] = retry

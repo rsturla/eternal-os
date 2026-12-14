@@ -262,6 +262,9 @@ if [[ -d "$output/$archive/SRPMS/repodata" ]]; then
 fi
 
 if [[ -f "$output/$release/build-state.json" ]]; then
+  if [[ -d "$output/$release/evidence" ]]; then
+    sync_immutable "$output/$release/evidence" "$bucket_uri/$release/evidence"
+  fi
   upload_file "$output/$release/build-state.json" "$release/build-state.json" 'no-cache'
 fi
 

@@ -270,6 +270,9 @@ def prepare_release(args):
                 subprocess.run([os.environ.get('RPMX', 'rpmx'), 'sign', '--signing-key', str(args.signing_key), str(rpm)], check=True)
     build_state = json.loads((args.output / 'build-state.json').read_text())
     build_state.update(commit=commit, candidate_commit=state['commit'], tree=tree)
+    if args.signing_key:
+        from planner.evidence import publish
+        publish(args.output, state['arches'], build_state, args.signing_key)
     artifacts.write_json(args.output / 'build-state.json', build_state)
 
 
