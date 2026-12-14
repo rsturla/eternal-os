@@ -167,6 +167,8 @@ def payload_interfaces(path, names):
                     shutil.copyfileobj(stream, library)
                     library.flush()
                     report = elf_report(Path(library.name))
+                    if report and 'There is no dynamic section in this file.' in report:
+                        continue
                     obj = parse(report) if report else None
                     if obj is None:
                         complete = False

@@ -11,6 +11,7 @@ class Object(TypedDict):
     exports: dict[str, str]
     imports: list[str]
     dynamic: bool
+    executable: bool
     required: dict[str, str]
     weak: list[str]
 
@@ -37,7 +38,7 @@ def parse(report: str) -> Object | None:
         if version and library:
             versions[version[1]] = library
     imports, exports = set(), {}
-    weak, required = set(), {}
+    weak, strong, required = set(), set(), {}
     dynamic = False
     rows = 0
     for line in report.split("Symbol table '.dynsym'", 1)[1].splitlines():
@@ -59,7 +60,9 @@ def parse(report: str) -> Object | None:
             imports.add(name)
             if binding == 'WEAK':
                 weak.add(name)
-            elif len(names) == 2:
+            else:
+                strong.add(name)
+            if binding != 'WEAK' and len(names) == 2:
                 index = names[1][1:-1]
                 if index not in versions:
                     return None
@@ -74,9 +77,10 @@ def parse(report: str) -> Object | None:
             exports[key] = signature
     if not rows or rows != int(counts[0]):
         return None
-    return Object(target=target, soname=next(iter(sonames), ''),
+    executable = identity['Type'].startswith('EXEC') or bool(re.search(r'\(FLAGS_1\).*?\bPIE\b', report))
+    return Object(target=target, executable=executable, soname=next(iter(sonames), ''),
                   needed=re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', report),
-                  exports=exports, imports=sorted(imports), dynamic=dynamic, required=required, weak=sorted(weak))
+                  exports=exports, imports=sorted(imports), dynamic=dynamic, required=required, weak=sorted(weak - strong))
 
 
 def losses(old: Object, new: Object) -> set[str] | None:
@@ -102,3 +106,41 @@ def affected(old: Object, new: Object, consumers: dict[str, Object] | None) -> b
             return True
         direct |= old['soname'] in obj['needed'] and old['target'][:4] == obj['target'][:4]
     return not direct
+
+
+def verify_objects(arch: str, objects: dict[str, Object]) -> None:
+    """Check all release objects, including binaries outside the recipe catalog.
+
+    Plugins can resolve unversioned imports in their host process. Only an
+    executable supplies a closed starting point for that part of the check.
+    """
+    libraries: dict[tuple[tuple[str, ...], str], list[Object]] = {}
+    for obj in objects.values():
+        if obj['soname']:
+            libraries.setdefault((tuple(obj['target'][:4]), obj['soname']), []).append(obj)
+    for path, obj in objects.items():
+        target = tuple(obj['target'][:4])
+        todo = set(obj['needed'])
+        seen: set[str] = set()
+        missing = set(obj['imports']).difference(obj['weak']) if obj['executable'] else set()
+        while todo:
+            name = min(todo)
+            todo.remove(name)
+            seen.add(name)
+            providers = libraries.get((target, name), [])
+            if not providers:
+                raise ValueError(f'{arch} {path} requires missing library {name}')
+            for provider in providers:
+                for symbol, owner in obj['required'].items():
+                    if owner == name and symbol not in provider['exports']:
+                        raise ValueError(f'{arch} {path} requires missing {symbol} from {name}')
+            if missing:
+                # Never union exports from alternative instances of a SONAME.
+                missing = {symbol for symbol in missing
+                           if not all(symbol in provider['exports'] for provider in providers)}
+                common = set(providers[0]['needed'])
+                for provider in providers[1:]:
+                    common.intersection_update(provider['needed'])
+                todo.update(common - seen)
+        if missing:
+            raise ValueError(f'{arch} {path} has unresolved imports: {sorted(missing)}')
