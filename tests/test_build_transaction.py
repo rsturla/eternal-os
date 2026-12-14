@@ -56,6 +56,14 @@ class RebuildClosure(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'truncated'):
             TX.archive_fingerprint(io.BytesIO(archive(entries, 100, 0).getvalue()[:-3]))
 
+    def test_archive_fingerprint_preserves_linker_scripts_and_rejects_bad_members(self):
+        script = b'GROUP ( libc.so libc_nonshared.a )'
+        self.assertEqual(TX.archive_fingerprint(io.BytesIO(script)), hashlib.sha256(script).hexdigest())
+        for member in (b'short', b' ' * 58 + b'xx', b' ' * 48 + b'-1        `\n',
+                       b' ' * 48 + b'invalid   `\n'):
+            with self.subTest(member=member), self.assertRaises(ValueError):
+                TX.archive_fingerprint(io.BytesIO(b'!<arch>\n' + member))
+
     def test_build_order_uses_root_filters_and_not_runtime_dependencies(self):
         state = fixture()
         for arch in TX.ARCHES:
