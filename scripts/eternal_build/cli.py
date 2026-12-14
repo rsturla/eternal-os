@@ -86,6 +86,8 @@ def release_options(release_parser):
     release_parser.add_argument('--source-sha', required=True)
     release_parser.add_argument('--base-url', required=True)
     release_parser.add_argument('--signing-key', type=Path)
+    release_parser.add_argument('--incremental', action='store_true',
+                                help='stage changed RPMs and prior metadata for the existing bucket')
     release_parser.set_defaults(function=publication.prepare_release, request=Release)
 
 

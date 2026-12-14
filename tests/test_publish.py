@@ -239,6 +239,102 @@ printf '%s\\n' '{version}' > %{{buildroot}}/opt/publish-test/{payload}
         self.assertIn('published baseline moved', result.stderr)
         self.assertFalse((self.work / 'stale-release').exists())
 
+    def test_signed_delta_reuses_only_authenticated_unchanged_evidence(self):
+        self.check_delta(True)
+
+    def test_unsigned_delta_does_not_fetch_unchanged_binaries_or_sources(self):
+        self.check_delta(False)
+
+    def check_delta(self, signed):
+        from eternal_build.adapters import repository
+        from eternal_build.evidence import generation
+        from eternal_build.services.rolling import inventory
+        self.inputs('1', kept=True)
+        shutil.copytree(self.packages / 'x86_64', self.packages / 'aarch64')
+        (self.packages / 'probe').mkdir()
+        for arch in ARCHES:
+            (self.packages / arch).rename(self.packages / 'probe' / arch)
+        prior = {'commit': SHA}
+        if signed:
+            generation.publish(self.packages, list(ARCHES), prior, self.key)
+        (self.packages / 'build-state.json').write_text(json.dumps(prior))
+        self.publish(signed=signed)
+        rolling = self.bucket / 'rolling'
+        baseline = {arch: repository.baseline_packages(rolling / arch) for arch in ARCHES}
+        for arch, records in baseline.items():
+            for record in records:
+                record['url'] = (rolling / arch / record['url']).as_uri()
+        tree = command('git', '-C', ROOT, 'rev-parse', 'HEAD^{tree}').strip()
+        binary = self.fixture_root / 'RPMS/noarch/publish-fixture-2-1.noarch.rpm'
+        source = self.fixture_root / 'SRPMS/publish-fixture-2-1.src.rpm'
+        candidate = candidate_fixture(self.work / 'transaction', binary, source, baseline, tree)
+        delta = self.work / 'delta'
+        prepare = [ROOT / 'scripts/eternal-build', 'publish', '--candidate', candidate,
+                   '--source-sha', SHA, '--base-url', self.bucket.as_uri()]
+        args = [*prepare, '--incremental', '--output', delta]
+        if signed:
+            args.extend(['--signing-key', self.key])
+            manifest = rolling / 'build-state.json'
+            manifest.write_text(json.dumps(dict(prior, commit='forged')))
+            with self.assertRaisesRegex(AssertionError, 'BAD signature'):
+                command(*args)
+            manifest.write_text(json.dumps(prior))
+        # Even the origin cannot serve a retained RPM during preparation.
+        held = list(rolling.glob('*/publish-kept*.rpm'))
+        self.assertEqual(len(held), 3)
+        for path in held:
+            path.rename(path.with_suffix('.held'))
+        command(*args)
+        for path in held:
+            path.with_suffix('.held').rename(path)
+        self.assertEqual(len(list(delta.rglob('*.rpm'))), 3)
+        self.assertFalse((delta / '_baseline').exists())
+        if not signed:
+            # Full staging can rename retained files to their digest. Compare
+            # every logical identity and byte checksum independently of href.
+            full = self.work / 'full'
+            command(*prepare, '--output', full)
+            command(ROOT / 'scripts/publish-repo.sh', '--packages', full, '--output', self.work / 'mirror')
+        self.packages = delta
+        if signed:
+            manifest = json.loads((delta / 'build-state.json').read_bytes())
+            evidence = delta / 'evidence' / manifest['evidence']['x86_64']
+            intact = evidence.read_bytes()
+            evidence.write_bytes(b'damaged')
+            self.log.write_text('')
+            self.assertIn('evidence checksum mismatch', self.publish(signed=True, success=False).stderr)
+            self.assertFalse(any(op[:2] == ['s3', 'sync'] for op in self.operations()))
+            evidence.write_bytes(intact)
+            signature = delta / '.rolling/SRPMS/repodata/repomd.xml.asc'
+            intact = signature.read_bytes()
+            signature.write_bytes(b'damaged')
+            self.publish(signed=True, success=False)
+            signature.write_bytes(intact)
+        self.publish(signed=signed)
+        state = json.loads((rolling / 'build-state.json').read_bytes())
+        generation.authenticate(rolling.as_uri(), state)
+        for arch in (*ARCHES, 'SRPMS'):
+            self.assertEqual(self.records('rolling', arch), {('publish-fixture', '2'), ('publish-kept', '1')})
+            if not signed:
+                expected = inventory(self.work / 'mirror/rolling' / arch)
+                self.assertEqual({k: v[:2] for k, v in inventory(rolling / arch).items()},
+                                 {k: v[:2] for k, v in expected.items()})
+            for algorithm, checksum, name in inventory(rolling / arch).values():
+                self.assertEqual(repository.digest(rolling / arch / name, algorithm), checksum)
+            if signed and arch != 'SRPMS':
+                records = generation.read_index(rolling.as_uri(), arch, state['evidence'][arch],
+                                                repository.baseline_packages(rolling / arch))
+                self.assertEqual(len(records), 2)
+        # A retry of the accepted candidate must preserve the published bytes.
+        retry = self.work / 'retry'
+        args[args.index('--output') + 1] = retry
+        if not signed:
+            for path in rolling.glob('*/*.rpm'):
+                path.unlink()
+        command(*args)
+        for rpm in delta.rglob('*.rpm'):
+            self.assertEqual(rpm.read_bytes(), (retry / rpm.relative_to(delta)).read_bytes())
+
     def test_incremental_rolling_keeps_bucket_objects_and_rejects_stale_indexes(self):
         from eternal_build.adapters import repodata
         self.inputs('1', kept=True)

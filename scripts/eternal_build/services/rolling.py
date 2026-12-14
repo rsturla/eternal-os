@@ -1,11 +1,14 @@
 """Compose rolling metadata over immutable objects already present in the bucket."""
 
+import json
+import re
 from pathlib import Path
 import shutil
 import tempfile
 
 from eternal_build.adapters import filtering, repodata, repository
 from eternal_build.evidence import generation
+from eternal_build.planner.graph import ARCHES
 
 
 def inventory(directory: Path) -> dict:
@@ -20,6 +23,10 @@ def inventory(directory: Path) -> dict:
             raise ValueError(f'incomplete or non-local package in {directory}')
         identity = (package.findtext('{*}name'), package.findtext('{*}arch'),
                     version.get('epoch', '0'), version.get('ver'), version.get('rel'))
+        if (not all(identity) or not location.attrib['href']
+                or not re.fullmatch(r'sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128}',
+                                    f"{checksum.get('type')}:{checksum.text}")):
+            raise ValueError(f'invalid package identity or checksum in {directory}')
         if identity in records:
             raise ValueError(f'duplicate package identity: {identity}')
         records[identity] = (checksum.get('type'), checksum.text, location.attrib['href'])
@@ -31,6 +38,10 @@ def compose(previous: Path, delta: Path, archive: Path, replaced: set[str], key:
     with tempfile.TemporaryDirectory(dir=delta.parent) as temp:
         retained = Path(temp) / 'retained'
         merged = Path(temp) / 'merged'
+        original = previous / 'repodata/repomd.xml'
+        if key:
+            generation.signature(original.read_bytes(), key.read_bytes(), original.with_suffix('.xml.asc').read_text())
+        repodata.verify(original)
         filtering.filter_repository(previous, retained, replaced)
         old = inventory(retained)
         new = inventory(delta)
@@ -61,7 +72,13 @@ def compose(previous: Path, delta: Path, archive: Path, replaced: set[str], key:
 def assemble(packages: Path, rolling: Path, archive: Path, key: Path | None) -> None:
     snapshots = packages / '.rolling'
     replaced = filtering.replacements(packages)
-    if not replaced or {p.name for p in snapshots.iterdir()} != {'x86_64', 'aarch64', 'SRPMS'}:
+    if not replaced or {p.name for p in snapshots.iterdir()} != {*ARCHES, 'SRPMS'}:
         raise ValueError('incomplete rolling snapshot')
     for previous in snapshots.iterdir():
         compose(previous, rolling / previous.name, archive / previous.name, replaced, key)
+    if key:
+        # Reconcile the signed evidence with the actual merged indexes before upload.
+        manifest = json.loads((rolling / 'build-state.json').read_bytes())
+        for arch in ARCHES:
+            generation.read_index(rolling.resolve().as_uri(), arch, manifest['evidence'][arch],
+                                  repository.baseline_packages(rolling / arch))

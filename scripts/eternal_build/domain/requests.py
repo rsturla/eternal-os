@@ -122,3 +122,4 @@ class Release:
     base_url: str
     output: Path
     signing_key: Path | None = None
+    incremental: bool = False
