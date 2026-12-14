@@ -223,3 +223,46 @@ class FingerprintReplay(unittest.TestCase):
         data = yaml.safe_load((FIXTURES / 'fingerprint.yaml').read_text())
         self.assertEqual(TX.fingerprint([data['record']]), data['normal'])
         self.assertEqual(TX.fingerprint([data['record']], all_files=True), data['policy'])
+
+
+class ToolReplay(unittest.TestCase):
+    def test_rebuilds_after_the_four_reproducibility_updates(self):
+        data = yaml.safe_load((FIXTURES / 'tools.yaml').read_text())
+        installed = {name: group['installed'] for group in data['groups'] for name in group['consumers']}
+        self.assertEqual(len(installed), 119)
+        state = dict(arches=list(TX.ARCHES), catalog={name: {'targets': {}} for name in installed},
+                     published={'locked': {}, 'consumed': {}}, builds={}, baseline={}, policy={},
+                     interfaces={}, baseline_interfaces={}, surfaces={})
+        for arch in TX.ARCHES:
+            state['baseline'][arch] = []
+            providers = data['changes'][arch]
+            for provider, rpms in providers.items():
+                for index, key in enumerate(('baseline_interfaces', 'interfaces')):
+                    identity = f'{arch}/{provider}/{index}'
+                    state[key].setdefault(provider, {})[arch] = identity
+                    # Equal fields have been omitted from the recording.
+                    view = state['surfaces'][identity] = {}
+                    for rpm, changes in rpms.items():
+                        view[rpm] = dict(arch=arch, provides=[rpm], contract='', abi='', incorporated='', tools='')
+                        view[rpm].update({kind: pair[index] for kind, pair in changes.items()})
+            for name, names in installed.items():
+                outputs = [{'name': rpm, 'provides': [rpm]} for rpm in providers.get(name, {})]
+                state['catalog'][name]['targets'][arch] = dict(sources=[name], requires=[], build_requires=[],
+                                                               candidate_repository=None, outputs=outputs)
+                locked = {p: sorted(set(names) & rpms.keys()) for p, rpms in providers.items() if set(names) & rpms.keys()}
+                self.assertEqual(sorted(n for group in locked.values() for n in group), names)
+                state['published']['locked'].setdefault(name, {})[arch] = locked
+                state['published']['consumed'].setdefault(name, {})[arch] = sorted(locked)
+
+        # These are hypothetical approvals. Default behaviour still requires tool rebuilds.
+        self.assertEqual(len(TX.next_packages(state)), 119)
+        reviewed = set()
+        for provider, expected in [('binutils', 47), ('python-3.15', 21), ('perl-5.44', 0)]:
+            reviewed.add(provider)
+            entries = [r for r in data['rules'] if r['provider'] in reviewed]
+            state['future_tools'] = TX.tool_transitions(entries, state['catalog'], TX.ARCHES)
+            self.assertEqual(len(TX.next_packages(state)), expected)
+        state['future_tools'] = [r for r in state['future_tools'] if r['arch'] == 'x86_64']
+        reasons = TX.next_packages(state)
+        self.assertEqual(len(reasons), 119)
+        self.assertTrue(all(r.endswith('on aarch64') for rows in reasons.values() for r in rows))

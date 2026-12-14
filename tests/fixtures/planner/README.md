@@ -53,3 +53,31 @@ of external repository assembly and rpmx resolution.
 The x86_64 bash-binsh record retains the four fields read by the fingerprint
 function. Its shell symlink counts in both modes. The license counts only in
 the full policy digest. Both reference hashes were computed with fd75d1b.
+
+## Reproducibility changes in #100
+
+`tools.yaml` projects the verified RPM changes from #99 to the first #100
+run onto the input locks of the 119 recipes in #99. The 238 readiness records
+agree on the relevant installed binaries across both architectures. The
+capture verifies each recorded source-provider list, checks the RPM SHA-256
+values against the transaction and compares contracts, shared library exports,
+incorporated files and tools. It retains only differences used for invalidation.
+There were no ABI or contract differences. The projection tests consumer
+selection after the four recipe changes, without simulating wave order or
+claiming the original jobs ran with this policy. All rules here are hypothetical.
+No transition is applied to production by this fixture.
+
+To regenerate, download the archives below into one directory before artifact
+expiry. Keep the workflow artifact name for each binary ZIP and prefix it
+with `99-` or `100-` as indicated. Each binary set needs both architectures.
+
+| Run | Archives |
+| --- | --- |
+| [#99 wave 23](https://github.com/rsturla/eternal-os/actions/runs/49298598013) | transaction-w24 as 99-w24.zip |
+| [#100 wave 14](https://github.com/rsturla/eternal-os/actions/runs/49277401958) | transaction-w15 as 100-w15.zip and 100-binary-w14 for libffi, perl-5.44 and python-3.15 |
+| [#99 wave 13](https://github.com/rsturla/eternal-os/actions/runs/49267266626) | 99-binary-w13 for binutils, libffi, perl-5.44 and python-3.15 |
+| [#100 wave 13](https://github.com/rsturla/eternal-os/actions/runs/49275325026) | 100-binary-w13 for binutils |
+
+With PyYAML, rpm, rpm2archive and GNU readelf installed, run
+`python3 tests/fixtures/planner/capture_tools.py DIRECTORY` from the checkout.
+Compare stdout with `tools.yaml`. Recapture after changing file classification.
