@@ -34,7 +34,7 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
     profile = bundle / 'test-profile.yaml'
     profile.write_text('repositories: []\n')
     ARTIFACTS.write_json(bundle / 'manifest.json', {
-        'schema': 1, 'package': 'probe', 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
+        'schema': 1, 'package': 'probe', 'recipe_hash': 'recipe', 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
         'sources': [{'file': srpm.name, 'sha256': ARTIFACTS.digest(srpm)}],
         'targets': dict.fromkeys(ARCHES, {}), 'test_profile': ARTIFACTS.digest(profile),
         'has_tests': dict.fromkeys(ARCHES, True),
@@ -108,6 +108,31 @@ class AcceptedCandidate(unittest.TestCase):
             EXPORT.verify_candidate(self.candidate, TREE)
         self.rewrite(receipt, lambda data: data.update(acceptance_repository='aarch64', acceptance='failed'))
         with self.assertRaisesRegex(ValueError, 'acceptance did not pass'):
+            EXPORT.verify_candidate(self.candidate, TREE)
+
+    def test_inventory_cannot_authorize_extra_packages_or_sources(self):
+        for relative in ['other/x86_64/extra.rpm', 'probe/src/extra.src.rpm',
+                         'probe/extra.rpm', 'probe/x86_64/extra.json']:
+            with self.subTest(relative=relative):
+                path = self.candidate / 'packages' / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'unaccepted')
+                inventory = self.candidate / 'candidate.json'
+                original = inventory.read_bytes()
+                manifest = json.loads(original)
+                manifest['files'][path.relative_to(self.candidate).as_posix()] = ARTIFACTS.digest(path)
+                ARTIFACTS.write_json(inventory, manifest)
+                with self.assertRaisesRegex(ValueError, 'package set differs|unexpected candidate'):
+                    EXPORT.verify_candidate(self.candidate, TREE)
+                inventory.write_bytes(original)
+                path.unlink()
+                if relative.startswith('other/'):
+                    path.parent.rmdir()
+                    path.parent.parent.rmdir()
+
+    def test_candidate_recipe_must_match_the_planner(self):
+        self.rewrite(self.candidate / 'state.json', lambda state: state['catalog']['probe'].update(hash='changed'))
+        with self.assertRaisesRegex(ValueError, 'source recipe differs'):
             EXPORT.verify_candidate(self.candidate, TREE)
 
     def test_source_target_cannot_omit_an_architecture(self):
