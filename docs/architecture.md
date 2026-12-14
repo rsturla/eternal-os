@@ -160,14 +160,15 @@ architecture. It groups published RPMs by source and maps each capability to
 its providers. The planner keeps binary names so repository exclusions still
 apply. It follows reverse dependencies from candidate providers to consumers,
 then compares each consumer's recorded view. Removed outputs and runtime
-requirements can trigger repairs. Only build inputs and explicit policy rules
-determine their order.
+requirements can trigger repairs. Neither determines build order.
 
-The scheduler groups cycles using two iterative graph traversals. A group
-can proceed when it has no outstanding providers outside the group. Each
-recipe must still pass rpmx resolution on all targets. The planner discards
-the indexes after the wave and recreates them from the next snapshot. Git,
-checkpoints and published metadata contain no generated index.
+The first wave tries every selected recipe unless a provenance repair requires
+provider ordering. For ordered waves, the scheduler uses build inputs and
+explicit policy rules. It groups cycles with two iterative graph traversals
+(Kosaraju's algorithm). A group can proceed when all its outstanding providers
+belong to the group. Each recipe must still pass rpmx resolution on all targets.
+The planner recreates the indexes from each new snapshot. Git, checkpoints
+and published metadata contain no generated index.
 
 The standalone `build-all.sh` helper uses local recipe stamps. Use the
 transaction path for dependency repairs, whole-repository acceptance and

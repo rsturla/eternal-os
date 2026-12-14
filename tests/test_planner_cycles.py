@@ -30,7 +30,7 @@ class ReadyComponents(unittest.TestCase):
                     edges[consumer].add(provider)
             self.assertEqual(ready_components(edges), reference(edges), edges)
 
-    def test_deep_chain_and_cycle_do_not_require_recursive_calls(self):
+    def test_deep_chain_and_cycle_readiness(self):
         edges = {str(i): {str(i + 1)} for i in range(4999)}
         edges['4999'] = set()
         self.assertEqual(ready_components(edges), ['4999'])
