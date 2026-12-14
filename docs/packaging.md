@@ -630,8 +630,7 @@ rpmx test packages/NAME/package.yaml --install-dir out/NAME/ARCH --arch ARCH \
   --test-profile profiles/eternal.profile.yaml
 ```
 
-`--no-tests` explicitly disables both phases. Private OpenSSF seed preparation
-runs source builds only; its RPM is a build prerequisite, not an accepted release.
+`--no-tests` explicitly disables both phases.
 
 For a batch, `build-all.sh --defer-acceptance` runs source tests and leaves
 acceptance to a separate invocation. It cannot be combined with `--no-tests`.
