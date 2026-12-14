@@ -6,11 +6,11 @@ package:
   # CI appends +build<Unix timestamp> to rebuilt rolling packages; the counter
   # is supplied at build time and is not part of the recipe or lock.
   version: "1"
-  release: 2
-  summary: Eternal Linux base directories and network configuration
+  release: 3
+  summary: Eternal Linux base directories, accounts and network configuration
   description: |
-    Eternal-specific directories, loopback host names and common service
-    and protocol names. The filesystem package owns the FHS directories.
+    Eternal-specific directories, root and nobody accounts, loopback host
+    names and network services. The filesystem package owns the FHS directories.
   license: MIT
   upstream: https://github.com/rsturla/eternal-os
 
@@ -23,7 +23,10 @@ build:
   pipeline:
     - runs: |
         install -d -m 0755 "$STAGE/etc/eternal"
-        install -m 0644 hosts services protocols "$STAGE/etc/"
+        install -m 0644 passwd group hosts services protocols "$STAGE/etc/"
+        install -d -m 0755 "$STAGE/etc/profile.d"
+        install -m 0644 profile shells nsswitch.conf "$STAGE/etc/"
+        install -m 0644 locale.sh "$STAGE/etc/profile.d/"
         install -d -m 0755 "$STAGE/usr/lib/eternal"
         install -d -m 0755 "$STAGE/usr/share/eternal"
         install -d -m 0755 "$STAGE/var/lib/eternal"
@@ -36,20 +39,33 @@ build:
 
 outputs:
   - name: eternal-baselayout
-    summary: Eternal Linux base directories and network configuration
+    summary: Eternal Linux base directories, accounts and network configuration
     arch: noarch
     files:
       license:
         - /usr/share/licenses/eternal-baselayout/LICENSE
       config:
+        - /etc/passwd
+        - /etc/group
         - /etc/hosts
+        - /etc/nsswitch.conf
+        - /etc/profile
+        - /etc/profile.d/locale.sh
+        - /etc/shells
         - /etc/services
         - /etc/protocols
       noreplace:
+        - /etc/passwd
+        - /etc/group
         - /etc/hosts
+        - /etc/nsswitch.conf
+        - /etc/profile
+        - /etc/profile.d/locale.sh
+        - /etc/shells
         - /etc/services
         - /etc/protocols
       directories:
+        - {path: /etc/profile.d, mode: "0755", user: root, group: root}
         - path: /etc/eternal
           mode: "0755"
           user: root
@@ -92,3 +108,21 @@ tests:
       assert socket.getprotobyname("tcp") == socket.IPPROTO_TCP
       assert socket.getprotobyname("udp") == socket.IPPROTO_UDP
       PY
+  - name: account-lookup
+    packages: [coreutils, grep]
+    script: |
+      test "$(id -u root)" = 0
+      test "$(id -g root)" = 0
+      grep -qx 'root:!:0:0:root:/root:/bin/sh' /etc/passwd
+      test -x /usr/bin/false
+      test "$(id -u nobody)" = 65534
+      test "$(id -g nobody)" = 65534
+      test "$(id -gn nobody)" = nobody
+      grep -qx 'nobody:!:65534:65534:Unprivileged user:/:/usr/bin/false' /etc/passwd
+  - name: login-defaults
+    packages: [bash-binsh, coreutils, grep]
+    script: |
+      grep -qx 'hosts: files dns' /etc/nsswitch.conf
+      grep -qx /bin/sh /etc/shells
+      env -u LANG /bin/sh -c '. /etc/profile; test "$LANG" = C.UTF-8'
+      LANG=C /bin/sh -c '. /etc/profile; test "$LANG" = C'
