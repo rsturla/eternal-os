@@ -7,8 +7,6 @@
 # The runtime package contains only the tools and linker scripts. Headers,
 # static libraries and man pages are separate subpackages, so a minimal image
 # does not pull development files just to get `ld` or `as`.
-#
-# The bootstrap variant lives in bootstrap/recipes/binutils/package.yaml.
 schema: 2
 
 package:
