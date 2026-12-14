@@ -42,13 +42,17 @@ jobs:
           path: .work/candidates
           run-id: ${{ inputs.snapshot_run }}
           github-token: ${{ github.token }}
-      - name: Restore acquired inputs
+      - name: Identify pinned source files
+        id: sources
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: ./scripts/eternal-build github source-cache --recipe "packages/$PACKAGE/package.yaml"
+      - name: Cache pinned source files
+        if: steps.sources.outputs.key != ''
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/rpmx/cas
-          key: source-${{ inputs.package }}-${{ github.sha }}-${{ github.run_id }}-${{ inputs.wave }}
-          restore-keys: |
-            source-${{ inputs.package }}-
+          path: ${{ steps.sources.outputs.paths }}
+          key: source-v2-${{ steps.sources.outputs.key }}
       - name: Prepare shared source RPMs
         env:
           PACKAGE: ${{ inputs.package }}

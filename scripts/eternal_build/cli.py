@@ -112,6 +112,9 @@ def github_commands(parser):
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
         if name == 'sources':
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
+    command = commands.add_parser('source-cache')
+    command.add_argument('--recipe', type=Path, required=True)
+    command.set_defaults(function=github.source_cache)
     command = commands.add_parser('candidate')
     command.add_argument('--commit', required=True)
     command.add_argument('--run', type=int)

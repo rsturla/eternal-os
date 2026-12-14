@@ -79,6 +79,27 @@ def outputs(values):
             stream.write(f'{name}={encoded}\n')
 
 
+def source_cache(args):
+    """Save only pinned source objects. Resolved RPMs share this CAS."""
+    import yaml
+    recipe = yaml.safe_load(args.recipe.read_text())
+    sources = sorted({source['digest'].lower() for source in recipe.get('sources', [])
+                      if source.get('kind') in ('archive', 'git')})
+    if not sources:
+        outputs({'key': ''})
+        return
+    if not all(re.fullmatch(r'sha512:[a-f0-9]{128}|sha256:[a-f0-9]{64}', value)
+               for value in sources):
+        raise ValueError('invalid source cache digest')
+    outputs({'key': hashlib.sha256('\n'.join(sources).encode()).hexdigest()})
+    # Only fixed-format digests can reach the multiline Actions output.
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
+        print('paths<<END_SOURCES', file=stream)
+        for value in sources:
+            print('~/.cache/rpmx/cas/' + value.replace(':', '/'), file=stream)
+        print('END_SOURCES', file=stream)
+
+
 def initialise(args):
     state = load_state(args.transaction / 'state.json')
     context = {'root_run': int(os.environ['GITHUB_RUN_ID']), 'runs': {},
