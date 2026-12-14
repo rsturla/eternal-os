@@ -189,7 +189,7 @@ printf '%s\\n' '{version}' > %{{buildroot}}/opt/publish-test/{payload}
         state = json.loads((self.bucket / 'rolling/build-state.json').read_text())
         self.assertEqual(state['candidate_commit'], SHA)
         self.assertEqual(state['tree'], tree)
-        from planner.evidence import authenticate, read_index
+        from planner.evidence import authenticate, read_index, restore
         base = (self.bucket / 'rolling').as_uri()
         authenticate(base, state)
         with self.assertRaises(subprocess.CalledProcessError):
@@ -200,7 +200,16 @@ printf '%s\\n' '{version}' > %{{buildroot}}/opt/publish-test/{payload}
                     '--no-database', '--nogroups', '--noupdateinfo', '--compress-type=gz')
             inventory = planner.baseline_packages(directory)
             ref = state['evidence'][arch]
-            self.assertEqual(len(read_index(base, arch, ref, inventory)), 2)
+            records = read_index(base, arch, ref, inventory)
+            self.assertEqual(len(records), 2)
+            catalog = {'probe': {'targets': {arch: {'sources': [rpm['source'] for rpm in records]}}}}
+            transaction = {'published': state, 'arches': [arch], 'baseline': {arch: inventory},
+                           'catalog': catalog, 'policy': {}, 'baseline_interfaces': {}}
+            inventory[0]['requires'] = ['forged']
+            restore(transaction, base)
+            self.assertNotIn('forged', inventory[0]['requires'])
+            key = transaction['baseline_interfaces']['probe'][arch]
+            self.assertEqual(set(transaction['surfaces'][key]), {'publish-fixture', 'publish-kept'})
             with self.assertRaisesRegex(ValueError, 'RPM mismatch'):
                 read_index(base, arch, ref, [dict(item, checksum='sha256:bad') for item in inventory])
             path = self.bucket / 'rolling/evidence' / ref

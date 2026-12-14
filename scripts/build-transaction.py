@@ -189,7 +189,13 @@ def reuse(args: argparse.Namespace) -> None:
                      if build_inputs(old_tree, name) != build_inputs(tree, name))
     for arch in architectures(state):
         baseline = args.previous.parent / 'baseline' / arch
-        if baseline_packages(baseline) != state['baseline'][arch]:
+        inventory = baseline_packages(baseline)
+        if state.get('published', {}).get('evidence'):
+            # The stored dependency lists came from signed RPM headers.
+            # Verify the remaining fields, including the RPM checksums.
+            for entry, saved in zip(inventory, state['baseline'][arch]):
+                entry.update(provides=saved['provides'], requires=saved['requires'])
+        if inventory != state['baseline'][arch]:
             raise ValueError('reused baseline metadata differs from the transaction')
         for package, build in state['builds'].items():
             directory = binary_directory(args.artifacts, package, arch, build['wave'])

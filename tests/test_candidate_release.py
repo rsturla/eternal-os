@@ -102,6 +102,15 @@ class AcceptedCandidate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'candidate locked'):
             EXPORT.verify_candidate(self.candidate, TREE)
 
+    def test_cannot_sign_candidate_chosen_hashes_or_release(self):
+        path = self.candidate / 'packages/build-state.json'
+        for key, value in [('hashes', {'probe': 'wrong'}), ('schema', 99), ('build_release', 1000), ('extra', {})]:
+            original = json.loads(path.read_text())
+            self.rewrite(path, lambda data: data.update({key: value}))
+            with self.assertRaisesRegex(ValueError, 'publication metadata'):
+                EXPORT.verify_candidate(self.candidate, TREE)
+            self.rewrite(path, lambda data: (data.clear(), data.update(original)))
+
     def test_published_inputs_must_match_the_accepted_build(self):
         path = self.candidate / 'packages/build-state.json'
         self.rewrite(path, lambda data: data['consumed']['probe'].update(aarch64=[]))
