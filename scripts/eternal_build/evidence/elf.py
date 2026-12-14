@@ -1,6 +1,8 @@
 """Directional ELF compatibility using GNU readelf in the C locale."""
 
+import posixpath
 import re
+import stat
 
 from eternal_build.domain.elf import Object
 
@@ -97,7 +99,38 @@ def affected(old: Object, new: Object, consumers: dict[str, Object] | None) -> b
     return not direct
 
 
-def verify_objects(arch: str, objects: dict[str, Object]) -> None:
+def verify_inventory(arch: str, records: list[dict]) -> None:
+    """Resolve installed library aliases within the release, never on the host."""
+    objects: dict[str, Object] = {}
+    installed: dict[str, list[Object]] = {}
+    links: dict[str, str] = {}
+    for rpm in records:
+        if 'objects' not in rpm:
+            raise ValueError(f'incomplete ELF inventory for {rpm["name"]}/{arch}')
+        for path, obj in rpm['objects'].items():
+            objects[f'{rpm["name"]}:{path}'] = obj
+            installed.setdefault(path, []).append(obj)
+        for path, _, mode, link in rpm['payload']:
+            if stat.S_ISLNK(int(mode, 8)):
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(path), link))
+                if links.setdefault(path, target) != target:
+                    raise ValueError(f'conflicting library alias {path}')
+    aliases: dict[str, list[Object]] = {}
+    for path, target in links.items():
+        if posixpath.dirname(path) not in ('/lib', '/lib64', '/usr/lib', '/usr/lib64'):
+            continue
+        seen = {path}
+        while target in links and target not in seen:
+            seen.add(target)
+            target = links[target]
+        if target in installed and target not in seen:
+            aliases.setdefault(posixpath.basename(path), []).extend(
+                obj for obj in installed[target] if obj['soname'])
+    verify_objects(arch, objects, aliases)
+
+
+def verify_objects(arch: str, objects: dict[str, Object],
+                   aliases: dict[str, list[Object]] | None = None) -> None:
     """Check all release objects, including binaries outside the recipe catalog.
 
     Plugins can resolve unversioned imports in their host process. Only an
@@ -107,9 +140,15 @@ def verify_objects(arch: str, objects: dict[str, Object]) -> None:
     for obj in objects.values():
         if obj['soname']:
             libraries.setdefault((tuple(obj['target'][:4]), obj['soname']), []).append(obj)
+    for name, providers in (aliases or {}).items():
+        for provider in providers:
+            libraries.setdefault((tuple(provider['target'][:4]), name), []).append(provider)
     for path, obj in objects.items():
         target = tuple(obj['target'][:4])
         todo = set(obj['needed'])
+        for symbol, owner in obj['required'].items():
+            if owner not in todo:
+                raise ValueError(f'{arch} {path} requires missing {symbol} from undeclared {owner}')
         seen: set[str] = set()
         missing = set(obj['imports']).difference(obj['weak']) if obj['executable'] else set()
         while todo:
