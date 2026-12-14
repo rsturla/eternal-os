@@ -1,0 +1,400 @@
+arches: [x86_64, aarch64]
+policy:
+  openssf-compiler-options: ['*']
+common: [bash, bash-binsh, binutils, coreutils, diffutils, findutils, gawk, gcc-16-default, glibc-2.44, glibc-2.44-devel,
+  grep, gzip, make, openssf-compiler-options, patch, pkgconf, sed, tar]
+recipes:
+  acl:
+    requires: [gcc, gettext, libattr-devel, libtool]
+    provides: [libacl-devel]
+  attr:
+    requires: [gcc, gettext, libtool]
+    provides: [libattr-devel]
+  audit:
+    requires: [autoconf, automake, gcc, kernel-headers, libcap-ng-devel, libtool]
+    provides: [audit-libs-devel]
+  autoconf:
+    requires: [m4, perl]
+    provides: [autoconf]
+  automake:
+    requires: [autoconf, m4, perl]
+    provides: [automake]
+  basesystem:
+    requires: []
+    provides: []
+  bash:
+    requires: [bison, gcc, gettext, ncurses-devel, texinfo]
+    provides: [bash, bash-binsh]
+  binutils:
+    requires: [bison, flex, gcc, texinfo, zlib-devel]
+    provides: [binutils]
+  bison:
+    requires: [gcc, m4]
+    provides: [bison]
+  bzip2:
+    requires: [gcc]
+    provides: [bzip2-devel]
+  ca-certificates:
+    requires: [python3]
+    provides: []
+  cmake:
+    requires: [bzip2-devel, expat-devel, gcc, gcc-c++, jsoncpp-devel, libarchive-devel, libcurl-devel, libuv-devel, rhash-devel,
+      xz-devel, zlib-devel, zstd-devel]
+    provides: [cmake]
+  coreutils:
+    requires: [gcc, gmp-devel, libacl-devel, libattr-devel, libcap-devel, libselinux-devel]
+    provides: [coreutils]
+  curl:
+    requires: [gcc, libidn2-devel, libnghttp2-devel, libpsl-devel, openssl-devel, zlib-devel, zstd-devel]
+    provides: [libcurl-devel]
+  diffutils:
+    requires: [gcc]
+    provides: [diffutils]
+  dnf5:
+    requires: [bzip2-devel, cmake, file-devel, fmt-devel, gcc, gcc-c++, glib2-devel, json-c-devel, libacl-devel, libarchive-devel,
+      libcap-devel, libcurl-devel, librepo-devel, libselinux-devel, libsmartcols-devel, libsolv-devel, libxml2-devel, openssl-devel,
+      popt-devel, python3, rpm-devel, sqlite-devel, toml11-devel, xz-devel, zchunk-devel, zlib-devel, zstd-devel]
+    provides: []
+  docbook-style-xsl:
+    requires: []
+    provides: [docbook-style-xsl]
+  eternal-base:
+    requires: []
+    provides: []
+  eternal-baselayout:
+    requires: []
+    provides: []
+  eternal-release:
+    requires: []
+    provides: []
+  expat:
+    requires: [gcc, gcc-c++]
+    provides: [expat-devel]
+  file:
+    requires: [gcc]
+    provides: [file, file-devel]
+  filesystem:
+    requires: []
+    provides: []
+  findutils:
+    requires: [gcc]
+    provides: [findutils]
+  flex:
+    requires: [bison, flex, gcc, m4]
+    provides: [flex]
+  fmt:
+    requires: [cmake, gcc, gcc-c++]
+    provides: [fmt-devel]
+  gawk:
+    requires: [gcc, gmp-devel, mpfr-devel]
+    provides: [gawk]
+  gcc-13:
+    requires: [bison, file, flex, gcc, gcc-c++, gettext, glibc-devel, glibc-iconv, gmp-devel, isl-devel, kernel-headers, libmpc-devel,
+      libstdc++-devel, mpfr-devel, python3, texinfo, zlib-devel]
+    provides: [gcc, gcc-c++]
+  gcc-14:
+    requires: [bison, file, flex, gcc, gcc-c++, gettext, glibc-devel, glibc-iconv, gmp-devel, isl-devel, kernel-headers, libmpc-devel,
+      libstdc++-devel, mpfr-devel, python3, texinfo, zlib-devel]
+    provides: [gcc, gcc-c++]
+  gcc-15:
+    requires: [bison, file, flex, gcc, gcc-c++, gettext, glibc-devel, glibc-iconv, gmp-devel, isl-devel, kernel-headers, libmpc-devel,
+      libstdc++-devel, mpfr-devel, python3, texinfo, zlib-devel]
+    provides: [gcc, gcc-c++]
+  gcc-16:
+    requires: [bison, file, flex, gcc, gcc-c++, gettext, glibc-devel, glibc-iconv, gmp-devel, isl-devel, kernel-headers, libmpc-devel,
+      libstdc++-devel, mpfr-devel, python3, texinfo, zlib-devel]
+    provides: [gcc, gcc-16-default, gcc-c++, libstdc++-devel]
+  gettext:
+    requires: [gcc, gcc-c++, libunistring-devel, libxml2-devel, ncurses-devel, perl]
+    provides: [gettext, gettext-devel]
+  glib2:
+    requires: [gcc, libffi-devel, libmount-devel, meson, ninja, pcre2-devel, python3, zlib-devel]
+    provides: [glib2-devel]
+  glibc-2.43:
+    requires: [bison, flex, gcc, gettext, kernel-headers, python3, texinfo]
+    provides: [glibc-devel, glibc-iconv]
+  glibc-2.44:
+    requires: [bison, flex, gcc, gettext, kernel-headers, python3, texinfo]
+    provides: [glibc-2.44, glibc-2.44-devel, glibc-devel, glibc-iconv]
+  gmp:
+    requires: [gcc, m4]
+    provides: [gmp-devel]
+  golang-1.26:
+    requires: [gcc, glibc-devel, golang-1.26]
+    provides: [golang-1.26]
+  golang-1.27:
+    requires: [gcc, glibc-devel, golang-1.26]
+    provides: []
+  grep:
+    requires: [gcc, pcre2-devel]
+    provides: [grep]
+  gzip:
+    requires: [gcc]
+    provides: [gzip]
+  isl:
+    requires: [gcc, gmp-devel]
+    provides: [isl-devel]
+  json-c:
+    requires: [cmake, gcc]
+    provides: [json-c-devel]
+  jsoncpp:
+    requires: [cmake, gcc, gcc-c++]
+    provides: [jsoncpp-devel]
+  kernel-headers:
+    requires: [gcc]
+    provides: [kernel-headers]
+  libarchive:
+    requires: [bzip2-devel, gcc, libacl-devel, openssl-devel, xz-devel, zlib-devel, zstd-devel]
+    provides: [libarchive-devel]
+  libcap:
+    requires: [gcc]
+    provides: [libcap-devel]
+  libcap-ng:
+    requires: [autoconf, automake, gcc, libtool, pkgconf-devel]
+    provides: [libcap-ng-devel]
+  libffi:
+    requires: [gcc]
+    provides: [libffi-devel]
+  libidn2:
+    requires: [gcc, libunistring-devel]
+    provides: [libidn2-devel]
+  libpsl:
+    requires: [gcc, libidn2-devel, libunistring-devel, python3]
+    provides: [libpsl-devel]
+  librepo:
+    requires: [cmake, gcc, glib2-devel, libcurl-devel, libxml2-devel, openssl-devel, rpm-devel, zchunk-devel]
+    provides: [librepo-devel]
+  libselinux:
+    requires: [gcc, libsepol-devel, pcre2-devel, python3]
+    provides: [libselinux-devel]
+  libsemanage:
+    requires: [audit-libs-devel, bison, bzip2-devel, flex, gcc, libselinux-devel, libsepol-devel]
+    provides: [libsemanage-devel]
+  libsepol:
+    requires: [bison, flex, gcc]
+    provides: [libsepol-devel]
+  libsolv:
+    requires: [bzip2-devel, cmake, expat-devel, gcc, rpm-devel, xz-devel, zchunk-devel, zlib-devel, zstd-devel]
+    provides: [libsolv-devel]
+  libtool:
+    requires: [gcc, m4, perl]
+    provides: [libtool]
+  libunistring:
+    requires: [gcc]
+    provides: [libunistring-devel]
+  libuv:
+    requires: [cmake, gcc]
+    provides: [libuv-devel]
+  libxcrypt:
+    requires: [gcc, perl]
+    provides: [libxcrypt-devel]
+  libxml2:
+    requires: [gcc, zlib-devel]
+    provides: [libxml2-devel]
+  libxslt:
+    requires: [gcc, libxml2-devel]
+    provides: [libxslt]
+  lua-5.4:
+    requires: [gcc]
+    provides: [lua-5.4-devel]
+  m4:
+    requires: [gcc]
+    provides: [m4]
+  make:
+    requires: [gcc]
+    provides: [make]
+  meson:
+    requires: [python-3.14-build, python-3.14-pip, python-3.14-setuptools, python-3.14-wheel, python3.14]
+    provides: [meson]
+  mpc:
+    requires: [gcc, gmp-devel, m4, mpfr-devel]
+    provides: [libmpc-devel]
+  mpfr:
+    requires: [gcc, gmp-devel, m4]
+    provides: [mpfr-devel]
+  ncurses:
+    requires: [gcc]
+    provides: [ncurses-devel]
+  nghttp2:
+    requires: [gcc]
+    provides: [libnghttp2-devel]
+  ninja:
+    requires: [cmake, gcc, gcc-c++, python3]
+    provides: [ninja]
+  openssf-compiler-options:
+    requires: []
+    provides: [openssf-compiler-options]
+  openssl3:
+    requires: [gcc, perl]
+    provides: [openssl-devel]
+  pam:
+    requires: [audit-libs-devel, bison, flex, gcc, libselinux-devel, libxcrypt-devel, meson, ninja]
+    provides: [pam-devel]
+  patch:
+    requires: [gcc]
+    provides: [patch]
+  patchelf:
+    requires: [gcc-c++]
+    provides: []
+  pcre2:
+    requires: [gcc]
+    provides: [pcre2-devel]
+  perl-5.44:
+    requires: [bzip2-devel, gcc, m4, zlib-devel]
+    provides: [perl]
+  pkgconf:
+    requires: [gcc]
+    provides: [pkgconf, pkgconf-devel]
+  popt:
+    requires: [autoconf, automake, gcc, gettext, gettext-devel, libtool]
+    provides: [popt-devel]
+  python-3.11:
+    requires: [bzip2-devel, expat-devel, gcc, libffi-devel, ncurses-devel, openssl-devel, readline-devel, sqlite-devel, xz-devel,
+      zlib-devel]
+    provides: [python-3.11, python3]
+  python-3.12:
+    requires: [bzip2-devel, expat-devel, gcc, libffi-devel, ncurses-devel, openssl-devel, readline-devel, sqlite-devel, xz-devel,
+      zlib-devel]
+    provides: [python-3.12, python3]
+  python-3.13:
+    requires: [bzip2-devel, expat-devel, gcc, libffi-devel, ncurses-devel, openssl-devel, readline-devel, sqlite-devel, xz-devel,
+      zlib-devel]
+    provides: [python-3.13, python3]
+  python-3.14:
+    requires: [bzip2-devel, expat-devel, gcc, libffi-devel, ncurses-devel, openssl-devel, readline-devel, sqlite-devel, xz-devel,
+      zlib-devel, zstd-devel]
+    provides: [python3, python3.14]
+  python-3.15:
+    requires: [bzip2-devel, expat-devel, gcc, libffi-devel, ncurses-devel, openssl-devel, readline-devel, sqlite-devel, xz-devel,
+      zlib-devel, zstd-devel]
+    provides: [python-3.15, python3]
+  python-build:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-flit-core, python-3.14-pip, python-3.15, python3.14]
+    provides: [python-3.14-build]
+  python-calver:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.14-setuptools, python-3.15,
+      python3.14]
+    provides: [python-3.14-calver]
+  python-editables:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-flit-core, python-3.14-pip, python-3.15,
+      python3.14]
+    provides: []
+  python-flit-core:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.15, python3.14]
+    provides: [python-3.14-flit-core]
+  python-hatch-vcs:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-hatchling, python-3.14-pip, python-3.15,
+      python3.14]
+    provides: []
+  python-hatchling:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-packaging, python-3.14-pathspec, python-3.14-pip,
+      python-3.14-pluggy, python-3.14-tomlkit, python-3.14-trove-classifiers, python-3.15, python3.14]
+    provides: [python-3.14-hatchling]
+  python-installer:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-flit-core, python-3.14-pip, python-3.15, python3.14]
+    provides: []
+  python-packaging:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-flit-core, python-3.14-pip, python-3.15, python3.14]
+    provides: [python-3.14-packaging]
+  python-pathspec:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-flit-core, python-3.14-pip, python-3.15,
+      python3.14]
+    provides: [python-3.14-pathspec]
+  python-pip:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-flit-core, python-3.14-pip, python-3.15, python3.14]
+    provides: [python-3.14-pip]
+  python-pluggy:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.14-setuptools, python-3.14-setuptools-scm,
+      python-3.15, python3.14]
+    provides: [python-3.14-pluggy]
+  python-poetry-core:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.15, python3.14]
+    provides: [python-3.14-poetry-core]
+  python-pyproject-hooks:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-flit-core, python-3.14-pip, python-3.15, python3.14]
+    provides: []
+  python-setuptools:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.15, python3.14]
+    provides: [python-3.14-setuptools]
+  python-setuptools-scm:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.14-setuptools, python-3.14-vcs-versioning,
+      python-3.15, python3.14]
+    provides: [python-3.14-setuptools-scm]
+  python-tomlkit:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-pip, python-3.14-poetry-core, python-3.15,
+      python3.14]
+    provides: [python-3.14-tomlkit]
+  python-trove-classifiers:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-calver, python-3.14-pip, python-3.14-setuptools,
+      python-3.15, python3.14]
+    provides: [python-3.14-trove-classifiers]
+  python-vcs-versioning:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-packaging, python-3.14-pip, python-3.14-setuptools,
+      python-3.15, python3.14]
+    provides: [python-3.14-vcs-versioning]
+  python-wheel:
+    requires: [python-3.11, python-3.12, python-3.13, python-3.14-build, python-3.14-flit-core, python-3.14-pip, python-3.15,
+      python3.14]
+    provides: [python-3.14-wheel]
+  readline:
+    requires: [gcc, ncurses-devel]
+    provides: [readline-devel]
+  rhash:
+    requires: [gcc, openssl-devel]
+    provides: [rhash-devel]
+  rpm:
+    requires: [bzip2-devel, cmake, file-devel, gcc, gcc-c++, libacl-devel, libarchive-devel, libcap-devel, libselinux-devel,
+      lua-5.4-devel, openssl-devel, popt-devel, python3, scdoc, sqlite-devel, xz-devel, zlib-devel, zstd-devel]
+    provides: [rpm-devel]
+  scdoc:
+    requires: [gcc]
+    provides: [scdoc]
+  sed:
+    requires: [gcc]
+    provides: [sed]
+  shadow-utils:
+    requires: [audit-libs-devel, autoconf, automake, docbook-style-xsl, gcc, gettext, gettext-devel, libcap-devel, libselinux-devel,
+      libsemanage-devel, libtool, libxcrypt-devel, libxslt, pam-devel, pkgconf-devel]
+    provides: []
+  sqlite:
+    requires: [gcc]
+    provides: [sqlite-devel]
+  tar:
+    requires: [gcc]
+    provides: [tar]
+  texinfo:
+    requires: [gcc, ncurses-devel, perl]
+    provides: [texinfo]
+  toml11:
+    requires: [cmake, gcc-c++]
+    provides: [toml11-devel]
+  tzdata:
+    requires: [gcc]
+    provides: []
+  util-linux:
+    requires: [gcc, libselinux-devel, ncurses-devel, pam-devel, zlib-devel]
+    provides: [libmount-devel, libsmartcols-devel]
+  xz:
+    requires: [gcc]
+    provides: [xz-devel]
+  zchunk:
+    requires: [gcc, meson, ninja, openssl-devel, zstd-devel]
+    provides: [zchunk-devel]
+  zlib:
+    requires: [gcc]
+    provides: [zlib-devel]
+  zstd:
+    requires: [gcc]
+    provides: [zstd-devel]
+ordered: [acl, attr, bash, binutils, bison, bzip2, coreutils, diffutils, expat, file, findutils, flex, gawk, gcc-13, gcc-14,
+  gcc-15, gcc-16, gettext, glibc-2.43, glibc-2.44, gmp, grep, gzip, isl, kernel-headers, libcap, libffi, libselinux, libsepol,
+  libtool, libunistring, libxml2, m4, make, mpc, mpfr, ncurses, openssf-compiler-options, openssl3, patch, pcre2, perl-5.44,
+  pkgconf, python-3.11, python-3.12, python-3.13, python-3.14, python-3.15, readline, sed, sqlite, tar, texinfo, xz, zlib,
+  zstd]
+build_release: 1797238158
+repair:
+  wave: 11
+  build_release: 1797214337
+  baseline: {aarch64: 9c5f4d83bfae3d091abf87397c6e8c51258199f3c297b272f18b2841e83034e5, x86_64: 820991afeb6a308ab234227c98c1bfd18fd1e8d1c58e39acc375581ffc64069c}
+  current: {aarch64: 68da6cbe8d47d3432e0bd7aa2d66aa38eb1b0e7b7606ce0e00a5c8c9c3e20047, x86_64: cc0249c76fc854406945113cde328c56523d778bed6ab10b202529ac115fea00}
+  reasons: [dnf5 changed build inputs on aarch64, dnf5 changed build inputs on x86_64]
