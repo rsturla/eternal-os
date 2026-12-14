@@ -38,7 +38,7 @@ if args[:2] == ['s3api', 'list-objects-v2']:
     bucket = root / option('--bucket')
     keys = sorted(f.relative_to(bucket).as_posix() for f in bucket.rglob('*')
                   if f.is_file() and f.relative_to(bucket).as_posix().startswith(option('--prefix')))
-    print(json.dumps({'Contents': [{'Key': k} for k in keys[:int(option('--max-keys'))]]}))
+    print(json.dumps({'Contents': [{'Key': k} for k in keys[:int(option('--max-keys')) if '--max-keys' in args else None]]}))
 elif args[:2] == ['s3', 'cp']:
     source, dest = args[2:4]
     if source.startswith('s3://') and source.endswith('.rpm'):
@@ -238,6 +238,37 @@ printf '%s\\n' '{version}' > %{{buildroot}}/opt/publish-test/{payload}
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('published baseline moved', result.stderr)
         self.assertFalse((self.work / 'stale-release').exists())
+
+    def test_incremental_rolling_keeps_bucket_objects_and_rejects_stale_indexes(self):
+        from eternal_build.adapters import repodata
+        self.inputs('1', kept=True)
+        shutil.copytree(self.packages / 'x86_64', self.packages / 'aarch64')
+        self.publish()
+        self.inputs('2')
+        shutil.copytree(self.packages / 'x86_64', self.packages / 'aarch64')
+        for arch in (*ARCHES, 'SRPMS'):
+            repo = self.bucket / 'rolling' / arch
+            repodata.snapshot(repo.as_uri(), self.packages / '.rolling' / arch, None)
+        index = self.bucket / 'rolling/SRPMS/repodata/repomd.xml'
+        original = index.read_bytes()
+        index.write_bytes(original + b' ')
+        self.log.write_text('')
+        self.assertIn('moved during publication', self.publish(success=False).stderr)
+        self.assertFalse(any(op[:2] == ['s3', 'sync'] or op[:2] == ['s3', 'cp']
+                             and not op[2].startswith('s3://') for op in self.operations()))
+        index.write_bytes(original)
+        for channel in ('rolling', 'archive'):
+            kept, = (self.bucket / channel / 'x86_64').glob('publish-kept*.rpm')
+            kept.rename(kept.with_suffix('.held'))
+            self.assertIn('missing retained object', self.publish(success=False).stderr)
+            kept.with_suffix('.held').rename(kept)
+        self.publish()
+        for arch in (*ARCHES, 'SRPMS'):
+            self.assertEqual(self.records('rolling', arch), {('publish-fixture', '2'), ('publish-kept', '1')})
+            self.assertEqual(self.records('archive', arch), {('publish-fixture', '1'), ('publish-fixture', '2'),
+                                                             ('publish-kept', '1')})
+            self.assertFalse(list((self.site / 'rolling' / arch).glob('publish-kept*.rpm')))
+            repodata.snapshot((self.bucket / 'rolling' / arch).as_uri(), self.work / 'next' / arch, None)
 
     def test_incremental_archive_and_rolling_selection(self):
         self.inputs('1', kept=True)
