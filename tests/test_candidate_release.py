@@ -92,6 +92,16 @@ class AcceptedCandidate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'incompatible transaction fingerprints'):
             EXPORT.verify_candidate(self.candidate, TREE)
 
+    def test_locked_binary_names_are_bound_to_the_candidate(self):
+        path = self.candidate / 'packages/build-state.json'
+        self.rewrite(path, lambda data: data.update(locked={'probe': {'x86_64': {'tool': ['other']}}}))
+        with self.assertRaisesRegex(ValueError, 'published locks'):
+            EXPORT.verify_candidate(self.candidate, TREE)
+        self.rewrite(self.candidate / 'state.json',
+                     lambda data: data['builds']['probe']['targets']['x86_64'].update(locked={'tool': ['other']}))
+        with self.assertRaisesRegex(ValueError, 'candidate locked'):
+            EXPORT.verify_candidate(self.candidate, TREE)
+
     def test_published_inputs_must_match_the_accepted_build(self):
         path = self.candidate / 'packages/build-state.json'
         self.rewrite(path, lambda data: data['consumed']['probe'].update(aarch64=[]))

@@ -2,7 +2,7 @@
 
 import fnmatch
 
-from .model import Blocked, Consumed, Repository, Target, Transaction, input_view
+from .model import Blocked, Consumed, Locked, LockHistory, Repository, Target, Transaction, input_view
 
 
 ARCHES = ('x86_64', 'aarch64')
@@ -49,6 +49,52 @@ def published_inputs(state: Transaction) -> Consumed:
     for name, build in state['builds'].items():
         for arch, target in build['targets'].items():
             result.setdefault(name, {})[arch] = target['consumed']
+    return result
+
+
+def locked_inputs(state: Transaction, package: str, arch: str) -> Locked | None:
+    """Absent evidence is distinct from an empty lock. Never inherit a rebuilt target's old lock."""
+    build = state['builds'].get(package)
+    if build:
+        target = build['targets'][arch]
+        if 'locked' not in target:
+            return None
+        locked = target['locked']
+        consumed = target['consumed']
+    else:
+        published = state.get('published', {})
+        history = published.get('locked', {}).get(package, {})
+        if arch not in history:
+            return None
+        locked = history[arch]
+        consumed = published.get('consumed', {}).get(package, {}).get(arch, [])
+    if (not isinstance(locked, dict) or set(locked) != set(consumed)
+            or (build and not locked.keys() <= state['catalog'].keys())
+            or any(not isinstance(names, list) or not names
+                   or not all(isinstance(n, str) and n for n in names)
+                   or names != sorted(set(names)) for names in locked.values())):
+        raise ValueError(f'invalid locked RPMs for {package}/{arch}')
+    return {provider: names for provider, names in locked.items() if provider in state['catalog']}
+
+
+def published_locks(state: Transaction) -> LockHistory:
+    result: LockHistory = {}
+    for package in state['catalog']:
+        for arch in architectures(state):
+            locked = locked_inputs(state, package, arch)
+            if locked is None:
+                continue
+            if package in state['builds']:
+                # A retained lock can refer to a baseline output superseded
+                # by this transaction. Check both inventories before export.
+                for provider, names in locked.items():
+                    sources = state['catalog'][provider]['targets'][arch]['sources']
+                    available = {rpm['name'] for rpm in state['baseline'][arch] if rpm['source'] in sources}
+                    if provider in state['builds']:
+                        available.update(rpm['name'] for rpm in state['builds'][provider]['targets'][arch]['rpms'])
+                    if not available.issuperset(names):
+                        raise ValueError(f'unknown locked RPMs from {provider} for {package}/{arch}')
+            result.setdefault(package, {})[arch] = locked
     return result
 
 
