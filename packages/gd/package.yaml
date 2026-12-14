@@ -1,0 +1,180 @@
+schema: 2
+
+package:
+  name: gd
+  version: "2.3.3"
+  release: 1
+  summary: Image manipulation library
+  license: GD
+  upstream: https://libgd.github.io/
+
+sources:
+  # Upstream tag gd-2.3.3
+  - name: gd-2.3.3
+    kind: git
+    digest: sha512:3c190d27c3a32a42083545224bec48710a92dcc895db01f0bdf733525e18d3a4489d068aef0677219f3dc544243909b09e435c3be437ab4595102a9fe1c70993
+    locators:
+      - kind: git
+        url: https://github.com/libgd/libgd.git
+        commit: b5319a41286107b53daa0e08e402aa1819764bdc
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, pkgconf, pkgconf-devel, autoconf, automake, libtool, m4, perl]
+  sysroot:
+    - libpng-devel
+    - libjpeg-turbo-devel
+    - zlib-devel
+    - freetype-devel
+    - fontconfig-devel
+    - libwebp-devel
+    - libtiff-devel
+    - libavif-devel
+    - libxpm-devel
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args:
+          - --disable-static
+          - --disable-gd-formats
+          - --with-png
+          - --with-jpeg
+          - --with-freetype
+          - --with-fontconfig
+          - --with-webp
+          - --with-tiff
+          - --with-avif
+          - --with-xpm
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+        # Upstream disables legacy GD and GD2 decoding. Its converters still
+        # install, but only report that the format is disabled.
+        cd "$STAGE/usr/bin"
+        rm -f gd2copypal gd2togif gd2topng gdparttopng gdtopng giftogd2 pngtogd pngtogd2
+        rm -f "$STAGE/usr/share/info/dir"
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [gd-libs, gd, gd-devel]
+    - uses: strip
+
+outputs:
+  - name: gd
+    summary: Image annotation, GIF comparison and PNG utilities
+    files:
+      include: [/usr/bin/*, /usr/share/licenses/gd/**]
+      exclude: [/usr/bin/bdftogd]
+      license: [/usr/share/licenses/gd/**]
+    dependencies:
+      run: ['gd-libs = ${package.version}-${package.release}']
+    tests:
+      - name: interlace-png
+        packages: [coreutils, grep]
+        script: |
+          echo 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGP4z8DwnwGM/zMwAAAf7gP9NRsAMwAAAABJRU5ErkJggg==' | base64 -d > /tmp/red.png
+          webpng -i y /tmp/red.png
+          webpng -d /tmp/red.png > /tmp/info
+          grep -q 'Interlaced: yes' /tmp/info
+
+  - name: gd-libs
+    summary: libgd shared runtime library
+    files:
+      include: ['/usr/lib*/libgd.so.*', /usr/share/licenses/gd-libs/**]
+      license: [/usr/share/licenses/gd-libs/**]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libgd.so.3")'
+
+  - name: gd-devel
+    files:
+      include: ['@dev', /usr/bin/bdftogd, /usr/share/licenses/gd-devel/**]
+      license: [/usr/share/licenses/gd-devel/**]
+    dependencies:
+      run:
+        - perl
+        - gd-libs = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          perl -c /usr/bin/bdftogd
+          cat > /tmp/red.xpm <<'EOF'
+          /* XPM */
+          static char *red[] = {
+              "1 1 1 1",
+              "r c #ff0000",
+              "r"
+          };
+          EOF
+          cat > /tmp/test.c <<'EOF'
+          #include <gd.h>
+          int main(void) {
+              if (!gdFTUseFontConfig(1) || gdFontCacheSetup() != 0) return 5;
+              gdFontCacheShutdown();
+              gdImagePtr xpm = gdImageCreateFromXpm("/tmp/red.xpm");
+              if (!xpm || gdImageGetTrueColorPixel(xpm, 0, 0) != gdTrueColor(255, 0, 0)) return 6;
+              gdImageDestroy(xpm);
+              gdImagePtr img = gdImageCreateTrueColor(4, 4);
+              gdImagePtr small = gdImageCreateTrueColor(2, 2);
+              if (!img || !small) return 1;
+              gdImageFilledRectangle(img, 0, 0, 3, 3, gdTrueColor(255, 0, 0));
+              gdImageCopyResampled(small, img, 0, 0, 0, 0, 2, 2, 4, 4);
+              for (int jpeg = 0; jpeg <= 1; jpeg++) {
+                  int size = 0;
+                  void *data = jpeg ? gdImageJpegPtr(small, &size, 90) : gdImagePngPtr(small, &size);
+                  if (!data || size <= 0) return 2;
+                  gdImagePtr result = jpeg ? gdImageCreateFromJpegPtr(size, data)
+                                           : gdImageCreateFromPngPtr(size, data);
+                  gdFree(data);
+                  if (!result || gdImageSX(result) != 2 || gdImageSY(result) != 2) return 3;
+                  int color = gdImageGetTrueColorPixel(result, 1, 1);
+                  if (gdTrueColorGetRed(color) < 245 || gdTrueColorGetGreen(color) > 10 ||
+                      gdTrueColorGetBlue(color) > 10) return 4;
+                  gdImageDestroy(result);
+              }
+              struct codec {
+                  void *(*encode)(gdImagePtr, int *);
+                  gdImagePtr (*decode)(int, void *);
+              } codecs[] = {
+                  {gdImageWebpPtr, gdImageCreateFromWebpPtr},
+                  {gdImageTiffPtr, gdImageCreateFromTiffPtr},
+                  {gdImageAvifPtr, gdImageCreateFromAvifPtr},
+              };
+              for (size_t i = 0; i < sizeof codecs / sizeof codecs[0]; i++) {
+                  int len = 0;
+                  void *data = codecs[i].encode(img, &len);
+                  if (!data || len <= 0) return 7;
+                  gdImagePtr decoded = codecs[i].decode(len, data);
+                  gdFree(data);
+                  if (!decoded || gdImageSX(decoded) != 4 || gdImageSY(decoded) != 4) return 8;
+                  if (gdTrueColorGetRed(gdImageGetTrueColorPixel(decoded, 1, 1)) < 200) return 9;
+                  gdImageDestroy(decoded);
+              }
+              gdImageDestroy(small);
+              gdImageDestroy(img);
+              return 0;
+          }
+          EOF
+          gcc /tmp/test.c $(pkg-config --cflags --libs gdlib) -o /tmp/test
+          /tmp/test
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
+        with:
+          paths: [/usr/lib, /usr/lib64, /usr/bin/annotate]
+      - uses: test/hardening-check
+        with:
+          # Both utilities have no eligible stack objects.
+          paths: [/usr/bin/webpng, /usr/bin/gdcmpgif]
+          skip: [stack-protector]
