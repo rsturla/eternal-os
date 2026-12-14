@@ -1,71 +1,58 @@
-# The first Eternal bootstrap ladder.
-#
-# Stage 0 builds the first in-tree userspace packages inside the Fedora 44
-# seed. Stage 1 rebuilds them with the stage 0 repository in the root, so the
-# build itself uses Eternal make and coreutils. The Go stages first build
-# a Fedora-seeded Go 1.26 compiler, then rebuild both production streams with Eternal
-# Go 1.26. The C compiler and C library still come from Fedora.
 document: rpmx-bootstrap
 version: 1
-name: eternal
+name: eternal-rhel
 archs: [x86_64, aarch64]
 recipe-root: recipes
-roots: .work/roots
-locks: .work/locks
+roots: .work/rhel-roots
+locks: .work/rhel-locks
 source-date-epoch: 1704067200
-max-iterations: 3
-
 seed:
-  name: fedora-44
+  name: rhel-10
   image: registry.fedoraproject.org/fedora@sha256:f08613fffc95f5c85c019b2f4ac9e9fb9bb84b9cfd59275671b84169567b157e
-  releasever: "44"
-  generation: "2026.11"
-
+  releasever: "10"
+  generation: "1"
 stages:
-  - name: stage0
-    profile: ../profiles/bootstrap.profile.yaml
-    packages: [make, coreutils]
-    output: .work/out/stage0
+  - name: make-seed
+    profile: profiles/rhel.profile.yaml
     seed: true
-    fixed-point: [make, coreutils]
-    # Bootstrapping is name-based: this is the only place that says which
-    # seed package each Eternal output replaces. They happen to match today;
-    # a rename only needs an entry here (and a `provides` in the recipe).
-    replaces:
-      make: make
-      # Fedora ships both `coreutils` and the single-binary `coreutils-single`;
-      # either can satisfy a `coreutils` dependency. Hide both.
-      coreutils: [coreutils, coreutils-single]
+    packages: [make]
+    output: .work/rhel-out/make-seed
 
-  - name: stage1
-    profile: profiles/bootstrap-stage1.profile.yaml
-    packages: [make, coreutils]
-    output: .work/out/stage1
-    fixed-point: [make, coreutils]
+  - name: utilities
+    # The configure check for perror uses cmp.
+    extra-tools: [diffutils]
+    profile: profiles/rhel.profile.yaml
+    packages: [coreutils]
     replaces:
       make: make
-      # Fedora ships both `coreutils` and the single-binary `coreutils-single`;
-      # either can satisfy a `coreutils` dependency. Hide both.
+    output: .work/rhel-out/utilities
+
+  - name: patch
+    profile: profiles/rhel.profile.yaml
+    inputs: [make-seed, utilities]
+    recipes: [../packages/patch/package.yaml]
+    replaces:
+      make: make
       coreutils: [coreutils, coreutils-single]
+    output: .work/rhel-out/patch
 
   - name: go-seed
-    profile: ../profiles/bootstrap.profile.yaml
-    inputs: [stage1]
+    profile: profiles/rhel.profile.yaml
+    extra-tools: [patch]
+    inputs: [make-seed, utilities, patch]
     packages: [golang-1.26]
-    output: .work/out/go-seed
-    seed: true
+    replaces:
+      make: make
+      coreutils: [coreutils, coreutils-single]
+    output: .work/rhel-out/go-seed
 
   - name: go-selfhost
-    profile: ../profiles/bootstrap.profile.yaml
-    inputs: [go-seed]
-    recipes:
-      - ../packages/golang-1.26/package.yaml
-      - ../packages/golang-1.27/package.yaml
-    packages: [golang-1.26, golang-1.27]
-    output: .work/out/go-selfhost
-    fixed-point: [golang-1.26, golang-1.27]
-    # Hide published copies so the first pass consumes the local seed output.
-    # The fixed-point passes then consume this stage's own output.
+    profile: profiles/rhel.profile.yaml
+    extra-tools: [patch]
+    inputs: [make-seed, utilities, patch, go-seed]
+    recipes: [../packages/golang-1.26/package.yaml, ../packages/golang-1.27/package.yaml]
     replaces:
-      golang-1.26: golang-1.26
-      golang-1.27: golang-1.27
+      make: make
+      coreutils: [coreutils, coreutils-single]
+      golang-1.26: golang-bin
+    output: .work/rhel-out/go-selfhost

@@ -23,9 +23,15 @@ def resolve(rpmx, recipe, arch, repository, cache, output, build_release):
     """Return an unsatisfied-input diagnostic; all other failures are fatal."""
     output.mkdir(parents=True)
     profile = snapshot_profile(recipe, repository, output / 'profile.yaml')
-    result = subprocess.run(list(map(str, [rpmx, 'inputs', recipe, '--arch', arch,
-        '--profile', profile, '--cache', cache, '--output', output,
-        '--build-release', build_release, '--json'])), capture_output=True, text=True)
+    return resolve_profile(rpmx, recipe, arch, profile, cache, output, build_release)
+
+
+def resolve_profile(rpmx, recipe, arch, profile, cache, output, build_release=None):
+    command = [rpmx, 'inputs', recipe, '--arch', arch, '--profile', profile,
+               '--cache', cache, '--output', output, '--json']
+    if build_release is not None:
+        command.extend(['--build-release', build_release])
+    result = subprocess.run(list(map(str, command)), capture_output=True, text=True)
     (output / 'stdout.log').write_text(result.stdout)
     (output / 'stderr.log').write_text(result.stderr)
     # Use the durable application report, not terminal text or exit status alone.

@@ -15,7 +15,7 @@ produced by [rpmx](https://github.com/rsturla/rpmx):
 
 > [!IMPORTANT]
 > Production builds and installed tests use only Eternal RPMs.
-> The [initial bootstrap ladder](bootstrap/README.md) retains its Fedora seed.
+> The [initial bootstrap ladder](bootstrap/README.md) starts from signed RHEL 10 RPMs.
 > The pinned resolver container runs outside the build root.
 > See [self-hosting](docs/self-hosting.md) for the verification procedure.
 
@@ -86,8 +86,8 @@ The bootstrap ladder is separate from the rolling build:
 
 ```console
 make bootstrap-plan                 # print stage order, roots, and seed replacements
-make bootstrap-build                # run the ladder for ARCH (default: x86_64)
-make bootstrap-build ARCH=aarch64   # cross-build the same ladder
+make bootstrap-seed                 # capture a private RHEL 10 snapshot
+make bootstrap-build ARCH="$(uname -m)"  # build on the native architecture
 make bootstrap-clean                # remove root-owned bootstrap roots and locks
 ```
 

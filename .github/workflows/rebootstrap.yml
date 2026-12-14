@@ -1,0 +1,59 @@
+name: Rebootstrap from RHEL
+on:
+  workflow_dispatch:
+    inputs:
+      downstream:
+        description: After the explicit stages, resolve the first wave or build the distribution
+        type: choice
+        options: [plan, build]
+        default: plan
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    if: github.ref == 'refs/heads/main'
+    environment: rhel-bootstrap
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rpmx
+      - name: Capture the RHEL seed
+        env:
+          RHEL_ORG_ID: ${{ secrets.RHEL_ORG_ID }}
+          RHEL_ACTIVATION_KEY: ${{ secrets.RHEL_ACTIVATION_KEY }}
+        run: make bootstrap-seed
+      - name: Build and verify the bootstrap stages
+        run: make bootstrap-build ARCH=${{ matrix.arch }}
+      - name: Resolve the first downstream wave
+        if: inputs.downstream == 'plan'
+        run: make bootstrap-next
+      - name: Build downstream waves and rebuild from Eternal
+        if: inputs.downstream == 'build'
+        run: make bootstrap-distribution
+      - name: Save build evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bootstrap-${{ matrix.arch }}
+          include-hidden-files: true
+          path: |
+            bootstrap/.work/rhel/${{ matrix.arch }}/SHA512SUMS
+            bootstrap/.work/rhel-build/${{ matrix.arch }}/**/*.json
+            bootstrap/.work/rhel-build/${{ matrix.arch }}/**/*.yaml
+            bootstrap/.work/rhel-build/${{ matrix.arch }}/**/*.rpm
+            bootstrap/.work/downstream*/${{ matrix.arch }}/*/wave.json
+            bootstrap/.work/downstream/${{ matrix.arch }}/*/builds/**/run-report.json
+            bootstrap/.work/downstream/${{ matrix.arch }}/*/builds/**/*.rpm

@@ -8,14 +8,17 @@ ARCH ?= x86_64
 BASE ?= origin/HEAD
 BOOTSTRAP ?= bootstrap/bootstrap.yaml
 
-.PHONY: help bootstrap bootstrap-plan bootstrap-build bootstrap-clean doctor check lint arches affected hash build build-affected build-all lock lock-check repo all ci clean
+.PHONY: help bootstrap bootstrap-seed bootstrap-plan bootstrap-build bootstrap-clean doctor check lint arches affected hash build build-affected build-all lock lock-check repo all ci clean
 
 help:
 	@echo "Eternal Linux"
 	@echo
 	@echo "  make bootstrap       Install the pinned rpmx revision (.rpmx-revision)"
+	@echo "  make bootstrap-seed  Capture a signed RHEL 10 seed for the native architecture"
 	@echo "  make bootstrap-plan  Print the bootstrap ladder plan"
 	@echo "  make bootstrap-build Run the bootstrap ladder for $(ARCH)"
+	@echo "  make bootstrap-next  Resolve downstream recipes from verified local RPMs"
+	@echo "  make bootstrap-distribution Build downstream waves, then rebuild from Eternal"
 	@echo "  make bootstrap-clean Remove bootstrap roots and locks (root-owned files included)"
 	@echo "  make doctor          Check the host toolchain"
 	@echo "  make check           pre-commit + commit checks + lint (same as CI)"
@@ -39,8 +42,23 @@ bootstrap:
 bootstrap-plan:
 	$(RPMX) bootstrap plan $(BOOTSTRAP) --arch $(ARCH)
 
+bootstrap-seed:
+	./scripts/rhel-seed.sh
+
 bootstrap-build:
+ifeq ($(BOOTSTRAP),bootstrap/bootstrap.yaml)
+	test "$(ARCH)" = "$$(uname -m)"
+	RPMX=$(RPMX) python3 scripts/rebootstrap.py
+else
 	$(RPMX) bootstrap build $(BOOTSTRAP) --arch $(ARCH)
+endif
+
+.PHONY: bootstrap-next bootstrap-distribution
+bootstrap-next:
+	RPMX=$(RPMX) python3 scripts/bootstrap-waves.py --plan-only
+
+bootstrap-distribution:
+	RPMX=$(RPMX) python3 scripts/bootstrap-waves.py
 
 bootstrap-clean:
 	podman unshare rm -rf bootstrap/.work 2>/dev/null || rm -rf bootstrap/.work
