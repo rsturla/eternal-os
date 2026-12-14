@@ -650,6 +650,31 @@ class WaveReadiness(unittest.TestCase):
                 self.assertEqual(TX.select_wave(state, args, {'x', 'y', 'z'}), ['x', 'y', 'z'])
                 self.assertEqual(state['blocked'], {})
 
+    def test_decision_requires_exact_evidence_and_is_order_independent(self):
+        state = fixture()
+        before = copy.deepcopy(state)
+        results = {(name, arch): None for name in ('z', 'y', 'x') for arch in reversed(TX.ARCHES)}
+        results['y', 'x86_64'] = {'message': 'missing x-devel'}
+        ready, blocked = TX.decide_wave(state, ['z', 'y', 'x'], results)
+        self.assertEqual(ready, ['x', 'z'])
+        self.assertEqual(blocked, {'y': {'providers': ['x'], 'targets': {
+            'x86_64': {'message': 'missing x-devel'}}}})
+        self.assertEqual(state, before)
+        for evidence in ({}, results | {('unrelated', 'x86_64'): None}):
+            with self.assertRaisesRegex(ValueError, 'resolution evidence'):
+                TX.decide_wave(state, ['x', 'y', 'z'], evidence)
+
+    def test_decision_includes_providers_from_both_architectures(self):
+        state = fixture()
+        state['catalog']['z']['targets']['aarch64']['build_requires'] = ['x-devel']
+        results = {('z', 'x86_64'): None, ('z', 'aarch64'): {'message': 'missing x-devel'}}
+        ready, blocked = TX.decide_wave(state, ['z'], results)
+        self.assertEqual(ready, [])
+        self.assertEqual(blocked['z']['providers'], ['x', 'y'])
+        state['arches'] = []
+        with self.assertRaisesRegex(ValueError, 'resolution evidence'):
+            TX.decide_wave(state, ['z'], {})
+
     def test_first_wave_resolves_together_and_repairs_follow_dependency_order(self):
         state = fixture()
         state.update(wave=0, build_release=100)
