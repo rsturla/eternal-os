@@ -1,0 +1,102 @@
+schema: 2
+
+package:
+  name: giflib
+  version: "6.1.3"
+  release: 1
+  summary: GIF image utilities and library
+  license: MIT
+  cpe:
+    vendor: giflib_project
+    product: giflib
+  upstream: https://git.code.sf.net/p/giflib/code
+
+sources:
+  # Upstream tag 6.1.3
+  - name: giflib-6.1.3
+    kind: git
+    digest: sha512:ea9b56da3f1ce87ac3ec830c0c1eceab466bfaae0538fd13978f4cf3536539d63982aad5f1092c55e70db9a35ee523bd271491a15b2a670c59219dfbb927ca68
+    locators:
+      - kind: git
+        url: https://git.code.sf.net/p/giflib/code
+        commit: edff4aed17f857442ab0cac31566572ba08f93d3
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, sed, grep]
+  pipeline:
+    # Build the utilities without the documentation target, which uses
+    # ImageMagick and would introduce a dependency cycle.
+    - runs: |
+        sed -i '/$(MAKE) -C doc$/d' Makefile
+        # Link the utilities to the shipped codec. Keep only their private
+        # argument parser static and make the SONAME available to make check.
+        sed -i 's/^$(UTILS):: $(STATIC_LIBS)$/$(UTILS):: libutil.a $(LIBGIFSO)/' Makefile
+        make -j"$JOBS" LDLIBS=-lm all
+        ln -s libgif.so libgif.so.7
+        make PREFIX="$PREFIX" LIBDIR="$LIBDIR" DESTDIR="$STAGE" install-bin install-include install-shared-lib
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [giflib, giflib-libs, giflib-devel]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [diffutils, gawk, findutils]
+      script: |
+        LD_LIBRARY_PATH="$PWD" make LDLIBS=-lm check
+
+outputs:
+  - name: giflib
+    files:
+      license: [/usr/share/licenses/giflib/**]
+    dependencies:
+      run: ['giflib-libs = ${package.version}-${package.release}']
+    tests:
+      - name: command
+        packages: [coreutils, grep, binutils]
+        script: |
+          readelf -d /usr/bin/giftext | grep -F '[libgif.so.7]'
+          echo R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw== | base64 -d > /tmp/pixel.gif
+          giftext /tmp/pixel.gif | grep -i screen
+
+  - name: giflib-libs
+    files:
+      include: ['/usr/lib*/lib*.so.*', /usr/share/licenses/giflib-libs/**]
+      license: [/usr/share/licenses/giflib-libs/**]
+    tests:
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libgif.so.7")'
+
+  - name: giflib-devel
+    files:
+      include: ['@dev', /usr/share/licenses/giflib-devel/**]
+      license: [/usr/share/licenses/giflib-devel/**]
+    dependencies:
+      run: ['giflib-libs = ${package.version}-${package.release}']
+    tests:
+      - name: compile-and-run
+        packages: [gcc, glibc-devel, pkgconf]
+        script: |
+          cat > /tmp/test.c <<'EOF'
+          #include <gif_lib.h>
+          int main(void) {
+              ColorMapObject *map = GifMakeMapObject(2, NULL);
+              if (!map || map->ColorCount != 2) return 1;
+              GifFreeMapObject(map);
+              return 0;
+          }
+          EOF
+          gcc /tmp/test.c -lgif -o /tmp/test
+          /tmp/test
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
