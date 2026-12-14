@@ -127,7 +127,7 @@ def baseline_packages(repository):
     return records
 
 
-def catalog(arches=ARCHES):
+def catalog(arches=ARCHES, *, root_packages=None):
     import yaml
     hashes = dict(line.split() for line in capture(ROOT / 'scripts/package-hash.sh').splitlines())
     result = {}
@@ -152,7 +152,8 @@ def catalog(arches=ARCHES):
                 'build_requires': sorted({capability(value) for cell in cells for value in cell['packages'] + cell['sysroot']} |
                                          {capability(value) for cell in cells for step in cell['pipeline']
                                           for value in step['needs_packages'] + step['needs_sysroot']} |
-                                         {capability(value) for value in profile.get('packages', {}).get('install', [])} |
+                                         {capability(value) for value in (root_packages if root_packages is not None
+                                             else profile.get('packages', {}).get('install', []))} |
                                          {capability(value) for cell in cells for test in cell.get('build_tests', [])
                                           if not test.get('optional', False) for value in test.get('packages', [])}),
                 'candidate_repository': ({'exclude': candidate_repository.get('exclude', [])}

@@ -1,4 +1,4 @@
-# Only the initial ladder in bootstrap/bootstrap.yaml uses Fedora seed RPMs.
+# Only the legacy ladder in bootstrap/fedora.yaml uses Fedora seed RPMs.
 document: rpmx-profile
 version: 1
 name: bootstrap

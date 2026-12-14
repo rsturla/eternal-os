@@ -13,8 +13,8 @@ would hide the missing dependency.
   published `openssf-compiler-options` RPM to supply the wrappers.
 - `profiles/eternal.profile.yaml` supplies the distribution and installed tests.
   Acceptance uses the completed candidate repository.
-- `profiles/bootstrap.profile.yaml` remains available to the initial ladder in
-  `bootstrap/bootstrap.yaml`. No rolling recipe selects it.
+- `profiles/bootstrap.profile.yaml` remains available to the legacy Fedora ladder in
+  `bootstrap/fedora.yaml`. No rolling recipe selects it.
 
 The pinned Fedora container runs the resolver and installer outside the package
 build root. Its RPM database does not supply build inputs. Replacing this

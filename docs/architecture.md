@@ -38,7 +38,7 @@ the prior published Eternal generation. The native build profile and the
 distribution profile each expose only Eternal. All production recipes share
 the native build profile.
 
-The separate initial ladder can use Fedora 44 seed RPMs. The resolver and
+The [bootstrap ladder](../bootstrap/README.md) uses signed RHEL 10 seed RPMs. The resolver and
 installer still run in a pinned Fedora container outside the build root.
 
 Installed RPM package state lives in `/usr/lib/sysimage/rpm`. The `rpm-libs`
