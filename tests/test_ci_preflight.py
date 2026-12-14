@@ -33,7 +33,8 @@ class Preflight(unittest.TestCase):
         self.status = self.enterContext(patch.object(github, 'status'))
         self.outputs = self.enterContext(patch.object(github, 'outputs'))
         shutil.copytree(ROOT / 'scripts', root / 'scripts')
-        recipe = root / 'packages/eternal-release/package.yaml'
+        (root / '.rpmx-canary').write_text('smoke\n')
+        recipe = root / 'packages/smoke/package.yaml'
         recipe.parent.mkdir(parents=True)
         recipe.touch()
         self.policy = root / 'rebuild-requirements.yaml'
@@ -78,7 +79,7 @@ class Preflight(unittest.TestCase):
         self.outputs.assert_not_called()
 
     def test_canary_recipe_and_repairs_require_normal_planning(self):
-        for path in (Path('.rpmx-revision'), Path('packages/eternal-release/patch')):
+        for path in (Path('.rpmx-revision'), Path('packages/smoke/patch')):
             path.touch()
             github.preflight(self.args)
             path.unlink()

@@ -258,7 +258,7 @@ jobs:
           # unprivileged runner. podman unshare packs and unpacks them with the
           # right ownership.
           path: ${{ runner.temp }}/rpmx-cache.tar.gz
-          key: rpmx-root-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('profiles/**', 'packages/openssf-compiler-options/**') }}
+          key: rpmx-root-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('profiles/**', 'rpmx-defaults.yaml', '.rpmx-revision', '.cache-generation') }}
           restore-keys: |
             rpmx-root-${{ runner.os }}-${{ matrix.arch }}-
 

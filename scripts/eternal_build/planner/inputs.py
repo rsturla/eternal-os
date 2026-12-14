@@ -10,7 +10,6 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[3]
-CANARY = 'eternal-release'
 # A new transaction can use new defaults without rebuilding published RPMs.
 # Never mix incompatible worker inputs or policy within one checkpoint.
 CHECKPOINT_INPUTS = (
@@ -70,9 +69,10 @@ def selected(names: list[str], base: str | None) -> list[str]:
         raise SystemExit('cannot retire published RPMs by deleting or renaming recipes: ' + ', '.join(removed))
     changed = sorted(set(names).intersection(affected))
     if not changed and '.rpmx-revision' in paths:
-        if CANARY not in names:
-            raise SystemExit(f'canary package {CANARY!r} does not exist')
-        return [CANARY]
+        canary = (ROOT / '.rpmx-canary').read_text().strip()
+        if canary not in names:
+            raise SystemExit(f'canary package {canary!r} does not exist')
+        return [canary]
     return changed
 
 
