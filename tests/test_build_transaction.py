@@ -110,7 +110,7 @@ class RebuildClosure(unittest.TestCase):
 
     def test_each_wave_records_the_previous_waves_as_its_build_inputs(self):
         state = fixture()
-        state.update(schema=1, requested=['x', 'y', 'z'], pending=['x'], wave=0)
+        state.update(schema=2, requested=['x', 'y', 'z'], pending=['x'], wave=0)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = argparse.Namespace(state=root / 'state.json', artifacts=root, final=False)
@@ -131,7 +131,7 @@ class RebuildClosure(unittest.TestCase):
                         'name': package, 'source': package, 'file': rpm.name, 'arch': arch,
                         'sha256': TX.digest(rpm), 'sha512': TX.digest(rpm, 'sha512'),
                         'requires': [], 'provides': [package + '-devel'],
-                        'interface': {'provides': [], 'files': [[f'/usr/include/{package}.h', 'new']]},
+                        'contract': [], 'payload': [[f'/usr/include/{package}.h', 'new']],
                     }
                 with patch.object(TX, 'inspect_rpm', side_effect=rpms.__getitem__), \
                      patch.object(TX, 'baseline_interface', return_value='old'), \
@@ -144,6 +144,74 @@ class RebuildClosure(unittest.TestCase):
                 self.assertEqual(set(inputs), set(['x', 'y', 'z'][:wave]))
             self.assertEqual(state['builds']['z']['view']['x'], state['interfaces']['x'])
             self.assertEqual(state['builds']['z']['view']['y'], state['interfaces']['y'])
+
+    def test_return_to_published_interface_invalidates_intermediate_consumers(self):
+        state = fixture()
+        built(state, 'x', 'intermediate')
+        built(state, 'y', 'old-y', state['interfaces'])
+        built(state, 'x', 'old-x')
+        self.assertEqual(set(TX.next_packages(state)), {'y'})
+        built(state, 'y', 'old-y', state['interfaces'])
+        self.assertEqual(TX.next_packages(state), {})
+
+    def test_removed_output_still_invalidates_previous_consumers(self):
+        state = fixture()
+        built(state, 'x', 'new-x')
+        for arch in TX.ARCHES:
+            state['baseline'][arch].append({'source': 'x', 'name': 'x-devel',
+                                            'provides': ['x-devel'], 'requires': []})
+            state['catalog']['x']['targets'][arch]['outputs'] = [{'name': 'x', 'provides': ['x']}]
+        self.assertEqual(set(TX.next_packages(state)), {'y'})
+
+    def test_profile_inputs_invalidate_before_first_build(self):
+        state = fixture()
+        built(state, 'x', 'new-x')
+        state['catalog']['unrelated']['targets']['x86_64']['build_requires'] = ['x-devel']
+        self.assertIn('unrelated', TX.next_packages(state))
+
+    def test_published_locks_survive_incremental_transactions_until_replaced(self):
+        state = fixture()
+        built(state, 'unrelated', 'old-unrelated')
+        state['builds']['unrelated']['targets']['aarch64']['consumed'] = ['x']
+        state['published'] = {'consumed': {'z': {'x86_64': ['removed', 'x']}}}
+        published = TX.published_inputs(state)
+        self.assertEqual(published['z'], {'x86_64': ['x']})
+        state = fixture()
+        state['published'] = {'consumed': published}
+        built(state, 'x', 'new-x')
+        self.assertEqual(set(TX.next_packages(state)), {'y', 'z', 'unrelated'})
+        built(state, 'unrelated', 'old-unrelated')
+        self.assertNotIn('unrelated', TX.next_packages(state))
+        self.assertEqual(TX.published_inputs(state)['unrelated']['aarch64'], [])
+
+    def test_malformed_history_is_not_treated_as_provider_names(self):
+        state = fixture()
+        state['published'] = {'consumed': {'z': {'x86_64': 'xy'}}}
+        with self.assertRaisesRegex(ValueError, 'invalid published'):
+            TX.next_packages(state)
+
+    def test_local_release_changes_do_not_mask_external_version_floors(self):
+        def contract(counter, floor='2-4.eternal+build9', revision=4):
+            release = f'{revision}.eternal+build{counter}'
+            def query(format):
+                if 'PROVIDENAME' in format:
+                    return [f'lib\t8\t2-{release}']
+                return [f'lib-core\t8\t0:2-{release}', f'other\t12\t{floor}', 'tool\t0\t']
+            return TX.dependency_contract(query, ['0', '2', release])
+        self.assertEqual(contract(9), contract(10))
+        self.assertEqual(contract(9), contract(11, revision=5))
+        self.assertNotEqual(contract(9), contract(10, '2-4.eternal+build10'))
+
+    def test_build_inputs_with_no_public_symbols_are_fingerprinted(self):
+        def digest(path, content):
+            return TX.fingerprint([{'name': 'tool', 'provides': [], 'contract': [],
+                                    'payload': [[path, content, '0100755', 'X']]}])
+        for path in ('/usr/bin/gcc-16', '/usr/bin/ld.bfd', '/usr/bin/bison', '/usr/libexec/cc1',
+                     '/usr/lib64/pkgconfig/zlib.pc', '/usr/lib64/crt1.o', '/usr/lib64/libc.so',
+                     '/usr/share/cmake/Modules/Find.cmake', '/usr/lib/python3.14/mesonbuild/main.py'):
+            with self.subTest(path=path):
+                self.assertNotEqual(digest(path, 'old'), digest(path, 'new'))
+        self.assertEqual(digest('/usr/share/doc/foo/news', 'old'), digest('/usr/share/doc/foo/news', 'new'))
 
     def test_abi_change_selects_consumers_but_not_unrelated_recipes(self):
         state = fixture()
@@ -171,10 +239,14 @@ class RebuildClosure(unittest.TestCase):
         state = fixture()
         built(state, 'x', 'old-x')
         self.assertEqual(TX.next_packages(state), {})
-        record = {'name': 'x', 'sha512': 'one', 'interface': {'provides': ['libx.so.1()(64bit)'], 'files': [['/usr/lib64/libx.so.1', 'same']]}}
+        record = {'name': 'x', 'sha512': 'one', 'provides': ['libx.so.1()(64bit)'],
+                  'contract': [['PROVIDE', 'libx.so.1()(64bit)', '0', '']],
+                  'payload': [['/usr/lib64/libx.so.1', 'same']]}
         changed = dict(record, sha512='two')
         self.assertEqual(TX.fingerprint([record]), TX.fingerprint([changed]))
-        changed = dict(record, interface={'provides': ['libx.so.2()(64bit)'], 'files': []})
+        changed = dict(record, contract=[['PROVIDE', 'libx.so.2()(64bit)', '0', '']])
+        self.assertNotEqual(TX.fingerprint([record]), TX.fingerprint([changed]))
+        changed = dict(record, payload=[['/usr/lib64/libx.so.1', 'different']])
         self.assertNotEqual(TX.fingerprint([record]), TX.fingerprint([changed]))
 
     def test_generated_runtime_requirements_and_actual_lock_inputs_are_edges(self):
@@ -197,7 +269,11 @@ class RebuildClosure(unittest.TestCase):
         self.assertEqual(set(TX.next_packages(state)), {'y', 'unrelated'})
 
     def test_no_public_payload_has_a_stable_empty_interface(self):
-        first = {'name': 'docs', 'interface': {'provides': [], 'files': []}}
+        first = {'name': 'docs', 'provides': [], 'contract': [],
+                 'payload': [['/usr/share/doc/tool/libexample.a', 'A'],
+                             ['/usr/share/doc/tool/include/example.h', 'B']]}
+        self.assertNotEqual(TX.fingerprint([first], all_files=True), TX.fingerprint([]))
+        self.assertNotEqual(TX.fingerprint([dict(first, provides=['rpmx(tool)'])]), TX.fingerprint([]))
         self.assertEqual(TX.fingerprint([first]), TX.fingerprint([]))
 
     def test_changed_dependencies_are_built_before_consumers_need_their_sources(self):
@@ -233,7 +309,7 @@ class RebuildClosure(unittest.TestCase):
             record = {'view': state['interfaces'], 'binaries': {'x.rpm': 'checksum'}, 'consumed': []}
             rpm = {'name': 'x', 'source': 'x', 'arch': 'noarch', 'sha512': 'checksum',
                    'provides': ['x-devel'], 'requires': [],
-                   'interface': {'provides': ['libx.so.2'], 'files': []}}
+                   'contract': [['PROVIDE', 'libx.so.2', '0', '']], 'payload': []}
             with patch.object(TX, 'checked_binaries', return_value=record), patch.object(TX, 'inspect_rpm', return_value=rpm), \
                  patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting: TX.ready_packages(state, waiting)):
                 with self.assertRaisesRegex(ValueError, 'did not settle'):
@@ -406,7 +482,7 @@ class TransactionReuse(unittest.TestCase):
                     'package': name, 'arch': arch, 'binaries': {path.name: TX.digest(path)}})
                 build['targets'][arch]['rpms'] = [{'file': path.name, 'sha256': TX.digest(path),
                                                      'name': name, 'source': name, 'provides': [name + '-devel']}]
-        state.update(schema=1, commit='old', tree='old-tree', wave=4, build_release=100,
+        state.update(schema=2, commit='old', tree='old-tree', wave=4, build_release=100,
                      pending=[], requested=list(state['catalog']), repositories={'x86_64': 'old'})
         previous = root / 'previous/state.json'
         for arch in TX.ARCHES:
@@ -485,7 +561,7 @@ class TransactionReuse(unittest.TestCase):
                     commit()
 
     def test_unsettled_or_misbound_snapshots_cannot_be_reused(self):
-        for field, value, message in [('pending', ['x'], 'settled'),
+        for field, value, message in [('schema', 1, 'incompatible transaction'), ('pending', ['x'], 'settled'),
                                       ('tree', 'wrong-tree', 'source tree'),
                                       ('baseline', {'x86_64': ['wrong'], 'aarch64': []}, 'baseline metadata')]:
             with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
@@ -516,13 +592,34 @@ class WaveReadiness(unittest.TestCase):
                     return {'code': 'RPMX-ROOT-007', 'message': 'missing y-devel'}
                 return None
             with patch.object(TX, 'view') as view, patch.object(TX.recipe_inputs, 'resolve', side_effect=resolve):
-                self.assertEqual(TX.select_wave(state, args, {'x', 'y', 'z'}), ['y'])
+                self.assertEqual(TX.select_wave(state, args, {'x', 'y', 'z'}), ['y', 'z'])
                 view.assert_called_once()
             self.assertEqual(state['blocked']['x']['providers'], ['y'])
             self.assertEqual(set(state['blocked']['x']['targets']), {'aarch64'})
             with patch.object(TX, 'view'), patch.object(TX.recipe_inputs, 'resolve', return_value=None):
-                self.assertEqual(TX.select_wave(state, args, {'x', 'y', 'z'}), ['x', 'y'])
+                self.assertEqual(TX.select_wave(state, args, {'x', 'y', 'z'}), ['x', 'y', 'z'])
                 self.assertEqual(state['blocked'], {})
+
+    def test_first_wave_resolves_together_and_repairs_follow_dependency_order(self):
+        state = fixture()
+        state.update(wave=0, build_release=100)
+        with tempfile.TemporaryDirectory() as temporary, patch.object(TX, 'view'), \
+                patch.object(TX.recipe_inputs, 'resolve', return_value=None):
+            args = argparse.Namespace(state=Path(temporary) / 'state.json')
+            self.assertEqual(TX.select_wave(state, args, {'x', 'y', 'z'}), ['x', 'y', 'z'])
+            built(state, 'x', 'new-x')
+            built(state, 'y', 'new-y')
+            built(state, 'z', 'old-z')
+            state['wave'] += 1
+            self.assertEqual(TX.select_wave(state, args, set(TX.next_packages(state))), ['y'])
+
+    def test_provenance_repairs_keep_provider_order_even_when_baseline_resolves(self):
+        state = fixture()
+        state.update(wave=0, build_release=100, requirements=[{'minimum_evr': '1-2'}])
+        with tempfile.TemporaryDirectory() as temporary, patch.object(TX, 'view'), \
+                patch.object(TX.recipe_inputs, 'resolve', return_value=None):
+            args = argparse.Namespace(state=Path(temporary) / 'state.json')
+            self.assertEqual(TX.select_wave(state, args, {'x', 'y'}), ['x'])
 
     def test_missing_seed_fails_instead_of_finishing_an_empty_wave(self):
         state = fixture()

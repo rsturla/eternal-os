@@ -75,9 +75,8 @@ dnf --enablerepo=eternal-archive downgrade foo
 ```
 
 Packages that rebuild in a release run get `+build<Unix timestamp>` appended to
-their release, so a dnf client sees a newer NEVRA. One timestamp is computed
-per release run and shared by every package that rebuilds; unchanged packages
-are restored from the content-addressed cache and keep their previous NEVRA.
+their release, so a dnf client sees a newer NEVRA. The planner increments the
+counter for each wave. Unchanged packages keep their previous NEVRA.
 Image composition is a separate pipeline and is not part of `release.yml`.
 
 Release identity lives in `packages/eternal-release`:
@@ -113,13 +112,12 @@ materialization, artifact transfer between jobs and object-storage credentials.
 - lint every recipe with `rpmx lint` (`make check` also runs pre-commit);
 - the shared setup action caches rpmx by pinned revision and runner
   architecture;
-- the transaction planner selects affected packages and orders their build
-  dependencies into waves. Each wave resolves against the completed RPMs from
-  earlier waves, prepares one shared SRPM per package, and fans out to native
-  workers. A package starts its binaries when its own source preparation ends;
-- after each wave, changed public interfaces and recorded provider inputs can
-  select more downstream builds. Cycles repeat against the previous snapshot
-  until their inputs settle, with a fixed wave limit;
+- the transaction planner checks all selected recipes against one frozen
+  repository. Every recipe whose inputs resolve on both architectures can
+  join the first wave. Each package shares one SRPM across native workers.
+- after each wave, the planner compares changed providers with the inputs each
+  consumer used. It orders any repairs by build dependencies and checks that
+  they resolve against the new snapshot. Cycles can repeat up to the wave limit.
 - once all builds settle, installed-package tests use the completed candidate
   repository. Export follows only after every acceptance job passes.
 

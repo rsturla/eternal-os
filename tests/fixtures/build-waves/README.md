@@ -24,6 +24,11 @@ waves. D's installed test must print `new/a/b/c/d`. The tests also compare the
 dependency lock checksums with the actual preceding wave's RPMs and verify
 that every acceptance record names the final repository.
 
+A mass rebuild against the unchanged published chain must finish in one wave.
+A separate case changes only C's generator executable and makes D use it.
+C and D start together, then D must rebuild against the new C. Its installed
+test checks the generated output.
+
 Negative cases cover unchanged public inputs, a failed build, failed installed
 acceptance, and a dependency cycle that reaches the wave limit. A failure must
 prevent candidate export. Another case rebuilds B using only its prepared

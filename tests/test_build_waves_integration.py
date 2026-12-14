@@ -196,6 +196,48 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
                        '--artifacts', '.work/artifacts', '--output', '.work/candidate', '--cache', self.cache,
                        '--rpmx', self.rpmx, '--max-waves', maximum, success=success)
 
+    def test_unchanged_chain_rebuilds_against_one_published_snapshot(self):
+        project = self.project('parallel')
+        for name in PACKAGES:
+            path = project / 'packages' / name / 'package.yaml'
+            path.write_text(path.read_text().replace('new/a', 'old/a'))
+        self.initialise(project, self.published, PACKAGES)
+        state = project / '.work/transaction/state.json'
+        self.assertEqual(json.loads(state.read_text())['pending'], PACKAGES)
+        self.build(project, maximum=1)
+        result = json.loads(state.read_text())
+        self.assertEqual(result['interfaces'], result['baseline_interfaces'])
+        self.assertEqual(result['wave'], 1)
+        self.assertEqual(result['pending'], [])
+
+    def test_same_wave_generator_change_rebuilds_consumer_before_acceptance(self):
+        project = self.project('generator')
+        # Change only C's installed executable, keeping its header and archive.
+        for name, expected in [('wave-c', 'generated'), ('wave-d', 'generated/d')]:
+            path = project / 'packages' / name / 'package.yaml'
+            recipe = yaml.safe_load(path.read_text())
+            step = recipe['build']['pipeline'][0]
+            if name == 'wave-c':
+                step['runs'] += """printf '%s\\n' '#include <stdio.h>' 'int main(void) { puts("generated"); }' > gen.c
+gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
+"""
+            else:
+                step['runs'] = """printf '#define INPUT_MARKER "%s"\\n' "$(wave-c)" > marker.h
+""" + step['runs']
+            recipe['outputs'][0]['tests'][0]['script'] = f'test "$(/usr/bin/{name})" = "{expected}"'
+            path.write_text(yaml.safe_dump(recipe, sort_keys=False))
+        self.initialise(project, self.published, ['wave-c', 'wave-d'])
+        state = project / '.work/transaction/state.json'
+        self.assertEqual(json.loads(state.read_text())['pending'], ['wave-c', 'wave-d'])
+        self.build(project)
+        result = json.loads(state.read_text())
+        self.assertEqual({k: v['wave'] for k, v in result['builds'].items()}, {'wave-c': 0, 'wave-d': 1})
+        old, = self.baseline['builds']['wave-c']['targets'][self.arch]['rpms']
+        new, = result['builds']['wave-c']['targets'][self.arch]['rpms']
+        self.assertEqual([item[0] for item in new['payload'] if item not in old['payload']], ['/usr/bin/wave-c'])
+        published = json.loads((project / '.work/candidate/packages/build-state.json').read_text())
+        self.assertIn('wave-c', published['consumed']['wave-d'][self.arch])
+
     def test_four_waves_use_exact_previous_rpms_and_accept_the_final_repository(self):
         project = self.scenario('four-waves')
         self.build(project)

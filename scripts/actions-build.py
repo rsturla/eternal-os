@@ -137,6 +137,12 @@ def restore(args):
                 if args.run:
                     raise ValueError('reused artifacts belong to another source or pull request')
                 continue
+            # Old snapshots record only library interfaces. Their digests
+            # cannot be compared with the new build-input fingerprints.
+            if state.get('schema') != 2:
+                if args.run:
+                    raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
+                continue
             if state['pending']:
                 if args.run:
                     raise ValueError('requested reuse transaction has not settled')

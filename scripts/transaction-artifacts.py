@@ -63,6 +63,7 @@ def stage(args):
     artifacts.write_json(args.output / 'build-state.json', {
         'schema': 1, 'commit': state['commit'], 'hashes': published,
         'build_release': state['build_release'] + state['wave'],
+        'consumed': load('build-transaction').published_inputs(state),
     })
 
 
@@ -152,6 +153,9 @@ def verify_candidate(directory, tree, source_sha=None):
         artifacts.verify(argparse.Namespace(bundle=bundle, output=packages))
         for arch in state['arches']:
             record = json.loads((bundle / arch / 'source-manifest.json').read_text())
+            consumed = build['targets'][arch]['consumed']
+            if consumed != data['targets'][arch]['consumed'] or consumed != record['consumed']:
+                raise ValueError('candidate consumed inputs differ from the source lock')
             expected = {rpm['file']: rpm['sha256'] for rpm in build['targets'][arch]['rpms']}
             if ({path.name for path in (bundle / arch).iterdir()} != {*expected, 'source-manifest.json'}
                     or any(name.endswith('.src.rpm') for name in expected)):
@@ -159,6 +163,9 @@ def verify_candidate(directory, tree, source_sha=None):
             if (record['binaries'] != expected
                     or record.get('acceptance_repository') != state['repositories'][arch]):
                 raise ValueError('candidate acceptance or binary identity differs')
+    publication = json.loads((packages / 'build-state.json').read_text())
+    if publication.get('consumed') != load('build-transaction').published_inputs(state):
+        raise ValueError('published inputs differ from the accepted transaction')
     return state
 
 
