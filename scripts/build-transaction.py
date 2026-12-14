@@ -207,6 +207,18 @@ def initialise(args):
                         for owner in owners:
                             repair_reasons.setdefault(owner, []).extend(reasons)
         selected = sorted(set(selected) | repair_reasons.keys())
+    # A legacy release cannot tell us which indirect providers its RPMs
+    # used. Rebuild only owners missing history, once, alongside real work.
+    reasons = {name: ['recipe inputs changed'] for name in selected}
+    reasons.update(repair_reasons)
+    if args.published and selected:
+        history = previous.get('consumed', {})
+        for arch in arches:
+            sources = {entry['source'] for entry in baseline[arch]}
+            for name, recipe in recipes.items():
+                if arch not in history.get(name, {}) and sources.intersection(recipe['targets'][arch]['sources']):
+                    reasons.setdefault(name, ['missing published input history'])
+        selected = sorted(reasons)
     policy = yaml.safe_load((ROOT / 'rebuild-policy.yaml').read_text()) or {}
     for provider, consumers in policy.items():
         if provider not in recipes or not isinstance(consumers, list) or set(consumers) - recipes.keys() - {'*'}:
@@ -215,7 +227,7 @@ def initialise(args):
                        'published': previous, 'requirements': requirements, 'policy': policy, 'pending': selected, 'wave': 0,
                        'build_release': args.build_release, 'builds': {}, 'interfaces': {},
                        'baseline_interfaces': {}, 'requested': selected,
-                       'reasons': {name: repair_reasons.get(name, ['recipe inputs changed']) for name in selected}}
+                       'repairs': sorted(repair_reasons), 'reasons': reasons}
     state['pending'] = select_wave(state, args, set(selected))
     write(args.state, state)
     emit(state)
@@ -288,7 +300,7 @@ def reuse(args):
     state['reused_from'] = {'commit': state['commit'], 'tree': old_tree,
                           'packages': sorted(set(state['builds']) - set(changed))}
     state.update(commit=args.commit, tree=tree, catalog=recipes, invalidated=changed,
-                 wave_start=state['wave'],
+                 wave_start=state['wave'], repairs=[],
                  build_release=max(args.build_release, state['build_release'] + state['wave'] + 1))
     state.pop('repositories', None)
     state['requested'] = sorted(set(state['requested']) | (recipes.keys() - state['builds'].keys()))
@@ -582,7 +594,7 @@ def select_wave(state, args, waiting):
     initial = state['wave'] == state.get('wave_start', 0)
     # A repair can require a specific provider revision even when the
     # baseline resolves and the replacement's payload is byte-identical.
-    if initial and not state.get('requirements'):
+    if initial and not state.get('repairs'):
         eligible = sorted(waiting)
     else:
         eligible = ready_packages(state, waiting)
