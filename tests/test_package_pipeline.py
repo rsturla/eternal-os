@@ -10,6 +10,11 @@ import tarfile
 import tempfile
 import sys
 import unittest
+
+if __package__:
+    from .transaction_fixture import checkpoint
+else:
+    from transaction_fixture import checkpoint
 from unittest.mock import patch
 
 
@@ -86,9 +91,9 @@ class ArtifactTest(unittest.TestCase):
         old.mkdir(parents=True)
         (old / 'example.rpm').write_bytes(b'obsolete candidate')
         state = self.root / 'state.json'
-        state.write_text(json.dumps({'schema': 2, 'commit': 'commit', 'tree': 'tree', 'build_release': 1, 'arches': ['x86_64'],
-            'catalog': {'example': {}}, 'wave': 3, 'pending': [], 'reasons': {}, 'builds': {'example': {'wave': 2,
-            'targets': {'x86_64': {'rpms': [{'file': rpm.name, 'sha256': checksum}]}}}}}))
+        saved = checkpoint(wave=3, completed={'example': 2})
+        saved['builds']['example']['targets']['x86_64']['rpms'][0].update(file=rpm.name, sha256=checksum)
+        state.write_text(json.dumps(saved))
         args = argparse.Namespace(state=state, artifacts=self.root / 'artifacts', output=self.root / 'pool')
         pool.pool(args)
         files = {path.relative_to(args.output).as_posix() for path in args.output.rglob('*') if path.is_file()}
@@ -160,8 +165,9 @@ class ArtifactTest(unittest.TestCase):
         profile.parent.mkdir()
         profile.write_text('{}\n')
         transaction = self.root / 'state.json'
-        transaction.write_text(json.dumps({'schema': 2, 'commit': 'commit', 'tree': 'tree', 'build_release': 1, 'arches': ['x86_64'],
-            'builds': {}, 'wave': 0, 'pending': ['probe'], 'reasons': {'probe': ['requested']}, 'catalog': {'probe': {'hash': 'planned'}}}))
+        saved = checkpoint(pending=['probe'])
+        saved['catalog']['probe']['hash'] = 'planned'
+        transaction.write_text(json.dumps(saved))
         args = artifacts.Prepare(package='probe', output=self.root / 'prepared', transaction=transaction,
                                  candidates=self.root, cache=self.root / 'cache', rpmx='rpmx')
         with patch.object(artifacts, 'ROOT', self.root), \

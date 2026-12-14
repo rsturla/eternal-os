@@ -24,7 +24,7 @@ def fixture():
     catalog = {}
     baseline = {arch: [] for arch in TX.ARCHES}
     for name, requires in [('x', []), ('y', ['x-devel']), ('z', ['y-devel']), ('unrelated', [])]:
-        catalog[name] = {'targets': {arch: {'sources': [name], 'provides': [name, name + '-devel'],
+        catalog[name] = {'hash': name, 'targets': {arch: {'sources': [name], 'provides': [name, name + '-devel'],
                                           'requires': requires, 'build_requires': requires,
                                           'candidate_repository': {'exclude': []},
                                           'outputs': [{'name': name, 'provides': [name, name + '-devel']}]}
@@ -32,14 +32,14 @@ def fixture():
     return {'schema': 2, 'commit': 'commit', 'tree': 'tree', 'arches': list(TX.ARCHES),
             'wave': 0, 'build_release': 1, 'pending': [], 'reasons': {},
             'catalog': catalog, 'baseline': baseline, 'builds': {}, 'interfaces': {},
-            'baseline_interfaces': {}, 'policy': {}}
+            'baseline_interfaces': {}, 'policy': {}, 'published': {}, 'requested': []}
 
 
 def built(state, name, fingerprint, view=None):
     state['baseline_interfaces'][name] = {arch: 'old-' + name for arch in TX.ARCHES}
     state['interfaces'][name] = {arch: fingerprint for arch in TX.ARCHES}
     state['builds'][name] = {'view': copy.deepcopy(view or {}), 'targets': {
-        arch: {'requires': [], 'provides': [name + '-devel'], 'consumed': [], 'rpms': []} for arch in TX.ARCHES}}
+        arch: {'requires': [], 'provides': [name + '-devel'], 'consumed': [], 'rpms': [], 'fingerprint': fingerprint} for arch in TX.ARCHES}}
 
 
 class RebuildClosure(unittest.TestCase):
@@ -381,6 +381,8 @@ class RebuildClosure(unittest.TestCase):
         state.update(pending=['x'], reasons={'x': ['selected']}, wave=7)
         built(state, 'x', 'new-x')
         state['builds']['x']['wave'] = 6
+        for target in state['builds']['x']['targets'].values():
+            target['rpms'] = [{'file': 'x.rpm', 'sha256': 'a' * 64}]
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'state.json'
             TX.write(path, state)

@@ -7,6 +7,11 @@ import subprocess
 import tempfile
 import sys
 import unittest
+
+if __package__:
+    from .transaction_fixture import checkpoint
+else:
+    from transaction_fixture import checkpoint
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,12 +53,13 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
         })
         targets[arch] = {'consumed': ['tool'], 'rpms': [{'file': rpm.name, 'name': identity[0], 'evr': identity[1:], 'sha256': ARTIFACTS.digest(rpm), 'source': 'publish-fixture' if binary else 'probe'}]}
     state = root / 'state.json'
-    ARTIFACTS.write_json(state, {
-        'schema': 2, 'commit': SHA, 'tree': tree, 'reasons': {}, 'pending': [], 'arches': list(ARCHES),
-        'repositories': dict(zip(ARCHES, ARCHES)), 'builds': {'probe': {'wave': 0, 'targets': targets}},
-        'catalog': {'probe': {'hash': 'recipe'}}, 'published': {}, 'build_release': 100, 'wave': 1,
-        'baseline': baseline or dict.fromkeys(ARCHES, []),
-    })
+    saved = checkpoint(commit=SHA, wave=1, completed={'probe': 0}, arches=ARCHES)
+    saved.update(tree=tree, build_release=100, repositories=dict(zip(ARCHES, ARCHES)))
+    if baseline:
+        saved['baseline'] = baseline
+    for arch, target in targets.items():
+        saved['builds']['probe']['targets'][arch].update(target)
+    ARTIFACTS.write_json(state, saved)
     candidate = root / 'candidate'
     EXPORT.pack(argparse.Namespace(state=state, artifacts=pool, output=candidate))
     return candidate
