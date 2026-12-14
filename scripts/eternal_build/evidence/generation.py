@@ -36,13 +36,17 @@ def signature(data: bytes, key: bytes, verify: str | None = None) -> str:
         return verify
 
 
-def publish(root: Path, arches: list[str], manifest: dict, key: Path) -> None:
+def publish(root: Path, arches: list[str], manifest: dict, key: Path,
+            retained: dict[str, list[Candidate]] | None = None) -> None:
     """Inspect the release after signing. Never sign metadata supplied by a PR worker."""
     directory = root / 'evidence'
     directory.mkdir()
     refs = {}
     for arch in arches:
         records = [inspect_rpm(path) for path in sorted(root.glob(f'*/{arch}/*.rpm'))]
+        if retained is not None:
+            records.extend(retained[arch])
+        records.sort(key=lambda rpm: (rpm['name'], rpm['arch'], rpm['evr']))
         if not records:
             raise ValueError(f'empty release inventory for {arch}')
         verify_inventory(arch, records)

@@ -10,7 +10,8 @@ import tempfile
 import urllib.parse
 
 from eternal_build.adapters.storage import load_state
-from eternal_build.adapters import repository as repo
+from eternal_build.adapters import filtering, repodata, repository as repo
+from eternal_build.evidence import generation
 from eternal_build.planner import graph
 from eternal_build.domain.requests import Collect, Export, Release, Verify
 from eternal_build.services import artifacts
@@ -183,6 +184,13 @@ def rpm_content(path):
     return identity
 
 
+def check_unsigned_retry(path: Path, checksum: str) -> None:
+    """Keep the accepted local bytes. Unsigned metadata cannot authorize a substitution."""
+    algorithm, _, expected = checksum.partition(':')
+    if algorithm not in ('sha256', 'sha512') or repo.digest(path, algorithm) != expected:
+        raise ValueError('published RPM identity already has different content')
+
+
 def prepare_release(args: Release) -> None:
     """Stage accepted RPMs and unchanged baseline packages without a build."""
     commit = subprocess.check_output(['git', '-C', ROOT, 'rev-parse', 'HEAD'], text=True).strip()
@@ -194,22 +202,52 @@ def prepare_release(args: Release) -> None:
         raise ValueError('release destination must be a new directory')
     replaced = {rpm['source'] for build in state['builds'].values()
                 for target in build['targets'].values() for rpm in target['rpms']}
+    base = args.base_url.rstrip('/') + '/rolling'
+    incremental = args.incremental
+    prior = {}
+    if incremental:
+        prior = repo.read_remote(base + '/build-state.json', json.load)
+        if 'signature' in prior or 'evidence' in prior:
+            if not args.signing_key or not isinstance(prior.get('evidence'), dict) or not prior.get('signature'):
+                raise ValueError('signed baseline requires a signing key and complete evidence')
+            body = dict(prior)
+            detached = body.pop('signature')
+            generation.signature(generation.canonical(body), args.signing_key.read_bytes(), detached)
+        elif args.signing_key:
+            # First signed release must inspect retained packages itself.
+            incremental = False
     published = {}
+    unchanged = {}
     retained = set()
     with tempfile.TemporaryDirectory(prefix='eternal-release-') as temporary:
         scratch = Path(temporary)
+        def snapshot(arch):
+            directory = scratch / 'metadata' / arch
+            url = base + '/' + arch
+            if incremental:
+                repodata.snapshot(url, directory, args.signing_key)
+            else:
+                repo.run('mergerepo_c', '--repo', url, '--outputdir', directory,
+                         '--no-database', '--nogroups', '--noupdateinfo', '--compress-type=gz')
+            return directory
+
         # Preserve the baseline outside the candidate's replaced source families.
         for arch in state['arches']:
-            repository = scratch / arch
-            repo.run('mergerepo_c', '--repo', args.base_url.rstrip('/') + '/rolling/' + arch,
-                        '--outputdir', repository, '--no-database', '--nogroups', '--noupdateinfo', '--compress-type=gz')
-            baseline = repo.baseline_packages(repository)
+            baseline = repo.baseline_packages(snapshot(arch))
+            if incremental:
+                for entry in baseline:
+                    entry['url'] = base + '/' + arch + '/' + entry['url']
+                if args.signing_key:
+                    records = generation.read_index(base, arch, prior['evidence'][arch], baseline)
+                    unchanged[arch] = [rpm for rpm in records if rpm['source'] not in replaced]
             published[arch] = baseline
             identity = lambda entries: sorted((e['name'], e['source'], e['checksum'])
                                               for e in entries if e['source'] not in replaced)
             if identity(baseline) != identity(state['baseline'][arch]):
                 raise ValueError('published baseline moved; refresh the candidate before release')
         shutil.copytree(args.candidate / 'packages', args.output)
+        if incremental and filtering.replacements(args.output) != replaced:
+            raise ValueError('candidate source families differ from RPM headers')
         downloads = scratch / 'downloads'
         downloads.mkdir()
         for package, build in state['builds'].items():
@@ -218,28 +256,27 @@ def prepare_release(args: Release) -> None:
                     existing = [entry for entry in published[arch]
                                 if (entry['name'], entry['evr']) == (rpm['name'], rpm['evr'])]
                     if existing:
-                        original = repo.baseline_rpm(existing[0], downloads)
                         destination = args.output / package / arch / rpm['file']
+                        if not args.signing_key:
+                            check_unsigned_retry(destination, existing[0]['checksum'])
+                            continue
+                        original = repo.baseline_rpm(existing[0], downloads)
                         if rpm_content(original) != rpm_content(destination):
                             raise ValueError('published RPM identity already has different content')
                         shutil.copy2(original, destination)
                         retained.add(destination)
         for arch in state['arches']:
             for entry in state['baseline'][arch]:
-                if entry['source'] not in replaced:
+                if not incremental and entry['source'] not in replaced:
                     source = repo.baseline_rpm(entry, downloads)
                     destination = args.output / '_baseline' / arch / source.name
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(source, destination)
                     retained.add(destination)
-        # Source repositories carry all unchanged source families too.
-        sources = scratch / 'sources'
-        repo.run('mergerepo_c', '--repo', args.base_url.rstrip('/') + '/rolling/SRPMS',
-                    '--outputdir', sources, '--no-database', '--nogroups', '--noupdateinfo', '--compress-type=gz')
-        for entry in repo.primary(sources):
+        for entry in repo.primary(snapshot('SRPMS')):
             location = entry.find('{*}location')
-            base = location.get('{http://www.w3.org/XML/1998/namespace}base', '')
-            url = urllib.parse.urljoin(base.rstrip('/') + '/', location.get('href'))
+            origin = location.get('{http://www.w3.org/XML/1998/namespace}base', base + '/SRPMS')
+            url = urllib.parse.urljoin(origin.rstrip('/') + '/', location.get('href'))
             checksum = entry.find('{*}checksum')
             name = Path(urllib.parse.unquote(urllib.parse.urlparse(url).path)).name
             if not name.endswith('.src.rpm'):
@@ -249,6 +286,11 @@ def prepare_release(args: Release) -> None:
                 if not matches:
                     continue
                 destination, = matches
+                if not args.signing_key:
+                    check_unsigned_retry(destination, f'{checksum.get("type")}:{checksum.text}')
+                    continue
+            elif incremental:
+                continue
             else:
                 destination = args.output / '_baseline' / 'src' / name
             source = repo.baseline_rpm({'url': url, 'checksum': f'{checksum.get("type")}:{checksum.text}'}, downloads)
@@ -257,6 +299,8 @@ def prepare_release(args: Release) -> None:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
             retained.add(destination)
+        if incremental:
+            shutil.copytree(scratch / 'metadata', args.output / '.rolling')
     if args.signing_key:
         for rpm in sorted(args.output.rglob('*.rpm')):
             if rpm not in retained:
@@ -264,6 +308,6 @@ def prepare_release(args: Release) -> None:
     build_state = publication_state(state)
     build_state.update(commit=commit, candidate_commit=state['commit'], tree=tree)
     if args.signing_key:
-        from eternal_build.evidence.generation import publish
-        publish(args.output, state['arches'], build_state, args.signing_key)
+        generation.publish(args.output, state['arches'], build_state, args.signing_key,
+                           unchanged if incremental else None)
     artifacts.write_json(args.output / 'build-state.json', build_state)
