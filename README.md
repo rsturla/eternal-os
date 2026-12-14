@@ -12,6 +12,7 @@ For new recipes, prefer the upstream Git release tag. Record the tag,
 pin its full commit and verify the SHA-512 digest of the rpmx archive.
 Document why a release archive is necessary if the Git source cannot build.
 
+- [Verify sources and review the upstream release design](docs/upstream-release-tooling.md#source-trust)
 - [Check commits and pull request titles](docs/git-workflow.md)
 - [Run a native transaction or recover a release](docs/build-transactions.md)
 - [Bootstrap from RHEL](bootstrap/README.md)
