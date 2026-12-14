@@ -309,11 +309,12 @@ repositories or R2 cleanup tasks.
 
 The release from #99 predates published input locks. A nonempty transaction
 checks the published manifest and the inventory for each target against three
-SHA-256 digests in `evidence/recovery.py`. Each inventory binds recipe ownership,
+SHA-256 digests in `scripts/eternal_build/evidence/recovery.py`. Each inventory binds recipe ownership,
 source names, RPM names, versions, checksums and the choice of one small RPM
 per recipe. The planner checks the downloaded RPM against its checksum before
 it reads the receipt. The receipt identifies historical inputs by source and
-binary name, even if the repository now offers a newer version.
+binary name. An input can predate the version that shipped in #99. Replacing
+any RPM in that published inventory disables recovery for its architecture.
 
 This works for #99 because its archived input locks prove that all inputs came
 from Eternal and no separate test roots existed. Receipts alone omit repository
