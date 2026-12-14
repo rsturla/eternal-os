@@ -132,6 +132,9 @@ def verify_candidate(directory, tree, source_sha=None):
         if not path.resolve().is_relative_to(directory.resolve()):
             raise ValueError('unsafe candidate filename')
         artifacts.verify_file(path, expected)
+    packages = directory / 'packages'
+    if {path.name for path in packages.iterdir()} != {*state['builds'], 'build-state.json'}:
+        raise ValueError('candidate package set differs from completed builds')
     for package, build in state['builds'].items():
         if Path(package).name != package or package in ('.', '..'):
             raise ValueError('invalid candidate package')
@@ -139,10 +142,20 @@ def verify_candidate(directory, tree, source_sha=None):
         data = artifacts.load_bundle(bundle)
         if data['package'] != package or set(data['targets']) != set(state['arches']):
             raise ValueError('candidate source targets differ')
-        artifacts.verify(argparse.Namespace(bundle=bundle, output=directory / 'packages'))
+        if data['recipe_hash'] != state['catalog'][package]['hash']:
+            raise ValueError('source recipe differs from the completed build')
+        expected = {*state['arches'], 'src', 'manifest.json', 'test-profile.yaml'}
+        if {path.name for path in bundle.iterdir()} != expected:
+            raise ValueError('unexpected candidate package files')
+        if {path.name for path in (bundle / 'src').iterdir()} != {source['file'] for source in data['sources']}:
+            raise ValueError('unexpected candidate source files')
+        artifacts.verify(argparse.Namespace(bundle=bundle, output=packages))
         for arch in state['arches']:
             record = json.loads((bundle / arch / 'source-manifest.json').read_text())
             expected = {rpm['file']: rpm['sha256'] for rpm in build['targets'][arch]['rpms']}
+            if ({path.name for path in (bundle / arch).iterdir()} != {*expected, 'source-manifest.json'}
+                    or any(name.endswith('.src.rpm') for name in expected)):
+                raise ValueError('unexpected candidate binary files')
             if (record['binaries'] != expected
                     or record.get('acceptance_repository') != state['repositories'][arch]):
                 raise ValueError('candidate acceptance or binary identity differs')
