@@ -27,14 +27,26 @@ import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Callers also load this entry point by filename outside the scripts directory.
+if str(ROOT / 'scripts') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'scripts'))
+
+from planner.model import (
+    BuildTarget, Candidate, Consumed, Package, Published, Repository, Target, Transaction, input_view,
+)
+
 ARCHES = ('x86_64', 'aarch64')
 RPMX = os.environ.get('RPMX', 'rpmx')
 _PROVENANCE_SPEC = importlib.util.spec_from_file_location('build_provenance', ROOT / 'scripts/build-provenance.py')
+if _PROVENANCE_SPEC is None or _PROVENANCE_SPEC.loader is None:
+    raise ImportError("cannot load provenance helper")
 provenance = importlib.util.module_from_spec(_PROVENANCE_SPEC)
 _PROVENANCE_SPEC.loader.exec_module(provenance)
 
 
 _INPUTS_SPEC = importlib.util.spec_from_file_location('recipe_inputs', ROOT / 'scripts/recipe-inputs.py')
+if _INPUTS_SPEC is None or _INPUTS_SPEC.loader is None:
+    raise ImportError("cannot load inputs helper")
 recipe_inputs = importlib.util.module_from_spec(_INPUTS_SPEC)
 _INPUTS_SPEC.loader.exec_module(recipe_inputs)
 
@@ -59,7 +71,11 @@ def write(path, value):
     temporary.replace(path)
 
 
-def architectures(state):
+def load_state(path: Path) -> Transaction:
+    return json.loads(path.read_text())
+
+
+def architectures(state: Transaction) -> list[str] | tuple[str, ...]:
     return state.get('arches', ARCHES)
 
 
@@ -127,16 +143,16 @@ def baseline_packages(repository):
     return records
 
 
-def catalog(arches=ARCHES, *, root_packages=None):
+def catalog(arches=ARCHES, *, root_packages=None) -> dict[str, Package]:
     import yaml
     hashes = dict(line.split() for line in capture(ROOT / 'scripts/package-hash.sh').splitlines())
-    result = {}
+    result: dict[str, Package] = {}
     for recipe in sorted((ROOT / 'packages').glob('*/package.yaml')):
         document = yaml.safe_load(recipe.read_text())
         profile = yaml.safe_load((recipe.parent / document['build']['root']['profile']).read_text())
         candidate_repository = next((repository for repository in profile['repositories']
                                      if repository['id'] == 'eternal'), None)
-        targets = {}
+        targets: dict[str, Target] = {}
         for arch in arches:
             plan = json.loads(capture(RPMX, 'plan', recipe, '--arch', arch, '--json'))['plan']
             cells = plan['cells']
@@ -165,14 +181,14 @@ def catalog(arches=ARCHES, *, root_packages=None):
     return result
 
 
-def initialise(args):
+def initialise(args: argparse.Namespace) -> None:
     import yaml
     if args.state.exists():
         raise ValueError(f'transaction already exists: {args.state}')
     arch = getattr(args, 'arch', 'all')
     arches = ARCHES if arch == 'all' else (arch,)
     recipes = catalog(arches)
-    previous = {'hashes': {}}
+    previous: Published = {'hashes': {}}
     if args.published:
         try:
             previous = read_remote(args.published.rstrip('/') + '/build-state.json', json.load)
@@ -193,7 +209,7 @@ def initialise(args):
             '--outputdir', repository, '--no-database', '--nogroups', '--noupdateinfo', '--compress-type=gz')
         baseline[arch] = baseline_packages(repository)
     requirements = provenance.load()
-    repair_reasons = {}
+    repair_reasons: dict[str, list[str]] = {}
     if requirements:
         with tempfile.TemporaryDirectory(prefix='eternal-provenance-') as temporary:
             for arch in arches:
@@ -223,7 +239,7 @@ def initialise(args):
     for provider, consumers in policy.items():
         if provider not in recipes or not isinstance(consumers, list) or set(consumers) - recipes.keys() - {'*'}:
             raise ValueError(f'invalid rebuild policy: {provider}')
-    state = {'schema': 2, 'arches': list(arches), 'commit': args.commit, 'tree': capture('git', '-C', ROOT, 'rev-parse', 'HEAD^{tree}').strip(), 'catalog': recipes, 'baseline': baseline,
+    state: Transaction = {'schema': 2, 'arches': list(arches), 'commit': args.commit, 'tree': capture('git', '-C', ROOT, 'rev-parse', 'HEAD^{tree}').strip(), 'catalog': recipes, 'baseline': baseline,
                        'published': previous, 'requirements': requirements, 'policy': policy, 'pending': selected, 'wave': 0,
                        'build_release': args.build_release, 'builds': {}, 'interfaces': {},
                        'baseline_interfaces': {}, 'requested': selected,
@@ -241,7 +257,7 @@ def build_inputs(tree, package):
     in scripts/ remains an input, so new or unknown build helpers fail closed.
     """
     scheduling = {'scripts/actions-build.py', 'scripts/build-waves.py', 'scripts/transaction-artifacts.py',
-                  'scripts/publish-repo.sh', 'scripts/publish-bucket.sh'}
+                  'scripts/publish-repo.sh', 'scripts/publish-bucket.sh', 'scripts/planner/model.py'}
     paths = [f'packages/{package}', 'packages/openssf-compiler-options', 'profiles',
              'scripts', '.rpmx-revision', 'rpmx-defaults.yaml']
     entries = capture('git', '-C', ROOT, 'ls-tree', '-rz', tree, '--', *paths)
@@ -262,14 +278,14 @@ def build_inputs(tree, package):
     return result
 
 
-def reuse(args):
+def reuse(args: argparse.Namespace) -> None:
     """Carry verified builds into a new source tree; accept everything again."""
     if args.state.exists():
         raise ValueError(f'transaction already exists: {args.state}')
     if capture('git', '-C', ROOT, 'rev-parse', 'HEAD').strip() != args.commit or capture(
             'git', '-C', ROOT, 'status', '--porcelain', '--untracked-files=normal').strip():
         raise ValueError('reuse requires a clean checkout of the new commit')
-    state = json.loads(args.previous.read_text())
+    state = load_state(args.previous)
     if state.get('schema') != 2:
         raise ValueError('incompatible transaction fingerprints; start a fresh transaction')
     if state['pending'] or not state['builds']:
@@ -299,9 +315,13 @@ def reuse(args):
                 raise ValueError(f'reused candidate differs from transaction: {package}/{arch}')
     state['reused_from'] = {'commit': state['commit'], 'tree': old_tree,
                           'packages': sorted(set(state['builds']) - set(changed))}
-    state.update(commit=args.commit, tree=tree, catalog=recipes, invalidated=changed,
-                 wave_start=state['wave'], repairs=[],
-                 build_release=max(args.build_release, state['build_release'] + state['wave'] + 1))
+    state['commit'] = args.commit
+    state['tree'] = tree
+    state['catalog'] = recipes
+    state['invalidated'] = changed
+    state['wave_start'] = state['wave']
+    state['repairs'] = []
+    state['build_release'] = max(args.build_release, state['build_release'] + state['wave'] + 1)
     state.pop('repositories', None)
     state['requested'] = sorted(set(state['requested']) | (recipes.keys() - state['builds'].keys()))
     state['reasons'] = next_packages(state)
@@ -375,7 +395,7 @@ def dependency_contract(query, evr):
     return sorted(contract)
 
 
-def inspect_rpm(path):
+def inspect_rpm(path: Path) -> Candidate:
     def query(format):
         return capture('rpm', '-qp', '--qf', format, path).splitlines()
     name, source, arch = query('%{NAME}\n%{SOURCERPM}\n%{ARCH}\n')
@@ -433,7 +453,7 @@ def baseline_rpm(entry, directory):
     return path
 
 
-def verify_repairs(state, artifacts, requirements=None):
+def verify_repairs(state: Transaction, artifacts: Path, requirements=None) -> None:
     """Verify exact candidate bytes and unchanged baseline before acceptance."""
     requirements = provenance.load() if requirements is None else requirements
     if not requirements:
@@ -458,7 +478,7 @@ def verify_repairs(state, artifacts, requirements=None):
                     provenance.verify(baseline_rpm(entry, Path(temporary)), requirements, arch)
 
 
-def baseline_interface(state, package, arch, directory):
+def baseline_interface(state: Transaction, package: str, arch: str, directory: Path) -> str:
     records = []
     sources = state['catalog'][package]['targets'][arch]['sources']
     for entry in state['baseline'][arch]:
@@ -469,7 +489,8 @@ def baseline_interface(state, package, arch, directory):
     return fingerprint(records, package in state['policy'])
 
 
-def planned_provides(state, provider, arch, repository, *, include_removed=False):
+def planned_provides(state: Transaction, provider: str, arch: str, repository: Repository | None,
+                     *, include_removed=False) -> set[str]:
     """Potential providers for graph edges, including outputs not yet built."""
     if repository is None:
         return set()
@@ -477,7 +498,7 @@ def planned_provides(state, provider, arch, repository, *, include_removed=False
     records = list(state['baseline'][arch])
     if provider in state['builds']:
         records += state['builds'][provider]['targets'][arch]['rpms']
-    outputs = {}
+    outputs: dict[str, set[str]] = {}
     for output in target['outputs']:
         outputs.setdefault(output['name'], set()).update(output['provides'])
     for record in records:
@@ -488,7 +509,7 @@ def planned_provides(state, provider, arch, repository, *, include_removed=False
             for value in values}
 
 
-def previous_inputs(state, package, arch):
+def previous_inputs(state: Transaction, package: str, arch: str) -> list[str]:
     # The published lock is authoritative for indirect inputs until this
     # recipe rebuilds, even if the new recipe no longer declares them.
     providers = state.get('published', {}).get('consumed', {}).get(package, {}).get(arch, [])
@@ -497,7 +518,7 @@ def previous_inputs(state, package, arch):
     return sorted(set(providers).intersection(state['catalog']))
 
 
-def published_inputs(state):
+def published_inputs(state: Transaction) -> Consumed:
     """Keep the last successful lock for each unmodified recipe and arch."""
     previous = state.get('published', {}).get('consumed', {})
     result = {name: {arch: previous_inputs(state, name, arch) for arch in targets}
@@ -508,10 +529,10 @@ def published_inputs(state):
     return result
 
 
-def dependencies(state, package, arch):
+def dependencies(state: Transaction, package: str, arch: str) -> set[str]:
     target = state['catalog'][package]['targets'][arch]
     requires = set(target['requires']) | set(target['build_requires'])
-    input_capabilities = set()
+    input_capabilities: set[str] = set()
     for record in state['baseline'][arch]:
         if record['source'] in target['sources']:
             requires.update(record['requires'])
@@ -531,25 +552,19 @@ def dependencies(state, package, arch):
     return result - {package}
 
 
-def next_packages(state):
+def next_packages(state: Transaction) -> dict[str, list[str]]:
     reasons = {name: {'recipe inputs changed'} for name in state.get('requested', []) if name not in state['builds']}
     for name in state.get('invalidated', []):
         reasons.setdefault(name, set()).add('recipe inputs changed')
     for package in state['catalog']:
         for arch in architectures(state):
             for provider in dependencies(state, package, arch):
-                current = state['interfaces'].get(provider, {}).get(arch)
-                baseline = state['baseline_interfaces'].get(provider, {}).get(arch)
-                if current is None:
-                    continue
-                built = state['builds'].get(package)
-                consumed = built['view'].get(provider, {}).get(arch, baseline) if built else baseline
-                if consumed != current:
+                if input_view(state, package, provider, arch).changed:
                     reasons.setdefault(package, set()).add(f'{provider} changed build inputs on {arch}')
     return {package: sorted(values) for package, values in sorted(reasons.items())}
 
 
-def build_dependencies(state, package, arch):
+def build_dependencies(state: Transaction, package: str, arch: str) -> set[str]:
     """Order builds by inputs available through their candidate repository.
 
     Runtime dependencies still invalidate consumers, but do not define build
@@ -570,7 +585,7 @@ def build_dependencies(state, package, arch):
     return result - {package}
 
 
-def ready_packages(state, waiting):
+def ready_packages(state: Transaction, waiting: set[str]) -> list[str]:
     """Find dependency-closed graph candidates; readiness is checked separately."""
     edges = {package: set().union(*(build_dependencies(state, package, arch) for arch in architectures(state))) & waiting
              for package in waiting}
@@ -589,7 +604,7 @@ def ready_packages(state, waiting):
                   if all(package in closures[provider] for provider in providers))
 
 
-def select_wave(state, args, waiting):
+def select_wave(state: Transaction, args, waiting: set[str]) -> list[str]:
     """Try the frozen snapshot first. Order repairs to avoid repeated work."""
     initial = state['wave'] == state.get('wave_start', 0)
     # A repair can require a specific provider revision even when the
@@ -649,15 +664,16 @@ def checked_binaries(directory, package, arch):
     return record
 
 
-def advance(args):
-    state = json.loads(args.state.read_text())
+def advance(args: argparse.Namespace) -> None:
+    state = load_state(args.state)
     if not state['pending']:
         emit(state)
         return
     wave = state['wave']
     with tempfile.TemporaryDirectory(prefix='eternal-abi-') as temporary:
         for package in state['pending']:
-            targets, view = {}, None
+            targets: dict[str, BuildTarget] = {}
+            view = None
             for arch in architectures(state):
                 directory = binary_directory(args.artifacts, package, arch, wave)
                 record = checked_binaries(directory, package, arch)
@@ -667,14 +683,15 @@ def advance(args):
                 rpms = [inspect_rpm(directory / name) for name in record['binaries']]
                 if any(rpm['arch'] not in (arch, 'noarch') for rpm in rpms):
                     raise ValueError(f'foreign architecture in {directory}')
-                targets[arch] = {'rpms': rpms, 'requires': sorted({value for rpm in rpms for value in rpm['requires']}),
-                                 'provides': sorted({value for rpm in rpms for value in rpm['provides']}),
-                                 'consumed': record['consumed']}
                 state['baseline_interfaces'].setdefault(package, {})
                 if arch not in state['baseline_interfaces'][package]:
                     state['baseline_interfaces'][package][arch] = baseline_interface(state, package, arch, Path(temporary))
-                candidate_interface = fingerprint(rpms, package in state['policy'])
-                targets[arch]['fingerprint'] = candidate_interface
+                targets[arch] = {'rpms': rpms, 'requires': sorted({value for rpm in rpms for value in rpm['requires']}),
+                                 'provides': sorted({value for rpm in rpms for value in rpm['provides']}),
+                                 'consumed': record['consumed'],
+                                 'fingerprint': fingerprint(rpms, package in state['policy'])}
+            if view is None:
+                raise ValueError(f"{package} has no architecture build view")
             state['builds'][package] = {'wave': wave, 'view': view, 'targets': targets}
     # All siblings consumed the same old view. Publish their fingerprints into
     # state together, so iteration order cannot affect follow-on selection.
@@ -690,7 +707,7 @@ def advance(args):
     emit(state)
 
 
-def emit(state):
+def emit(state: Transaction) -> None:
     print(json.dumps({'packages': state['pending'], 'wave': state['wave'],
                       'complete': not state['pending'], 'built': sorted(state['builds'])}, separators=(',', ':')))
 
@@ -731,10 +748,12 @@ def localise_repository(repository):
                 '--unique-md-filenames', xml, repository / 'repodata')
 
 
-def view(args, state=None):
+def view(args: argparse.Namespace, state: Transaction | None = None) -> None:
     if state is None:
-        state = json.loads(args.state.read_text())
+        state = load_state(args.state)
     spec = importlib.util.spec_from_file_location('filter_rolling', ROOT / 'scripts/filter-rolling.py')
+    if spec is None or spec.loader is None:
+        raise ImportError('cannot load repository filter')
     filtering = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(filtering)
     for arch in architectures(state):
@@ -780,8 +799,8 @@ def view(args, state=None):
             localise_repository(destination)
 
 
-def seal(args):
-    state = json.loads(args.state.read_text())
+def seal(args: argparse.Namespace) -> None:
+    state = load_state(args.state)
     if state['pending']:
         raise ValueError('cannot accept an unfinished rebuild closure')
     verify_repairs(state, args.artifacts)

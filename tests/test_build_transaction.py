@@ -145,6 +145,15 @@ class RebuildClosure(unittest.TestCase):
             self.assertEqual(state['builds']['z']['view']['x'], state['interfaces']['x'])
             self.assertEqual(state['builds']['z']['view']['y'], state['interfaces']['y'])
 
+    def test_advance_rejects_a_pending_build_without_architectures(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'state.json'
+            path.write_text(json.dumps(dict(arches=[], pending=['x'], wave=0, builds={})))
+            original = path.read_bytes()
+            with self.assertRaisesRegex(ValueError, 'no architecture build view'):
+                TX.advance(argparse.Namespace(state=path))
+            self.assertEqual(path.read_bytes(), original)
+
     def test_return_to_published_interface_invalidates_intermediate_consumers(self):
         state = fixture()
         built(state, 'x', 'intermediate')
@@ -567,7 +576,8 @@ class TransactionReuse(unittest.TestCase):
                 return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
             git('init', '--quiet')
             for name in ['packages/x/package.yaml', 'packages/x/files/context', 'profiles/root.yaml',
-                         'scripts/package-artifacts.py', 'scripts/actions-build.py', '.rpmx-revision']:
+                         'scripts/package-artifacts.py', 'scripts/actions-build.py', '.rpmx-revision',
+                         'scripts/planner/model.py', 'scripts/planner/fingerprints.py']:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('original')
@@ -578,12 +588,13 @@ class TransactionReuse(unittest.TestCase):
                 return git('rev-parse', 'HEAD^{tree}')
             old = commit()
             (root / 'scripts/actions-build.py').write_text('new transport')
+            (root / 'scripts/planner/model.py').write_text('changed scheduling view')
             transport = commit()
             with patch.object(TX, 'ROOT', root):
                 original = TX.build_inputs(old, 'x')
                 self.assertEqual(original, TX.build_inputs(transport, 'x'))
                 for filename in ['packages/x/files/context', 'profiles/root.yaml',
-                                 'scripts/package-artifacts.py', '.rpmx-revision']:
+                                 'scripts/package-artifacts.py', 'scripts/planner/fingerprints.py', '.rpmx-revision']:
                     path = root / filename
                     path.write_text('changed')
                     changed = commit()
