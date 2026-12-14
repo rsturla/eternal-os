@@ -25,7 +25,7 @@ from planner.repository import (
 )
 from planner.fingerprints import archive_fingerprint, dependency_contract, fingerprint
 from planner.inputs import tree_inputs
-from planner.readiness import resolve_targets
+from planner.readiness import bootstrap_wave, resolve_targets
 from planner.graph import (
     ARCHES, architectures, build_dependencies, decide_wave, dependencies, eligible_packages, next_packages,
     planned_provides, previous_inputs, published_inputs, ready_packages,
@@ -52,6 +52,7 @@ def catalog(arches=ARCHES, *, root_packages=None) -> dict[str, Package]:
     for recipe in sorted((ROOT / 'packages').glob('*/package.yaml')):
         document = yaml.safe_load(recipe.read_text())
         profile = yaml.safe_load((recipe.parent / document['build']['root']['profile']).read_text())
+        installed = profile.get('packages', {}).get('install', []) if root_packages is None else root_packages
         candidate_repository = next((repository for repository in profile['repositories']
                                      if repository['id'] == 'eternal'), None)
         targets: dict[str, Target] = {}
@@ -70,8 +71,7 @@ def catalog(arches=ARCHES, *, root_packages=None) -> dict[str, Package]:
                 'build_requires': sorted({capability(value) for cell in cells for value in cell['packages'] + cell['sysroot']} |
                                          {capability(value) for cell in cells for step in cell['pipeline']
                                           for value in step['needs_packages'] + step['needs_sysroot']} |
-                                         {capability(value) for value in (root_packages if root_packages is not None
-                                             else profile.get('packages', {}).get('install', []))} |
+                                         {capability(value) for value in installed} |
                                          {capability(value) for cell in cells for test in cell.get('build_tests', [])
                                           if not test.get('optional', False) for value in test.get('packages', [])}),
                 'candidate_repository': ({'exclude': candidate_repository.get('exclude', [])}
