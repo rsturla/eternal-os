@@ -9,8 +9,8 @@ would hide the missing dependency.
 
 - `profiles/native.profile.yaml` supplies the production compiler, C library,
   shell and build tools. Recipes add their own tools and headers.
-- `profiles/compiler-policy.profile.yaml` supplies the shell and utilities that
-  install the OpenSSF wrappers. It avoids a dependency on the wrappers themselves.
+  The compiler policy recipe uses this same profile. Its first build uses the
+  published `openssf-compiler-options` RPM to supply the wrappers.
 - `profiles/eternal.profile.yaml` supplies the distribution and installed tests.
   Acceptance uses the completed candidate repository.
 - `profiles/bootstrap.profile.yaml` remains available to the initial ladder in

@@ -55,7 +55,6 @@ produced by [rpmx](https://github.com/rsturla/rpmx):
 ├── profiles/
 │   ├── bootstrap.profile.yaml     # initial ladder only
 │   ├── native.profile.yaml        # production build root
-│   ├── compiler-policy.profile.yaml # wrapper installation
 │   └── eternal.profile.yaml       # the Eternal repository (for consumers)
 ├── scripts/                       # local and CI entry points
 │   ├── affected.sh                # package selection from a git diff
@@ -237,8 +236,7 @@ consumers see.
 
 ## Packages and profiles
 
-Production recipes select `../../profiles/native.profile.yaml`. The compiler
-policy package uses a smaller Eternal root to install its wrappers.
+All production recipes select `../../profiles/native.profile.yaml`.
 Installed tests use `profiles/eternal.profile.yaml`. Keep the initial ladder
 and its recipe variants in `bootstrap/`.
 

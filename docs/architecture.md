@@ -35,8 +35,8 @@ release artifact.
 
 The [self-hosting procedure](self-hosting.md) starts each rolling build from
 the prior published Eternal generation. The native build profile and the
-distribution profile each expose only Eternal. The compiler policy package
-uses a minimal Eternal profile without a compiler dependency.
+distribution profile each expose only Eternal. All production recipes share
+the native build profile.
 
 The separate initial ladder can use Fedora 44 seed RPMs. The resolver and
 installer still run in a pinned Fedora container outside the build root.
