@@ -8,10 +8,11 @@ import subprocess
 
 from eternal_build.adapters import github
 from eternal_build.adapters.events import operation
-from eternal_build.domain.requests import Accept, Acceptance, Advance, Execute, Export, Prepare, Rebuild, Verify
+from eternal_build.domain.requests import Advance, Collect, Execute, Export, Initialise, Release, Report, Resume
 from eternal_build.planner import graph
 from eternal_build.planner.report import report
-from eternal_build.services import artifacts, execution, publication, transaction
+from eternal_build.services import execution, publication, transaction
+from eternal_build.worker_cli import worker_commands
 
 
 def transaction_commands(operations):
@@ -20,13 +21,18 @@ def transaction_commands(operations):
         command.add_argument('--state', type=Path, required=True)
         if name == 'explain':
             command.add_argument('package')
-        command.set_defaults(function=report)
-    for name, function in [('init', transaction.initialise), ('resume', transaction.reuse), ('advance', transaction.advance), ('view', transaction.view), ('seal', transaction.seal)]:
+        command.set_defaults(function=report, request=Report)
+    for name, function, request in (
+            ('init', transaction.initialise, Initialise),
+            ('resume', transaction.reuse, Resume),
+            ('advance', transaction.advance, Advance),
+            ('view', transaction.view, Export),
+            ('seal', transaction.seal, Export)):
         command = operations.add_parser(name, aliases=['reuse'] if name == 'resume' else [])
         command.add_argument('--state', type=Path, required=True)
         if name in ('init', 'resume', 'advance'):
             command.add_argument('--cache', type=Path, default=Path(os.environ.get('RPMX_CACHE', Path.home() / '.cache/rpmx/cas')))
-        command.set_defaults(function=function)
+        command.set_defaults(function=function, request=request)
         if name == 'init':
             command.add_argument('--arch', choices=['all', *graph.ARCHES], default='all')
             command.add_argument('--packages', default='changed', help='changed or a JSON array')
@@ -47,58 +53,23 @@ def transaction_commands(operations):
                 command.add_argument('--output', type=Path, required=True)
 
 
-def worker_commands(parser):
-    subparsers = parser.add_subparsers(dest='operation', required=True)
-    for name, function in [('prepare', artifacts.prepare), ('rebuild', artifacts.rebuild), ('accept', artifacts.accept),
-                           ('accept-batch', artifacts.accept_batch), ('verify', artifacts.verify)]:
-        command = subparsers.add_parser(name)
-        command.set_defaults(function=function)
-        command.add_argument('--output', type=Path, required=True)
-        if name == 'prepare':
-            command.add_argument('--package', required=True)
-            command.add_argument('--build-release')
-            command.add_argument('--repository-snapshot')
-            command.add_argument('--transaction', type=Path)
-            command.add_argument('--candidates', type=Path)
-        elif name != 'accept-batch':
-            command.add_argument('--bundle', type=Path, required=True)
-        if name == 'rebuild':
-            command.add_argument('--arch', choices=['x86_64', 'aarch64'], required=True)
-            command.add_argument('--inputs', type=Path, required=True)
-            command.add_argument('--transaction', type=Path)
-        if name == 'accept':
-            command.add_argument('--arch', choices=['x86_64', 'aarch64'], required=True)
-            command.add_argument('--binaries', type=Path, required=True)
-            command.add_argument('--repository', type=Path, required=True)
-        if name == 'accept-batch':
-            command.add_argument('--state', type=Path, required=True)
-            command.add_argument('--artifacts', type=Path, required=True)
-            command.add_argument('--packages', type=json.loads, required=True, help='JSON array of source package names')
-            command.add_argument('--arch', choices=['x86_64', 'aarch64'], required=True)
-            command.add_argument('--repository', type=Path, required=True)
-        if name in ('prepare', 'rebuild'):
-            command.add_argument('--cache', type=Path, default=Path.home() / '.cache/rpmx/cas')
-            command.add_argument('--rpmx', default=os.environ.get('RPMX', 'rpmx'))
-            command.add_argument('--signing-key', type=Path)
-
-
 def publication_commands(parser):
     commands = parser.add_subparsers(dest='operation', required=True)
     collect_parser = commands.add_parser('collect')
     collect_parser.add_argument('--states', type=Path, required=True)
-    collect_parser.set_defaults(function=publication.collect)
+    collect_parser.set_defaults(function=publication.collect, request=Collect)
     stage_parser = commands.add_parser('stage')
     stage_parser.add_argument('--state', type=Path, required=True)
     stage_parser.add_argument('--artifacts', type=Path, required=True)
-    stage_parser.set_defaults(function=publication.stage)
+    stage_parser.set_defaults(function=publication.stage, request=Export)
     pack_parser = commands.add_parser('pack')
     pack_parser.add_argument('--state', type=Path, required=True)
     pack_parser.add_argument('--artifacts', type=Path, required=True)
-    pack_parser.set_defaults(function=publication.pack)
+    pack_parser.set_defaults(function=publication.pack, request=Export)
     pool_parser = commands.add_parser('pool')
     pool_parser.add_argument('--state', type=Path, required=True)
     pool_parser.add_argument('--artifacts', type=Path, required=True)
-    pool_parser.set_defaults(function=publication.pool)
+    pool_parser.set_defaults(function=publication.pool, request=Export)
     release_parser = commands.add_parser('release')
     release_options(release_parser)
     for command in (collect_parser, stage_parser, pack_parser, pool_parser):
@@ -111,7 +82,7 @@ def release_options(release_parser):
     release_parser.add_argument('--source-sha', required=True)
     release_parser.add_argument('--base-url', required=True)
     release_parser.add_argument('--signing-key', type=Path)
-    release_parser.set_defaults(function=publication.prepare_release)
+    release_parser.set_defaults(function=publication.prepare_release, request=Release)
 
 
 def github_commands(parser):
@@ -179,7 +150,7 @@ def parser() -> argparse.ArgumentParser:
     execute.add_argument('--cache', type=Path, default=Path.home() / '.cache/rpmx/cas')
     execute.add_argument('--rpmx', default=os.environ.get('RPMX', 'rpmx'))
     execute.add_argument('--max-waves', type=int, default=32)
-    execute.set_defaults(function=execution.build)
+    execute.set_defaults(function=execution.build, request=Execute)
     clean = commands.add_parser('bootstrap', help='build downstream from the local ladder without publication')
     clean.add_argument('--plan-only', action='store_true', help='resolve the first wave without building it')
     clean.set_defaults(function=bootstrap)
@@ -200,12 +171,8 @@ def dispatch(args: argparse.Namespace) -> None:
     command = values.pop('command')
     values.pop('operation', None)
     if command in ('init', 'resume', 'reuse') and args.commit is None:
-        args.commit = transaction.capture('git', '-C', transaction.ROOT, 'rev-parse', 'HEAD').strip()
-    requests = {execution.build: Execute, transaction.advance: Advance, transaction.seal: Export,
-                publication.pack: Export, artifacts.prepare: Prepare, artifacts.rebuild: Rebuild,
-                artifacts.accept_batch: Acceptance, artifacts.accept: Accept, artifacts.verify: Verify,
-                transaction.view: Export, publication.stage: Export}
-    request = requests.get(function)
+        values['commit'] = transaction.capture('git', '-C', transaction.ROOT, 'rev-parse', 'HEAD').strip()
+    request = values.pop('request', None)
     function(request(**values) if request is not None else args)
 
 

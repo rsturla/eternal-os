@@ -6,12 +6,51 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 
 
 class BuildCLI(unittest.TestCase):
+    def test_dispatch_builds_requests_and_derives_missing_commit(self):
+        with patch.object(sys, 'path', [str(SCRIPTS), *sys.path]):
+            from eternal_build import cli
+        parser = cli.parser()
+        for command, expected in [
+                ('init --state s --build-release 1', 'Initialise'),
+                ('resume --previous p --state s --artifacts a --build-release 1', 'Resume'),
+                ('reuse --previous p --state s --artifacts a --build-release 1', 'Resume'),
+                ('execute --state s --artifacts a --output o', 'Execute'),
+                ('worker prepare --package probe --output o', 'Prepare'),
+                ('worker rebuild --bundle b --inputs i --arch x86_64 --output o', 'Rebuild'),
+                ('worker accept-batch --arch x86_64 --state s --artifacts a --repository r --packages [] --output o', 'Acceptance'),
+                ('worker verify --bundle b --output o', 'Verify'),
+                ('advance --state s --artifacts a', 'Advance'),
+                ('candidate pack --state s --artifacts a --output o', 'Export'),
+                ('publish --candidate c --base-url url --source-sha sha --output o', 'Release')]:
+            with self.subTest(command=command), patch.object(cli.transaction, 'capture', return_value='head\n'):
+                args = parser.parse_args(command.split())
+                seen = []
+                args.function = seen.append
+                cli.dispatch(args)
+                self.assertEqual(type(seen[0]).__name__, expected)
+                if expected in ('Initialise', 'Resume'):
+                    self.assertEqual(seen[0].commit, 'head')
+
+    def test_invalid_recipe_lists_fail_before_repository_assembly(self):
+        with patch.object(sys, 'path', [str(SCRIPTS), *sys.path]):
+            from eternal_build import cli
+        for packages in ('{}', 'null', '["a","a"]', '[1]', '"a"'):
+            with self.subTest(packages=packages), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(cli.transaction, 'catalog', return_value={'a': {}}), \
+                    patch.object(cli.transaction, 'run') as run:
+                args = cli.parser().parse_args(['init', '--state', tmp + '/state', '--build-release', '1',
+                                                '--commit', 'test', '--packages', packages])
+                with self.assertRaisesRegex(ValueError, 'JSON array'):
+                    cli.dispatch(args)
+                run.assert_not_called()
+
     def test_commands_and_legacy_wrappers_work_before_tool_setup(self):
         for entry, args in [('eternal-build', ['github', 'candidate']), ('actions-build.py', ['candidate']),
                             ('build-waves.py', ['--empty-baseline']), ('eternal-build', ['bootstrap']),

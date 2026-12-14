@@ -75,3 +75,46 @@ class Accept(Verify):
     repository: Path
     arch: str
     rpmx: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Initialise:
+    state: Path
+    cache: Path
+    commit: str
+    build_release: int
+    base_url: str
+    published: str | None
+    packages: str
+    arch: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class Resume:
+    state: Path
+    cache: Path
+    commit: str
+    build_release: int
+    previous: Path
+    artifacts: Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class Report:
+    state: Path
+    package: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Collect:
+    states: Path
+    output: Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class Release:
+    candidate: Path
+    source_sha: str
+    base_url: str
+    output: Path
+    signing_key: Path | None = None

@@ -12,13 +12,13 @@ import urllib.parse
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters import repository as repo
 from eternal_build.planner import graph
-from eternal_build.domain.requests import Export, Verify
+from eternal_build.domain.requests import Collect, Export, Release, Verify
 from eternal_build.services import artifacts
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def collect(args):
+def collect(args: Collect) -> None:
     states = [(int(path.parent.name.removeprefix('transaction-w')), path)
               for path in args.states.glob('transaction-w*/state.json')]
     if not states:
@@ -67,7 +67,7 @@ def publication_state(state):
     }
 
 
-def pool(args):
+def pool(args: Export) -> None:
     """Carry only the latest canonical binaries into the next wave."""
     state = load_state(args.state)
     for package, build in state['builds'].items():
@@ -85,7 +85,7 @@ def pool(args):
             shutil.copy2(source / 'source-manifest.json', destination / 'source-manifest.json')
 
 
-def pack(args):
+def pack(args: Export) -> None:
     """Export only the final, accepted package bytes and their source records."""
     packages = args.output / 'packages'
     stage(Export(state=args.state, artifacts=args.artifacts, output=packages))
@@ -183,7 +183,7 @@ def rpm_content(path):
     return identity
 
 
-def prepare_release(args):
+def prepare_release(args: Release) -> None:
     """Stage accepted RPMs and unchanged baseline packages without a build."""
     commit = subprocess.check_output(['git', '-C', ROOT, 'rev-parse', 'HEAD'], text=True).strip()
     tree = subprocess.check_output(['git', '-C', ROOT, 'rev-parse', 'HEAD^{tree}'], text=True).strip()

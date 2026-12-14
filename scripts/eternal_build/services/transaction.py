@@ -1,6 +1,5 @@
 """Plan dependency rebuilds and assemble fixed repository views for one main build."""
 
-import argparse
 import json
 import os
 from pathlib import Path
@@ -31,7 +30,7 @@ from eternal_build.planner.graph import (
     ARCHES, architectures, build_dependencies, decide_wave, dependencies, eligible_packages, next_packages,
     planned_provides, previous_inputs, published_inputs, published_locks, ready_packages,
 )
-from eternal_build.domain.requests import Advance, Export
+from eternal_build.domain.requests import Advance, Export, Initialise, Resume
 from eternal_build.domain.model import (
     BuildTarget, Package, Published, Target, Transaction,
 )
@@ -81,7 +80,7 @@ def catalog(arches=ARCHES, *, root_packages=None) -> dict[str, Package]:
     return result
 
 
-def initialise(args: argparse.Namespace) -> None:
+def initialise(args: Initialise) -> None:
     import yaml
     if args.state.exists():
         raise ValueError(f'transaction already exists: {args.state}')
@@ -89,6 +88,7 @@ def initialise(args: argparse.Namespace) -> None:
     arches = ARCHES if arch == 'all' else (arch,)
     recipes = catalog(arches)
     previous: Published = {'hashes': {}}
+    build_release = args.build_release
     if args.published:
         try:
             previous = read_remote(args.published.rstrip('/') + '/build-state.json', json.load)
@@ -96,11 +96,14 @@ def initialise(args: argparse.Namespace) -> None:
             if error.code != 404:
                 raise
         evidence.authenticate(args.published, previous)
-        args.build_release = max(args.build_release, previous.get('build_release', 0) + 1)
+        build_release = max(args.build_release, previous.get('build_release', 0) + 1)
         if previous.get('commit'):
             run('git', '-C', ROOT, 'merge-base', '--is-ancestor', previous['commit'], args.commit)
     selected = (sorted(name for name, data in recipes.items() if previous['hashes'].get(name) != data['hash'])
                 if args.packages == 'changed' else json.loads(args.packages))
+    if (not isinstance(selected, list) or not all(isinstance(name, str) for name in selected)
+            or len(set(selected)) != len(selected)):
+        raise ValueError('packages must be a JSON array of unique recipe names')
     if set(selected) - recipes.keys():
         raise ValueError('selected package has no recipe')
     baseline = {}
@@ -142,7 +145,7 @@ def initialise(args: argparse.Namespace) -> None:
             raise ValueError(f'invalid rebuild policy: {provider}')
     state: Transaction = {'schema': 2, 'arches': list(arches), 'commit': args.commit, 'tree': capture('git', '-C', ROOT, 'rev-parse', 'HEAD^{tree}').strip(), 'catalog': recipes, 'baseline': baseline,
                        'published': previous, 'requirements': requirements, 'policy': policy, 'pending': selected, 'wave': 0,
-                       'build_release': args.build_release, 'builds': {}, 'interfaces': {},
+                       'build_release': build_release, 'builds': {}, 'interfaces': {},
                        'baseline_interfaces': {}, 'requested': selected,
                        'repairs': sorted(repair_reasons), 'reasons': reasons}
     if args.published:
@@ -156,7 +159,7 @@ def build_inputs(tree, package):
     return tree_inputs(ROOT, tree, package)
 
 
-def reuse(args: argparse.Namespace) -> None:
+def reuse(args: Resume) -> None:
     """Carry verified builds into a new source tree; accept everything again."""
     if args.state.exists():
         raise ValueError(f'transaction already exists: {args.state}')
