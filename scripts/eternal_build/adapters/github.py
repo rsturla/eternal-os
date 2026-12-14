@@ -19,6 +19,7 @@ import zipfile
 
 from eternal_build.adapters.storage import load_state, read_json, write
 from eternal_build.domain.state import IncompatibleState
+from eternal_build.planner.inputs import CHECKPOINT_INPUTS
 
 
 def api(path, body=None, binary=False):
@@ -165,8 +166,12 @@ def restore(args):
                 if current != state.get('published'):
                     print('Published generation moved, planning from the new baseline')
                     continue
+            subprocess.run(['git', 'fetch', '--no-tags', 'origin', state['commit']], check=True)
+            if not args.run and subprocess.check_output(
+                    ['git', 'diff', '--name-only', state['commit'], 'HEAD', '--', *CHECKPOINT_INPUTS]):
+                print('Checkpoint inputs changed, planning from the published baseline')
+                continue
             shutil.copytree(source, args.output)
-        subprocess.run(['git', 'fetch', '--no-tags', 'origin', state['commit']], check=True)
         download(run['id'], 'candidate-pool', args.artifacts, indexes)
         outputs({'restored': True})
         return

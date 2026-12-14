@@ -46,7 +46,7 @@ verify the embedded build receipt.
 After each wave, `eternal-build advance` verifies the artifacts and
 compares each provider's current fingerprint with the version the consumer
 actually saw. This includes a provider that reverted to its published version.
-If the fingerprint differs, the planner schedules the consumer again. When a
+If the fingerprint differs, the planner checks whether the consumer needs a rebuild. When a
 provider drops an output, its previous capabilities still identify consumers
 that must resolve their requirements again.
 
@@ -201,11 +201,14 @@ recipes return to readiness checks. A moved published generation prevents
 automatic reuse. A new PR can reuse a settled snapshot whose tree exactly matches
 its merged main base. The adapter discovers that snapshot through the merged PR. A manual start can select a completed build with `reuse_run`.
 The shared `eternal-build resume` operation verifies the old commit/tree,
-baseline metadata, binary inventories and checksums. It compares tracked recipe,
-context, profile, defaults, compiler-policy, rpmx and execution-script inputs.
-Repository assembly and interface comparison code remain inputs; scheduling,
-transport and export changes alone do not require recompilation. Changed or new
-inputs enter the normal rebuild closure. Old candidates remain available as
+baseline metadata, binary inventories and checksums. Only changes inside a recipe directory select that recipe directly.
+The top-level `README.md` is documentation. Keep any README needed by a build
+inside its context directory. A change to the rpmx pin alone selects a canary.
+Shared profiles, defaults and production helpers apply to future builds.
+If checkpoint inputs change, automatic recovery starts a fresh transaction from
+the published baseline. Explicit resume rejects the incompatible checkpoint.
+This protects unfinished work without invalidating all published RPMs.
+Old candidates remain available as
 bootstrap inputs until their replacements build. Original SRPMs, locks, source
 records and consumed-provider views remain unchanged for retained builds.
 

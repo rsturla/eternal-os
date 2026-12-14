@@ -22,7 +22,7 @@ class BuildSelectionTest(unittest.TestCase):
             shutil.copy2(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         (self.root / 'scripts/eternal_build/planner').mkdir(parents=True)
         shutil.copy2(ROOT / 'scripts/eternal_build/planner/inputs.py', self.root / 'scripts/eternal_build/planner')
-        for name in ('glibc-2.44', 'consumer', 'eternal-release'):
+        for name in ('glibc-2.44', 'consumer', 'eternal-release', 'openssf-compiler-options'):
             path = self.root / 'packages' / name / 'package.yaml'
             path.parent.mkdir(parents=True)
             path.write_text(f'name: {name}\n')
@@ -47,32 +47,28 @@ class BuildSelectionTest(unittest.TestCase):
         return json.loads(output)
 
     def hashes(self):
-        output = subprocess.check_output([self.root / 'scripts/package-hash.sh', 'glibc-2.44', 'consumer'], cwd=self.root, text=True)
+        output = subprocess.check_output([self.root / 'scripts/package-hash.sh'], cwd=self.root, text=True)
         return dict(line.split() for line in output.splitlines())
 
     def test_selection_hashes_and_reuse_share_one_policy(self):
         spec = importlib.util.spec_from_file_location('inputs', ROOT / 'scripts/eternal_build/planner/inputs.py')
         policy = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(policy)
-        all_names = ['consumer', 'eternal-release', 'glibc-2.44']
+        all_names = sorted(self.hashes())
         for path, selection, invalidated in [
-                ('scripts/build-transaction.py', [], []),
                 ('scripts/eternal-build', [], []),
-                ('scripts/eternal_build/cli.py', [], []),
-                ('scripts/eternal_build/worker_cli.py', all_names, all_names),
-                ('scripts/bootstrap-waves.py', [], []),
-                ('scripts/eternal_build/planner/readiness.py', [], []),
-                ('scripts/eternal_build/planner/graph.py', [], []),
-                ('scripts/eternal_build/adapters/repository.py', all_names, all_names),
-                ('scripts/eternal_build/domain/model.py', [], []),
-                ('scripts/transaction-artifacts.py', [], []),
-                ('scripts/eternal_build/evidence/fingerprints.py', all_names, all_names),
-                ('scripts/planner/unknown.py', all_names, all_names),
-                ('scripts/eternal_build/adapters/rpmx.py', all_names, all_names),
-                ('profiles/bootstrap.yaml', all_names, all_names),
-                ('packages/openssf-compiler-options/files/flags', all_names, all_names),
+                ('scripts/eternal_build/worker_cli.py', [], []),
+                ('scripts/eternal_build/adapters/repository.py', [], []),
+                ('scripts/planner/unknown.py', [], []),
+                ('profiles/bootstrap.yaml', [], []),
+                ('rpmx-defaults.yaml', [], []),
+                ('packages/openssf-compiler-options/files/flags', ['openssf-compiler-options'], ['openssf-compiler-options']),
+                ('packages/consumer/README.md', [], []),
+                ('packages/consumer/files/README.md', ['consumer'], ['consumer']),
+                ('packages/consumer/tests/check.sh', ['consumer'], ['consumer']),
+                ('packages/consumer/patches/fix.patch', ['consumer'], ['consumer']),
                 ('packages/consumer/files/a b', ['consumer'], ['consumer']),
-                ('.rpmx-revision', ['eternal-release'], all_names)]:
+                ('.rpmx-revision', ['eternal-release'], [])]:
             with self.subTest(path=path):
                 before = self.hashes()
                 file = self.root / path
@@ -80,7 +76,7 @@ class BuildSelectionTest(unittest.TestCase):
                 file.write_text('new contents\n')
                 self.assertEqual(self.selected(), selection)
                 after = self.hashes()
-                self.assertEqual({n for n in before if before[n] != after[n]}, set(invalidated) & before.keys())
+                self.assertEqual({n for n in before if before[n] != after[n]}, set(invalidated))
                 self.run_git('add', path)
                 self.run_git('commit', '-qm', 'change')
                 self.assertEqual(self.hashes(), after)
@@ -98,7 +94,8 @@ class BuildSelectionTest(unittest.TestCase):
         self.assertNotEqual(self.hashes()['consumer'], before['consumer'])
         self.run_git('mv', 'packages/consumer/tool', 'packages/glibc-2.44/tool')
         self.assertEqual(self.selected(), ['consumer', 'glibc-2.44'])
-        self.assertTrue(all(self.hashes()[name] != before[name] for name in before))
+        after = self.hashes()
+        self.assertEqual({n for n in before if before[n] != after[n]}, {'consumer', 'glibc-2.44'})
         self.run_git('commit', '-qm', 'move')
         moved = self.hashes()
         (self.root / 'packages/glibc-2.44/tool').unlink()
@@ -120,33 +117,9 @@ class BuildSelectionTest(unittest.TestCase):
         (self.root / 'packages/consumer/package.yaml').write_text('changed\n')
         self.assertEqual(self.selected(), ['consumer'])
 
-    def test_build_and_unknown_scripts_still_select_every_package(self):
-        for name in ('package-artifacts.py', 'new-helper.sh'):
-            with self.subTest(name=name):
-                script = self.root / 'scripts' / name
-                script.touch()
-                self.assertEqual(self.selected(), ['consumer', 'eternal-release', 'glibc-2.44'])
-                script.unlink()
-
-    def test_profile_change_selects_all_packages(self):
-        (self.root / 'profiles/bootstrap.yaml').write_text('changed\n')
-        self.assertEqual(self.selected(), ['consumer', 'eternal-release', 'glibc-2.44'])
-
     def test_builder_change_selects_canary(self):
         (self.root / '.rpmx-revision').write_text('second\n')
         self.assertEqual(self.selected(), ['eternal-release'])
-
-    def test_hash_tracks_direct_recipe_and_shared_inputs(self):
-        before = self.hashes()
-        (self.root / 'packages/glibc-2.44/package.yaml').write_text('changed\n')
-        after_recipe = self.hashes()
-        self.assertNotEqual(before['glibc-2.44'], after_recipe['glibc-2.44'])
-        self.assertEqual(before['consumer'], after_recipe['consumer'])
-        (self.root / 'profiles/bootstrap.yaml').write_text('changed\n')
-        after_profile = self.hashes()
-        self.assertNotEqual(after_recipe['consumer'], after_profile['consumer'])
-        self.assertNotEqual(after_recipe['glibc-2.44'], after_profile['glibc-2.44'])
-
 
 if __name__ == '__main__':
     unittest.main()
