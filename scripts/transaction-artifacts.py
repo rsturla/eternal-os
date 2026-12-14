@@ -179,6 +179,10 @@ def prepare_release(args):
     state = verify_candidate(args.candidate, tree, args.source_sha)
     if set(state['arches']) != set(planner.ARCHES):
         raise ValueError('release requires every production architecture')
+    requirements = planner.provenance.load()
+    if state.get('requirements', []) != requirements:
+        raise ValueError('build repair requirements changed since acceptance')
+    planner.verify_repairs(state, args.candidate / 'packages', requirements)
     if args.output.exists():
         raise ValueError('release destination must be a new directory')
     replaced = {rpm['source'] for build in state['builds'].values()
