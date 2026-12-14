@@ -62,6 +62,12 @@ def selected(names: list[str], base: str | None) -> list[str]:
     paths.update(entries(git(ROOT, 'diff', '--no-renames', '--name-only', '-z', 'HEAD')))
     paths.update(entries(git(ROOT, 'ls-files', '-z', '--others', '--exclude-standard')))
     affected = {owner(path) for path in paths}
+    # The publisher carries retained RPMs forward. A missing recipe cannot
+    # withdraw those RPMs, even when a replacement directory was added.
+    removed = sorted(name for name in affected if name and name not in names
+                     and f'packages/{name}/package.yaml' in paths)
+    if removed:
+        raise SystemExit('cannot retire published RPMs by deleting or renaming recipes: ' + ', '.join(removed))
     changed = sorted(set(names).intersection(affected))
     if not changed and '.rpmx-revision' in paths:
         if CANARY not in names:

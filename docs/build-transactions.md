@@ -14,6 +14,7 @@ entire distribution. An empty selection does not start that migration.
 | What changed? | What builds? |
 | --- | --- |
 | `packages/foo/package.yaml`, a patch, a test or another file under `packages/foo/` | `foo`. Even a comment, rename or executable-bit change counts. |
+| Delete `packages/foo/package.yaml` or rename its recipe directory | PR selection stops. Removing a recipe cannot retire its published RPMs. |
 | `packages/foo/README.md` or docs outside recipe directories | Nothing. A nested file such as `packages/foo/files/README.md` still counts as a recipe input. |
 | Shared profile, repository URL in a profile, `rpmx-defaults.yaml`, build infrastructure or CI parallelism | Nothing automatically. The next builds use the new settings. A URL edited in a recipe follows the recipe rule. |
 | `.rpmx-revision` | PRs build `eternal-release` as a smoke test if no recipe was selected. Otherwise the selected recipes exercise the new builder. |
