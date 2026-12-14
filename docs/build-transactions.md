@@ -1,5 +1,51 @@
 # RPM build transactions
 
+## What triggers a rebuild?
+
+**A recipe edit builds that recipe. Its output decides whether anything else
+rebuilds.** A recipe produces all its subpackages on every target architecture.
+A consumer is a recipe that used one of those RPMs or depends on it at runtime.
+
+**First run on an older repository:** When a published repository lacks records
+of which providers each recipe used, the first nonempty transaction also
+rebuilds recipes missing that history on any target. This can include the
+entire distribution. An empty selection does not start that migration.
+
+| What changed? | What builds? |
+| --- | --- |
+| `packages/foo/package.yaml`, a patch, a test or another file under `packages/foo/` | `foo`. Even a comment, rename or executable-bit change counts. |
+| `packages/foo/README.md` or docs outside recipe directories | Nothing. A nested file such as `packages/foo/files/README.md` still counts as a recipe input. |
+| Shared profile, repository URL in a profile, `rpmx-defaults.yaml`, build infrastructure or CI parallelism | Nothing automatically. The next builds use the new settings. A URL edited in a recipe follows the recipe rule. |
+| `.rpmx-revision` | PRs build `eternal-release` as a smoke test if no recipe was selected. Otherwise the selected recipes exercise the new builder. |
+| Compiler, interpreter, generator or compiler-options recipe | Build the changed recipe. A change confined to tool bytes or default flags adds no consumers. |
+| Shared library implementation changes or gains an export | No extra builds if existing interfaces and requirements still work. |
+| A library loses a symbol without changing its SONAME | Rebuild consumers that use the lost symbol. Include possible users when imports or bindings are ambiguous. |
+| SONAME, library target, dependency order or another incompatible ABI detail changes | Rebuild affected users of that library, including runtime users. |
+| Header, static library, startup object or linker script changes | Rebuild recipes whose recorded inputs included the RPM carrying that file. Installing a sibling RPM alone does not count. |
+| A binary RPM or capability disappears | Rebuild affected consumers so their requirements resolve again. A missing replacement can block the transaction. |
+| A capability is added or the provider changes its own requirements | No extra builds for that change alone. |
+| A capability version changes from 1 to 2 | Keep consumers requiring `>= 1`. Rebuild those requiring `= 1` or `< 2`. If RPM cannot establish compatibility, rebuild conservatively. |
+| A provider covered by `rebuild-policy.yaml` changes its fingerprint | Rebuild the listed recipes, or all other recipes for `["*"]`. Editing the list alone does not trigger a rebuild. |
+| A portable `rpmx(...)` build input changes | Rebuild its consumers even for a tool-only change. |
+| A published receipt fails `rebuild-requirements.yaml` | Rebuild the owner of that RPM even if the provider's output bytes stayed identical. |
+
+Apply every matching row. For example, changing `ar` in `binutils` builds
+`binutils`. If the same update changes a static library in a development
+subpackage, also rebuild recipes that installed that subpackage. If existing
+binaries need a mandatory hardening fix, declare the repair explicitly.
+
+**A fresh transaction does not imply a full rebuild.** Changes to shared
+profiles, defaults, the builder pin, worker inputs or repair rules can make
+a saved checkpoint incompatible. CI then plans again from published RPMs.
+Explicit resume rejects the incompatible checkpoint.
+
+Use `./scripts/affected.sh --base origin/main` to preview the recipes selected
+by the Git diff. With no common ancestor it selects all recipes. To see why
+a consumer was selected after a wave, run
+`./scripts/eternal-build explain NAME --state .work/transaction/state.json`.
+
+## How a transaction runs
+
 PR CI starts a transaction through `_start-transaction.yml`. The existing
 Commits and Lint checks still run. The old parallel package matrix is no longer
 part of PR CI.
@@ -43,60 +89,32 @@ paths can differ across machines. Locked packages, build and test roles,
 recipe identity and payload checksums must match. Binary workers still
 verify the embedded build receipt.
 
-After each wave, `eternal-build advance` verifies the artifacts and
-compares each provider's current fingerprint with the version the consumer
-actually saw. This includes a provider that reverted to its published version.
-If the fingerprint differs, the planner checks whether the consumer needs a rebuild. When a
-provider drops an output, its previous capabilities still identify consumers
-that must resolve their requirements again.
+### How the planner checks consumers
 
-Follow-up waves order pending repairs by build dependencies to avoid rebuilding
-the same chain repeatedly. Members of a cycle can build together if their
-inputs resolve. Runtime requirements can trigger a rebuild without imposing
-build order. Both checks respect repository filters. Recorded inputs and
-explicit rebuild policy also trigger rebuilds.
+After each wave, the planner compares each provider with the version each
+consumer actually saw. This catches a provider reverting to its published
+version after a consumer built against an intermediate version. Later waves
+order repairs by build dependencies. Cycles can build together when inputs
+resolve. Runtime requirements alone do not impose build order.
 
-Each successful build records the binary RPM names in its verified build,
-sysroot and test locks by source and architecture. Publication retains this
-`locked` history alongside `consumed` for packages that did not rebuild.
-A missing lock or missing comparison history keeps the conservative whole-source
-comparison. An empty lock is positive evidence that no local RPM was installed.
+Each recipe records provider names (`consumed`) and binary RPM names
+(`locked`) from its build, sysroot and test environments per architecture.
+A missing binary lock or comparison history widens the check to the whole
+provider. An empty lock confirms that no local RPM was installed.
 
-For each changed provider, the planner compares the snapshot a consumer used
-with the current snapshot, even if the provider reverted to its published state.
+For ordinary system libraries (`lib*.so` and `lib*.so.*` directly under
+`/lib`, `/lib64`, `/usr/lib` or `/usr/lib64`), the planner compares ELF
+headers, ordered dependencies, SONAME, symbol versions, binding, visibility,
+types and data sizes. These checks cannot prove C or C++ type compatibility.
+For versioned RPM requirements the planner uses the `python3-rpm` bindings.
+Missing bindings, incomplete requirements or a release-specific constraint
+prevent it from assuming compatibility when a relevant version changes.
 
-- A removed RPM, a changed RPM contract or a changed shared library ABI affects
-  locked binaries and matching runtime requirements. For ordinary system
-  libraries (`lib*.so` and `lib*.so.*` directly under `/lib`, `/lib64`,
-  `/usr/lib` or `/usr/lib64`), GNU readelf supplies the ELF class, byte order,
-  machine, flags, SONAME, exported symbols and versions, binding, visibility,
-  symbol type, data sizes and ordered library dependencies. An implementation
-  change or an additional export alone leaves consumers in place. When a
-  symbol disappears under the same SONAME, use the consumer's versioned
-  imports to select its users. Ambiguous bindings, dynamic lookup and
-  incomplete evidence widen selection. Before acceptance, check known
-  imports against the final library set, including indexed retained binaries.
-  This cannot prove C or C++ type compatibility.
-- An added RPM capability alone preserves existing consumers. If a capability
-  version changes, retain a consumer only when all its binary RPMs have
-  recorded requirements and none constrains that capability's version.
-  A single legacy record without those details triggers a conservative rebuild.
-  Removing a capability or changing the provider's own hard requirements
-  still invalidates affected consumers. Weak dependencies such as
-  `Recommends` and `Suggests` do not participate in this comparison.
-- Headers, static libraries, linker scripts and startup objects can become part
-  of the output. Changes trigger a rebuild when their binary RPM was locked.
-- Routine updates to compilers, generators and interpreters apply to future
-  builds. A changed tool digest alone does not invalidate existing consumers.
-  Explicit relationships in `rebuild-policy.yaml`, portable provider changes
-  and provenance repairs still take precedence. A compiler correctness fix
-  that invalidates existing binaries needs an explicit repair requirement.
-  The planner cannot infer that requirement from changed executable bytes.
+Ordinary comparisons ignore documentation, man pages, info pages and licenses.
+Explicit policy and portable providers include those files. Receipts, SBOMs
+and local release changes on self-provides and exact sibling pins are excluded.
 
-Ordinary packages exclude documentation, man pages, info pages and licenses.
-Explicit policy and portable providers include those files too. Receipts,
-SBOMs and local release changes on self-provides and exact sibling pins are
-excluded from comparison. Version floors still participate.
+### Dispatch and retries
 
 A continuation dispatch starts the next wave. Each run has its own job time
 limits; there is no long-running job waiting for the entire transaction.
@@ -201,13 +219,8 @@ recipes return to readiness checks. A moved published generation prevents
 automatic reuse. A new PR can reuse a settled snapshot whose tree exactly matches
 its merged main base. The adapter discovers that snapshot through the merged PR. A manual start can select a completed build with `reuse_run`.
 The shared `eternal-build resume` operation verifies the old commit/tree,
-baseline metadata, binary inventories and checksums. Only changes inside a recipe directory select that recipe directly.
-The top-level `README.md` is documentation. Keep any README needed by a build
-inside its context directory. A change to the rpmx pin alone selects a canary.
-Shared profiles, defaults and production helpers apply to future builds.
-If checkpoint inputs change, automatic recovery starts a fresh transaction from
-the published baseline. Explicit resume rejects the incompatible checkpoint.
-This protects unfinished work without invalidating all published RPMs.
+baseline metadata, binary inventories and checksums. See
+[what triggers a rebuild](#what-triggers-a-rebuild) for checkpoint compatibility.
 Old candidates remain available as
 bootstrap inputs until their replacements build. Original SRPMs, locks, source
 records and consumed-provider views remain unchanged for retained builds.
@@ -270,13 +283,9 @@ families. It then signs RPMs without recompilation. The publisher uploads RPMs
 before metadata indexes and writes `rolling/build-state.json` last. The build
 state records the merged commit, original candidate commit, recipe hashes and
 the providers locked for each recipe and architecture. New builds replace those
-records and unchanged recipes retain theirs. The first nonempty transaction
-using `--published` also rebuilds owners of published RPMs missing source
-provider history (`consumed`) on any target architecture. This recovers
-indirect dependencies that recipe and RPM metadata cannot identify.
-If only the binary names (`locked`) are missing, the planner keeps comparing
-the whole provider until the consumer rebuilds with a complete lock.
-An empty selection still skips publication.
+records and unchanged recipes retain theirs. See the
+[first-run exception](#what-triggers-a-rebuild) for older repositories.
+An empty selection skips publication.
 Only one release can publish at a time. A release stops if main has moved before
 publication. Signing and storage credentials exist only in the release job.
 

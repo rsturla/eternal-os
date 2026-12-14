@@ -129,12 +129,9 @@ make build-affected  # only packages affected since BASE
 make build-all       # force a full rebuild
 ```
 
-`scripts/eternal_build/planner/inputs.py` defines the rules shared by PR selection, package
-hashes and candidate reuse. Recipe and context changes affect their owner.
-Shared defaults, profiles, compiler options and infrastructure changes apply
-to future builds. A change to the compiler options package selects that package.
-A builder revision alone selects the `eternal-release` canary on PRs. Use
-`rebuild-policy.yaml` to require consumers to rebuild on a provider change.
+Editing a recipe builds that package. A tool update alone leaves existing
+consumers in place. See [what triggers a rebuild](docs/build-transactions.md#what-triggers-a-rebuild)
+for the full rules, examples and the first run on an older repository.
 
 ## Local and hosted transactions
 
