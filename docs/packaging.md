@@ -481,7 +481,7 @@ Eternal-specific policy does not.
 
 Compiler policy is a package, not a per-profile flag list. Profiles contain
 repositories, packages and install paths only; they have no `flags`. The
-bootstrap profile installs `openssf-compiler-options`, which puts compiler
+native profile installs `openssf-compiler-options`, which puts compiler
 wrappers under `/usr/libexec/eternal/gcc/bin/` and versioned GCC specs under
 `/usr/lib/eternal/gcc/`. The repository default build environment puts that
 directory before `/usr/bin`, so the wrapper shadows the real compiler for every
@@ -621,7 +621,7 @@ Builds run source suites only. `scripts/build-all.sh` then invokes standalone
 `rpmx test` before writing a success stamp. The Python bootstrap helper uses the
 same acceptance gate before adding a dependency to its private repository.
 The gate explicitly selects `profiles/eternal.profile.yaml` for runtime repository
-policy, so bootstrap build exclusions do not hide runtime dependencies. The
+policy. Both profiles use only Eternal RPMs. The
 Python helper explicitly supplies its private profile instead. A direct invocation
 must likewise select runtime policy:
 
@@ -1012,8 +1012,7 @@ Do not move a package between the two directories. Keep the same output name
 and provides. Stage order, seed replacements and fixed-point iteration belong
 in `bootstrap/bootstrap.yaml`, not in either recipe.
 
-When the production recipe can build from the self-hosted root, delete the
-bootstrap variant; the production recipe stays.
+Keep both recipes while the package participates in the initial ladder.
 
 ## 11. Review checklist
 

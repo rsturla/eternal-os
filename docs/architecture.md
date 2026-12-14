@@ -21,7 +21,7 @@ package.yaml + profile + sources
 | Rolling package recipes | `packages/<name>/package.yaml` |
 | Bootstrap recipes | `bootstrap/recipes/<name>/package.yaml` |
 | Bootstrap ladder | `bootstrap/bootstrap.yaml` (stages, roots, seed mapping) |
-| Build roots | `profiles/bootstrap.profile.yaml` (toolchain) |
+| Build roots | `profiles/native.profile.yaml` (toolchain) |
 | Distribution repositories | `profiles/eternal.profile.yaml` |
 | Package repository | S3-compatible object storage, `https://packages.eternal.sturla.tech/` |
 | Images | A separate image pipeline, outside `release.yml` |
@@ -33,43 +33,21 @@ release artifact.
 
 ## Bootstrap versus distribution
 
-See [Removing Fedora from build roots](self-hosting.md) for current adoption
-measurements and the next dependency groups. The minimal native root can use
-only Eternal RPMs while recipe-specific dependencies still come from Fedora.
+The [self-hosting procedure](self-hosting.md) starts each rolling build from
+the prior published Eternal generation. The native build profile and the
+distribution profile each expose only Eternal. The compiler policy package
+uses a minimal Eternal profile without a compiler dependency.
 
-rpmx needs a running build root: a shell, a compiler, `dnf5`, glibc. A brand-new
-distribution cannot provide those on day one, so the first recipes build inside
-a Fedora 44 root.
-
-The bootstrap root is deliberately contained:
-
-- It is named `bootstrap-*`, never `eternal-*`.
-- It only supplies the build toolchain and the packages `eternal-base` still
-  needs.
-- Its `dist-tag` is `.eternal`, so the RPMs it produces are Eternal packages,
-  not Fedora packages.
-- `profiles/eternal.profile.yaml` lists the bootstrap repositories separately
-  from the Eternal repository, pinned to Fedora 44 literally so that
-  `$releasever` continues to mean the Eternal release. Eternal has repository
-  priority 10, ahead of the Fedora fallback. When both repositories supply a
-  dependency, use the Eternal package even if Fedora uses a higher version
-  number. Fedora fallback repositories exclude the package families already
-  adopted by the bootstrap build profile. Their exact package names can
-  otherwise win over versioned Eternal providers and mix incompatible
-  compiler, libc or Perl files. Standalone acceptance uses this distribution
-  policy.
+The separate initial ladder can use Fedora 44 seed RPMs. The resolver and
+installer still run in a pinned Fedora container outside the build root.
 
 Installed RPM package state lives in `/usr/lib/sysimage/rpm`. The `rpm-libs`
 package owns the shared macro, platform and rpmrc configuration, including this
 database path. RPM command-line tools and library consumers therefore use the
 same database as the assembled root.
 
-Self-hosting means removing the bootstrap repositories and every bootstrap
-dependency. Usually a package keeps the name of the component it replaces
-(`bash`, `coreutils`, `glibc`, `filesystem`, `dnf5`), so `eternal-base` does not
-change as ownership moves in-tree. When the names differ, the stage's
-`replaces` map says which seed package the Eternal output supersedes, and the
-recipe must provide the seed name so dependencies still resolve.
+The ladder's `replaces` map connects a seed name to its Eternal replacement.
+The replacement must provide the capability requested by seed consumers.
 
 Bootstrap recipes are a separate definition, not normal recipes with bootstrap
 flags. They can carry a different epoch, release, source timestamp, build root
@@ -231,9 +209,8 @@ Until then, the shell entry points are intentionally boring and reviewable.
 ## Roadmap
 
 1. Add `eternal-keys` once a signing key exists (see `docs/signing.md`).
-2. Replace the bootstrap shell, coreutils and filesystem packages with in-tree
-   recipes; shrink `profiles/bootstrap.profile.yaml` as each lands.
-3. Add `aarch64` to the profiles and the CI matrix.
+2. Verify successive generations with the full distribution rebuild.
+3. Replace the resolver container after Eternal supplies its tools.
 4. Add an `eternal-minimal` image and an `eternal-devel` image built from the
    same repository.
 5. Add an ISO or bootable container image once the package set can boot.
