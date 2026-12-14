@@ -1,6 +1,7 @@
 """Build and check the native RHEL ladder from a private seed snapshot."""
 
 import hashlib
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,99 @@ import yaml
 
 BASE = Path(__file__).resolve().parents[3] / 'bootstrap'
 RPMX = os.environ.get('RPMX', 'rpmx')
+
+
+def bootstrap_plan(arch):
+    return json.loads(subprocess.check_output([
+        RPMX, 'bootstrap', 'plan', BASE / 'bootstrap.yaml', '--arch', arch, '--json']))
+
+
+def stage_profile(stage):
+    if stage['fixed_point'] or stage['extra_sysroot']:
+        raise ValueError('unsupported stage policy')
+    profile = yaml.safe_load((BASE / stage['profile']).read_text())
+    profile['packages']['install'].extend(stage['extra_tools'])
+    return profile
+
+
+def stage_exclusions(stage):
+    if stage['seed']:
+        return set()
+    return {name for group in stage['replaces'].values() for name in group}
+
+
+def step_inputs(steps, *, testing=False):
+    for step in steps:
+        if step['needs_packages'] or step['needs_sysroot']:
+            yield from step['needs_packages']
+            # Tests can only verify an already declared target sysroot.
+            if not testing:
+                yield from step['needs_sysroot']
+        else:
+            yield from step['needs']
+
+
+def recipe_inputs(plan):
+    if plan['source_assembly']:
+        yield from step_inputs(plan['source_assembly']['steps'])
+    for cell in plan['cells']:
+        yield from cell['packages']
+        yield from cell['sysroot']
+        yield from step_inputs(cell['pipeline'])
+        for test in cell['build_tests']:
+            if not test['optional'] and test['skip'] is None:
+                yield from test['packages']
+                yield from step_inputs(test['pipeline'], testing=True)
+
+
+def provided(requirement, offers):
+    name, *constraint = requirement.split()
+    matching = [offer.split() for offer in offers if offer.split()[0] == name]
+    if not constraint or not matching:
+        return bool(matching)
+    # Never hide a seed requirement on the strength of a name match alone.
+    rpm = import_module('rpm')
+    flags = {'<': rpm.RPMSENSE_LESS, '>': rpm.RPMSENSE_GREATER, '=': rpm.RPMSENSE_EQUAL}
+    flags['<='] = flags['<'] | flags['=']
+    flags['>='] = flags['>'] | flags['=']
+    op, evr = constraint
+    needed = rpm.ds((name, flags[op], evr), rpm.RPMTAG_REQUIRENAME)
+    return any(needed.Compare(rpm.ds((name, flags[offer[1]], offer[2]), rpm.RPMTAG_PROVIDENAME))
+               for offer in matching if len(offer) == 3)
+
+
+def seed_packages(plan) -> list[str]:
+    """Collect external build requirements before the seed repository exists."""
+    seed: dict[str, None] = {}
+    outputs: dict[str, set[str]] = {}
+    for stage in plan['stages']:
+        available = set().union(*(outputs[parent] for parent in stage['inputs']))
+        excluded = stage_exclusions(stage)
+        required = stage_profile(stage)['packages']['install']
+        produced: set[str] = set()
+        for path in stage['recipes']:
+            recipe = json.loads(subprocess.check_output([
+                RPMX, 'plan', path, '--arch', stage['arch'], '--profile', BASE / stage['profile'], '--json']))
+            required.extend(recipe_inputs(recipe['plan']))
+            epoch = yaml.safe_load(Path(path).read_text())['package'].get('epoch', 0)
+            for cell in recipe['plan']['cells']:
+                # cell.package names the source. Only binary outputs are installable.
+                evr = f"{epoch}:{cell['version']}-{cell['release']}"
+                for output in cell['outputs']:
+                    produced.add(f"{output['name']} = {evr}")
+                    produced.update(output['provides'])
+        # Only direct parent repositories are visible. A stage cannot supply itself.
+        for requirement in required:
+            name = requirement.split()[0]
+            if provided(requirement, available):
+                continue
+            if name in excluded or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]*', name):
+                raise ValueError(f"{stage['name']}: unavailable seed requirement {requirement!r}")
+            seed[name] = None
+        outputs[stage['name']] = produced
+    if not seed:
+        raise ValueError('empty bootstrap seed')
+    return list(seed)
 
 
 def digest(path):
@@ -127,8 +221,7 @@ def index(directory):
 
 def main():
     arch = platform.machine()
-    plan = json.loads(subprocess.check_output([
-        RPMX, 'bootstrap', 'plan', BASE / 'bootstrap.yaml', '--arch', arch, '--json']))
+    plan = bootstrap_plan(arch)
     snapshot = BASE / '.work/rhel' / arch
     inputs = seed_inventory(snapshot)
     # rpmx saves resolved roots beside the CAS. Never import a prior run's roots.
@@ -158,13 +251,10 @@ def main():
     completed: dict[str, tuple[Path, set[str]]] = {}
     unused = set(inputs.values())
     for stage in plan['stages']:
-        if stage['fixed_point'] or stage['extra_sysroot']:
-            raise ValueError('unsupported stage policy')
-        profile = yaml.safe_load((BASE / stage['profile']).read_text())
-        profile['packages']['install'].extend(stage['extra_tools'])
+        profile = stage_profile(stage)
         repository, = profile['repositories']
         repository['baseurl'] = seed.as_uri()
-        repository['exclude'] = sorted({p for group in stage['replaces'].values() for p in group})
+        repository['exclude'] = sorted(stage_exclusions(stage))
         # DNF downloads use NAME-VERSION-RELEASE.ARCH.rpm. A replacement
         # must come from a declared parent even if DNF ignores an exclusion.
         allowed = {value for filename, value in inputs.items()

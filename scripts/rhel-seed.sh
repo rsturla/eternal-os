@@ -17,6 +17,14 @@ fi
 mkdir -p "$(dirname "$seed")"
 work=$(mktemp -d)
 trap 'podman unshare rm -rf "$work"' EXIT
+PYTHONPATH=scripts python3 - "$arch" >"$work/packages" <<'PYTHON'
+import sys
+
+from eternal_build.services.ladder import bootstrap_plan, seed_packages
+
+print(*seed_packages(bootstrap_plan(sys.argv[1])), sep='\n')
+PYTHON
+mapfile -t packages <"$work/packages"
 mkdir "$work/client" "$work/downloads"
 cd "$work/downloads"
 export base="https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi10/10/$arch"
@@ -66,10 +74,9 @@ printf '%s\n%s\n' "$org" "$key" | podman unshare bwrap \
         --enablerepo="rhel-10-for-$arch-appstream-rpms" \
         --enablerepo="codeready-builder-for-rhel-10-$arch-rpms" \
         --setopt=install_weak_deps=False download --resolve --alldeps --destdir=/tmp/seed \
-        bash binutils coreutils findutils gcc glibc-devel make sed grep gawk diffutils \
-        gmp-devel libattr-devel libacl-devel libcap-devel libselinux-devel golang-bin
+        "$@"
     cd /tmp/seed
     rpmkeys --define "_pkgverify_level signature" --checksig ./*.rpm
     sha512sum ./*.rpm > SHA512SUMS
-'
+' capture "${packages[@]}"
 mv "$work/client/tmp/seed" "$seed"
