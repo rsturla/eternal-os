@@ -1,0 +1,291 @@
+groups:
+- installed:
+  - binutils
+  consumers:
+  - basesystem
+  - bison
+  - bzip2
+  - cmake
+  - coreutils
+  - curl
+  - diffutils
+  - docbook-style-xsl
+  - eternal-base
+  - eternal-baselayout
+  - eternal-release
+  - expat
+  - file
+  - filesystem
+  - findutils
+  - flex
+  - fmt
+  - gawk
+  - gmp
+  - golang-1.26
+  - golang-1.27
+  - grep
+  - gzip
+  - isl
+  - json-c
+  - jsoncpp
+  - kernel-headers
+  - libarchive
+  - libcap
+  - libffi
+  - libidn2
+  - libsemanage
+  - libsepol
+  - libsolv
+  - libunistring
+  - libuv
+  - libxml2
+  - libxslt
+  - lua-5.4
+  - m4
+  - make
+  - mpc
+  - mpfr
+  - ncurses
+  - nghttp2
+  - openssf-compiler-options
+  - patch
+  - patchelf
+  - pcre2
+  - perl-5.44
+  - pkgconf
+  - readline
+  - rhash
+  - scdoc
+  - sed
+  - sqlite
+  - tar
+  - toml11
+  - tzdata
+  - util-linux
+  - xz
+  - zlib
+  - zstd
+- installed:
+  - binutils
+  - libffi
+  consumers:
+  - meson
+  - pam
+  - zchunk
+- installed:
+  - binutils
+  - libffi
+  - libffi-devel
+  consumers:
+  - librepo
+  - python-3.11
+  - python-3.12
+  - python-3.13
+  - python-3.14
+  - python-3.15
+- installed:
+  - binutils
+  - libffi
+  - libffi-devel
+  - python-3.15
+  - python-3.15-default
+  - python-3.15-libs
+  consumers:
+  - dnf5
+  - glib2
+- installed:
+  - binutils
+  - libffi
+  - perl-5.44
+  - perl-5.44-default
+  - python-3.15
+  - python-3.15-default
+  - python-3.15-libs
+  consumers:
+  - gcc-13
+  - gcc-14
+  - gcc-15
+  - gcc-16
+  - glibc-2.43
+  - glibc-2.44
+- installed:
+  - binutils
+  - libffi
+  - python-3.15
+  - python-3.15-default
+  - python-3.15-libs
+  consumers:
+  - ca-certificates
+  - libpsl
+  - libselinux
+  - ninja
+  - rpm
+- installed:
+  - binutils
+  - libffi
+  - python-3.15
+  - python-3.15-libs
+  consumers:
+  - python-build
+  - python-calver
+  - python-editables
+  - python-flit-core
+  - python-hatch-vcs
+  - python-hatchling
+  - python-installer
+  - python-packaging
+  - python-pathspec
+  - python-pip
+  - python-pluggy
+  - python-poetry-core
+  - python-pyproject-hooks
+  - python-setuptools
+  - python-setuptools-scm
+  - python-tomlkit
+  - python-trove-classifiers
+  - python-vcs-versioning
+  - python-wheel
+- installed:
+  - binutils
+  - perl-5.44
+  - perl-5.44-default
+  consumers:
+  - acl
+  - attr
+  - audit
+  - autoconf
+  - automake
+  - bash
+  - binutils
+  - gettext
+  - libcap-ng
+  - libtool
+  - libxcrypt
+  - openssl3
+  - popt
+  - shadow-utils
+  - texinfo
+changes:
+  x86_64:
+    binutils:
+      binutils:
+        tools:
+        - 97b2b14ad36b2b5847677f4cd2ab6d9e692f818518fd1efa84d6fa77fd14ed85
+        - 77d0cc4699aa6534677f1aaef82357b349e161758f03e50240478f5a7f06e74e
+      binutils-devel:
+        incorporated:
+        - 29804a8c0bd4f4676f28bdb18f011381071b458f89861cf49ed0b67d171c5db8
+        - a042ac2af28590b75316784bfc9bc71649fb97d08d5a03170569326c6d82abab
+      binutils-doc: {}
+      binutils-static:
+        incorporated:
+        - 3e9287ec42d0a475e58b06bfd453a3ff2ccb4658ba0a2b86d52003df331a44ab
+        - 6d616c3dc954dd2ca56083f05f69a55e046ca4dd49bb9eba54e3f4b8e0adf2c1
+    libffi:
+      libffi: {}
+      libffi-devel: {}
+      libffi-doc: {}
+    perl-5.44:
+      perl-5.44:
+        tools:
+        - c389c30f531e71b859b2c0df874438569ec579f9d028b2300c13acb8b113e428
+        - 9fff341aa1da8b6b77d52a47f308f35e7e7944613ce9f5e2f9887042671cc1f7
+      perl-5.44-default: {}
+      perl-5.44-devel:
+        incorporated:
+        - a752562440b7fd82b662bad2049defc44df4d26860e88b348f3fcd271f0c2669
+        - cff4bd58550c8c6750f76342f90ef37912f691e83af7a5ef3e86f40190303e95
+      perl-5.44-doc: {}
+      perl-5.44-utils:
+        tools:
+        - 771b6127223b8e5fa33f5eec8dee71bd6a43d2ad6a90ec84c9531b1758f649aa
+        - 155737d3f7ef2d98c246b7091fd78451402e3c20ea32cd685dc4f581373b37c7
+    python-3.15:
+      python-3.15:
+        tools:
+        - 27ddbdc6ef6fee9b011614e384dd2d7cd8752f71211f018c7d65cc5704f14d6c
+        - b41855351ec40985b189dbdac6b7d1ec7d4271c42b80f21235c50323ed04af26
+      python-3.15-default: {}
+      python-3.15-devel: {}
+      python-3.15-doc: {}
+      python-3.15-libs: {}
+  aarch64:
+    binutils:
+      binutils:
+        tools:
+        - 83a2a4c6aa2543799bed00ce5f9bf63f430a135001e9419dc827cc5e1f86f2c7
+        - 632e97913160818b8b747bae9203eaaef302c0df2a484b9b639b6af4d29c63a8
+      binutils-devel:
+        incorporated:
+        - f343afc3ecc061690957f32bf97e8429dce342b7bbed5c2bdbe1af014e5f06c5
+        - fe4a0e9f28d8774ffdbb55f38e3db1fc52d791a22b3a7b3d772e124ddb059765
+      binutils-doc: {}
+      binutils-static:
+        incorporated:
+        - baa2412121e3981d8135c4cccbb8a277d43895d4e4abbf459592c9bffc613cfd
+        - 8401126fdd13e08fcf76f0a05b1c91234e6ac07b47d599ae15511e6376a23397
+    libffi:
+      libffi: {}
+      libffi-devel: {}
+      libffi-doc: {}
+    perl-5.44:
+      perl-5.44:
+        tools:
+        - daed2d1ffd5c8957a331ba00cb0afaf1035a6381172aa3f9b171929d92075e0a
+        - f525633ce86377c1a27090204b92aecb6c4243b6f40a69252ccc67f4ecbbc691
+      perl-5.44-default: {}
+      perl-5.44-devel:
+        incorporated:
+        - c00cae71da0ad45c3a3cffe792985b07911cd125b37882d3ad01f7c510ee0c64
+        - 556f396cc3a7c98b82df8c206e6689600b2f9631c9fd745b66be7021cc8a67a3
+      perl-5.44-doc: {}
+      perl-5.44-utils:
+        tools:
+        - 3a4806d53f7fdcb20b458041d9113be94a9cef5b70836ac9204eb036694797d0
+        - 155737d3f7ef2d98c246b7091fd78451402e3c20ea32cd685dc4f581373b37c7
+    python-3.15:
+      python-3.15:
+        tools:
+        - 062b78484e0646f16ac9068012ec2c8072a1ebad13bbe2d0011719117c873806
+        - dc869e474dc0bfe18107cbce72ecc4f219aaa76b00a69fb691b3413ac342e577
+      python-3.15-default: {}
+      python-3.15-devel: {}
+      python-3.15-doc: {}
+      python-3.15-libs: {}
+rules:
+- provider: binutils
+  rpm: binutils
+  arch: x86_64
+  before: 97b2b14ad36b2b5847677f4cd2ab6d9e692f818518fd1efa84d6fa77fd14ed85
+  after: 77d0cc4699aa6534677f1aaef82357b349e161758f03e50240478f5a7f06e74e
+  reason: Replay only
+- provider: perl-5.44
+  rpm: perl-5.44
+  arch: x86_64
+  before: c389c30f531e71b859b2c0df874438569ec579f9d028b2300c13acb8b113e428
+  after: 9fff341aa1da8b6b77d52a47f308f35e7e7944613ce9f5e2f9887042671cc1f7
+  reason: Replay only
+- provider: python-3.15
+  rpm: python-3.15
+  arch: x86_64
+  before: 27ddbdc6ef6fee9b011614e384dd2d7cd8752f71211f018c7d65cc5704f14d6c
+  after: b41855351ec40985b189dbdac6b7d1ec7d4271c42b80f21235c50323ed04af26
+  reason: Replay only
+- provider: binutils
+  rpm: binutils
+  arch: aarch64
+  before: 83a2a4c6aa2543799bed00ce5f9bf63f430a135001e9419dc827cc5e1f86f2c7
+  after: 632e97913160818b8b747bae9203eaaef302c0df2a484b9b639b6af4d29c63a8
+  reason: Replay only
+- provider: perl-5.44
+  rpm: perl-5.44
+  arch: aarch64
+  before: daed2d1ffd5c8957a331ba00cb0afaf1035a6381172aa3f9b171929d92075e0a
+  after: f525633ce86377c1a27090204b92aecb6c4243b6f40a69252ccc67f4ecbbc691
+  reason: Replay only
+- provider: python-3.15
+  rpm: python-3.15
+  arch: aarch64
+  before: 062b78484e0646f16ac9068012ec2c8072a1ebad13bbe2d0011719117c873806
+  after: dc869e474dc0bfe18107cbce72ecc4f219aaa76b00a69fb691b3413ac342e577
+  reason: Replay only
