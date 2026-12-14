@@ -57,7 +57,7 @@ def stage(args: Export) -> None:
 
 
 def publication_state(state):
-    published = dict(state['published'].get('hashes', {}))
+    published = dict(graph.input_history(state).get('hashes', {}))
     published.update({package: state['catalog'][package]['hash'] for package in state['builds']})
     return {
         'schema': 1, 'commit': state['commit'], 'hashes': published,
