@@ -1,0 +1,93 @@
+"""Recheck a settled PR build against a freshly planned merge group."""
+
+import json
+from pathlib import Path
+import tempfile
+
+from eternal_build.adapters import repository, rpmx
+from eternal_build.adapters.storage import load_state
+from eternal_build.domain.model import Transaction
+from eternal_build.domain.requests import Initialise
+from eternal_build.planner.inputs import CHECKPOINT_INPUTS, git
+from eternal_build.planner.readiness import resolve_targets
+
+
+def compatible(old: Transaction, current: Transaction) -> bool:
+    """The selection must still describe this PR, including any repairs."""
+    return bool(old['builds'] and not old['pending'] and not old.get('invalidated')
+                and old['arches'] == current['arches']
+                and set(old['requested']) == set(current['requested'])
+                and set(current['requested']) <= old['builds'].keys()
+                and old['policy'] == current['policy']
+                and old['requirements'] == current['requirements']
+                and all(old['catalog'][name] == current['catalog'].get(name)
+                        for name in old['builds']))
+
+
+def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) -> bool:
+    """Import a closure atomically. Never carry forward its published history."""
+    old = load_state(previous)
+    if git(root, 'rev-parse', old['commit'] + '^{tree}').decode().strip() != old['tree']:
+        raise ValueError('checkpoint source tree differs from PR head')
+    if not compatible(old, current) or git(root, 'diff', '--name-only', old['tree'], current['tree'],
+                                           '--', *CHECKPOINT_INPUTS):
+        return False
+    artifacts = args.artifacts
+    for name, build in old['builds'].items():
+        for arch, target in build['targets'].items():
+            record = repository.checked_binaries(
+                repository.binary_directory(artifacts, name, arch, build['wave']), name, arch)
+            if (record['binaries'] != {r['file']: r['sha256'] for r in target['rpms']}
+                    or record.get('view') != build['view']
+                    or record.get('consumed') != target['consumed']
+                    or record.get('locked') != target.get('locked')):
+                raise ValueError(f'checkpoint evidence differs for {name}/{arch}')
+
+    # Keep wave numbers for source artifact lookup. New work starts after
+    # these builds and receives a fresh budget and monotonically newer release.
+    trial = current.copy()
+    trial['builds'] = old['builds']
+    trial['interfaces'] = old['interfaces']
+    trial['wave'] = trial['wave_start'] = old['wave']
+    trial['build_release'] = max(current['build_release'], old['build_release'] + 1)
+    trial['surfaces'] = {**old.get('surfaces', {}), **current.get('surfaces', {})}
+    if current['published'] == old['published'] and current['baseline'] == old['baseline']:
+        trial['baseline_interfaces'] = old['baseline_interfaces']
+    else:
+        # Older releases lack a signed index. Derive their interfaces from
+        # checksum-verified baseline RPMs, just as advance() does for new builds.
+        trial['baseline_interfaces'] = {name: dict(values)
+                                        for name, values in current['baseline_interfaces'].items()}
+        with tempfile.TemporaryDirectory(prefix='eternal-baseline-') as directory:
+            for name in old['builds']:
+                baseline = trial['baseline_interfaces'].setdefault(name, {})
+                for arch in trial['arches']:
+                    if arch not in baseline:
+                        baseline[arch] = repository.baseline_interface(trial, name, arch, Path(directory))
+        tool = rpmx.executable()
+        snapshot = repository.frozen_view(trial, args.state, artifacts, args.cache, tool=tool).resolve().as_uri()
+        with tempfile.TemporaryDirectory(prefix='eternal-refresh-') as scratch:
+            def probe(name: str, arch: str):
+                wave = old['builds'][name]['wave']
+                lock = previous.parent / 'readiness' / f'wave-{wave}' / name / arch / 'inputs' / f'{arch}.json'
+                if not lock.is_file():
+                    return {'reason': 'missing previous input lock'}
+                output = Path(scratch) / name / arch
+                failure = rpmx.resolve(tool, root / 'packages' / name / 'package.yaml',
+                                       arch, snapshot, args.cache, output, old['build_release'] + wave)
+                if failure is not None:
+                    return failure
+                planned = json.loads(lock.read_text())
+                resolved = json.loads((output / 'inputs' / lock.name).read_text())
+                try:
+                    rpmx.verify_resolution(planned, resolved, arch)
+                except ValueError as error:
+                    return {'reason': str(error)}
+                return None
+
+            results = resolve_targets(sorted(old['builds']), current['arches'], probe)
+            if any(result is not None for result in results.values()):
+                return False
+    trial['reused_from'] = {'commit': old['commit'], 'tree': old['tree'], 'packages': sorted(old['builds'])}
+    current.update(trial)
+    return True

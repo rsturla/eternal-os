@@ -34,6 +34,9 @@ def transaction_commands(operations):
             command.add_argument('--cache', type=Path, default=Path(os.environ.get('RPMX_CACHE', Path.home() / '.cache/rpmx/cas')))
         command.set_defaults(function=function, request=request)
         if name == 'init':
+            command.add_argument('--checkpoint', type=Path)
+            command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
+            command.add_argument('--published-base', help='PR base containing the rolling generation')
             command.add_argument('--arch', choices=['all', *graph.ARCHES], default='all')
             command.add_argument('--packages', default='changed', help='changed or a JSON array')
             command.add_argument('--base-url', default='https://packages.eternal.sturla.tech')

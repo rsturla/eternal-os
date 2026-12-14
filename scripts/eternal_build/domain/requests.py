@@ -87,6 +87,9 @@ class Initialise:
     published: str | None
     packages: str
     arch: str
+    checkpoint: Path | None = None
+    artifacts: Path = Path('.work/candidates')
+    published_base: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
