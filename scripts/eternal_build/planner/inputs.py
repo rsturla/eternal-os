@@ -15,10 +15,11 @@ CANARY = 'eternal-release'
 # Never mix incompatible worker inputs or policy within one checkpoint.
 CHECKPOINT_INPUTS = (
     '.rpmx-revision', 'rpmx-defaults.yaml', 'profiles', 'rebuild-policy.yaml',
-    'rebuild-requirements.yaml', 'scripts/eternal_build/planner/inputs.py',
+    'rebuild-requirements.yaml', 'scripts/package-hash.sh',
+    'scripts/eternal_build/planner/inputs.py', 'scripts/eternal_build/planner/impact.py',
     'scripts/eternal_build/worker_cli.py', 'scripts/eternal_build/services/artifacts.py',
     'scripts/eternal_build/adapters/rpmx.py', 'scripts/eternal_build/adapters/repository.py',
-    'scripts/eternal_build/evidence',
+    'scripts/eternal_build/adapters/filtering.py', 'scripts/eternal_build/evidence',
 )
 
 
