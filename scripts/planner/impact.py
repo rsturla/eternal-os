@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 
+from .elf import Object, affected, parse
 from .fingerprints import DOCUMENTATION, fingerprint
 from .model import Candidate, Surface, Transaction
 
@@ -21,32 +22,21 @@ def shared_library(path: str) -> bool:
 
 def dynamic_interface(report: str) -> str | None:
     """Parse wide GNU readelf output in the C locale. Reject incomplete symbol tables."""
-    sonames = re.findall(r'\(SONAME\).*?\[([^\]]+)\]', report)
-    counts = re.findall(r"Symbol table '.dynsym' contains (\d+) entries:", report)
-    header = re.findall(r'^\s*(Class|Data|Machine|Flags):[ \t]*(.+)$', report, re.MULTILINE)
-    if len(sonames) != 1 or len(counts) != 1 or {k for k, _ in header} != {'Class', 'Data', 'Machine', 'Flags'}:
+    obj = parse(report)
+    if not obj or not obj['soname'] or not obj['exports']:
         return None
-    exports = []
-    rows = 0
-    for line in report.splitlines():
-        fields = line.split()
-        if not fields or not re.fullmatch(r'\d+:', fields[0]):
-            continue
-        if fields[0] != f'{rows}:':
-            return None
-        rows += 1
-        if len(fields) < 7:
-            return None
-        _, _, size, kind, binding, visibility, section, *names = fields
-        if section == 'UND' or binding == 'LOCAL' or visibility in ('HIDDEN', 'INTERNAL'):
-            continue
-        if not names:
-            return None
-        # Function size and address are implementation details. Data size is public.
-        exports.append((names, kind, binding, visibility, '' if kind in ('FUNC', 'IFUNC') else size))
-    if rows != int(counts[0]) or not exports:
-        return None
-    return digest([sorted(header), sonames, sorted(exports)])
+    return digest([obj['target'], obj['soname'], obj['exports']])
+
+
+def incompatible(old: Surface, new: Surface, consumers: dict[str, Object] | None) -> bool:
+    if old['abi'] == new['abi']:
+        return False
+    if not old.get('layout') or old.get('layout') != new.get('layout'):
+        return True
+    for path, obj in old['objects'].items():
+        if shared_library(path) and affected(obj, new['objects'][path], consumers):
+            return True
+    return False
 
 
 def surfaces(records: Iterable[Candidate], all_files: bool = False) -> dict[str, Surface]:
@@ -75,6 +65,11 @@ def surfaces(records: Iterable[Candidate], all_files: bool = False) -> dict[str,
             'tools': digest(tools),
             'full': fingerprint([rpm], all_files),
         }
+        if 'objects' in rpm:
+            surface = result[rpm['name']]
+            surface['objects'] = rpm['objects']
+            surface['layout'] = digest([[row[0], *row[2:]] if row[0] in rpm.get('exports', {}) else row
+                                        for row in linked])
     return result
 
 
@@ -86,7 +81,8 @@ def remember(state: Transaction, provider: str, records: list[Candidate]) -> str
 
 
 def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
-                    locked: set[str], runtime: set[str]) -> set[str]:
+                    locked: set[str], runtime: set[str],
+                    consumers: dict[str, Object] | None = None) -> set[str]:
     """Classify changes for this consumer. A source can ship several unrelated RPMs."""
     changes = set()
     for name in before.keys() | after.keys() | locked:
@@ -100,7 +96,7 @@ def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
             continue
         if old['contract'] != new['contract'] or old['provides'] != new['provides']:
             changes.add(f'RPM contract ({name})')
-        if old['abi'] != new['abi']:
+        if incompatible(old, new, consumers):
             changes.add(f'shared library ABI ({name})')
         if explicit and old['full'] != new['full']:
             changes.add(f'explicit build input ({name})')

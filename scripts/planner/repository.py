@@ -24,6 +24,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 
+from .elf import parse
 from .impact import dynamic_interface, remember, shared_library
 from .fingerprints import archive_fingerprint, dependency_contract
 from .graph import architectures
@@ -122,7 +123,7 @@ def baseline_packages(repository):
     return records
 
 
-def library_interface(path: Path) -> str | None:
+def elf_report(path: Path) -> str | None:
     # Never load or execute a library from an RPM. A missing reader, warnings
     # or unexpected output must retain the original file digest.
     try:
@@ -132,13 +133,19 @@ def library_interface(path: Path) -> str | None:
         return None
     if report.returncode or report.stderr:
         return None
-    return dynamic_interface(report.stdout)
+    return report.stdout
+
+
+def library_interface(path: Path) -> str | None:
+    report = elf_report(path)
+    return dynamic_interface(report) if report else None
 
 
 def payload_interfaces(path, names):
     if not names:
-        return {}, {}
-    result, exports = {}, {}
+        return {}, {}, {}
+    result, exports, objects = {}, {}, {}
+    complete = True
     with path.open('rb') as source, subprocess.Popen(
             ['rpm2archive', '-n', '-'], stdin=source, stdout=subprocess.PIPE) as process:
         with tarfile.open(fileobj=process.stdout, mode='r|') as payload:
@@ -150,17 +157,28 @@ def payload_interfaces(path, names):
                 if name.endswith('.a'):
                     result[name] = archive_fingerprint(stream)
                     continue
+                header = stream.read(18)
+                if not header.startswith(b'\x7fELF'):
+                    continue
+                if header[16:18] in (b'\x01\x00', b'\x00\x01'):  # ET_REL
+                    continue
                 with tempfile.NamedTemporaryFile() as library:
+                    library.write(header)
                     shutil.copyfileobj(stream, library)
                     library.flush()
-                    abi = library_interface(Path(library.name))
-                    if abi:
-                        exports[name] = abi
+                    report = elf_report(Path(library.name))
+                    obj = parse(report) if report else None
+                    if obj is None:
+                        complete = False
+                        continue
+                    objects[name] = obj
+                    if shared_library(name) and obj['soname'] and obj['exports']:
+                        exports[name] = dynamic_interface(report)
         # Consume tar padding before waiting for the producer.
         process.stdout.read()
         if process.wait():
             raise subprocess.CalledProcessError(process.returncode, process.args)
-    return result, exports
+    return result, exports, objects if complete else None
 
 
 def inspect_rpm(path: Path) -> Candidate:
@@ -174,15 +192,17 @@ def inspect_rpm(path: Path) -> Candidate:
     payload = []
     files = [shlex.split(line) for line in capture('rpm', '-qp', '--dump', path).splitlines()
              if not line.startswith(('/usr/share/sbom/', '/usr/share/rpmx/buildinfo/'))]
-    archives, exports = payload_interfaces(path, {row[0] for row in files
-                                                   if row[0].endswith('.a') or shared_library(row[0])})
+    archives, exports, objects = payload_interfaces(path, {row[0] for row in files})
     for fields in files:
         filename = fields[0]
         payload.append([filename, archives.get(filename, fields[3]), fields[4], fields[-1]])
-    return {'name': name, 'source': source_name(source), 'arch': arch, 'evr': evr,
+    record: Candidate = {'name': name, 'source': source_name(source), 'arch': arch, 'evr': evr,
             'provides': provides, 'requires': query('[%{REQUIRENAME}\n]'),
             'contract': dependency_contract(query, evr), 'exports': exports,
             'payload': sorted(payload), 'sha512': digest(path, 'sha512'), 'sha256': digest(path), 'file': path.name}
+    if objects is not None:
+        record['objects'] = objects
+    return record
 
 
 def baseline_rpm(entry, directory):
