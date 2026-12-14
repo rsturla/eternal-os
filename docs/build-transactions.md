@@ -288,3 +288,21 @@ It starts from the captured seed and verified ladder outputs, exposes completed 
 only to subsequent waves, then drops the seed and rebuilds all production recipes.
 A stall leaves the missing capabilities and solver diagnostics in `wave.json`.
 This local mode has no published baseline, release destination or publication step.
+
+### Signed build evidence
+
+During a signed release the publisher inspects the final RPMs, including unchanged
+binaries, and writes one compressed object per architecture under `rolling/evidence/`.
+The SHA-256 names cover the compressed bytes. A detached OpenPGP signature in
+`build-state.json` covers its canonical JSON with the signature field omitted,
+including the object references, recipe hashes and locks. The bucket receives
+objects and a content-addressed copy of the signed manifest before the rolling
+manifest changes. Preserve those objects for rollback.
+
+Set `ETERNAL_METADATA_KEY` to a trusted public key file to require signed state
+and pin its signer. During migration, without that setting the planner accepts
+legacy state and obtains the public key for signed state from the configured
+HTTPS origin or local mirror. This trusts the origin for key distribution.
+The planner verifies signatures, object hashes, architecture and every RPM's
+source, name, EVR and checksum against the frozen repository before using the
+index. A mismatch stops planning. Legacy generations use conservative decisions.

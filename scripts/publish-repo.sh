@@ -169,6 +169,7 @@ merge_archive() {
   for repo in "$archive_metadata"/* "$output/$release"/*; do
     [[ -d $repo ]] || continue
     arch=$(basename "$repo")
+    [[ $arch == evidence ]] && continue
     [[ -z ${seen[$arch]:-} ]] || continue
     seen[$arch]=1
     dest="$output/$archive_release/$arch"
@@ -274,6 +275,9 @@ assemble_repo() {
 
 assemble_repo "$packages" "$release"
 if [[ -f "$packages/build-state.json" ]]; then
+  if [[ -d "$packages/evidence" ]]; then
+    cp -r "$packages/evidence" "$output/$release/evidence"
+  fi
   cp "$packages/build-state.json" "$output/$release/build-state.json"
 fi
 if [[ -n $archive_metadata ]]; then

@@ -75,6 +75,7 @@ LockHistory = dict[str, dict[str, Locked]]
 
 
 class Published(TypedDict):
+    evidence: NotRequired[dict[str, str]]
     hashes: dict[str, str]
     schema: NotRequired[int]
     commit: NotRequired[str]
