@@ -60,6 +60,7 @@ def surfaces(records: Iterable[Candidate], all_files: bool = False) -> dict[str,
             'arch': rpm['arch'],
             'provides': sorted(rpm['provides']),
             'contract': digest(rpm['contract']),
+            'clauses': [list(row) for row in rpm['contract']],
             'abi': digest(linked),
             'incorporated': digest(incorporated),
             'tools': digest(tools),
@@ -80,9 +81,28 @@ def remember(state: Transaction, provider: str, records: list[Candidate]) -> str
     return key
 
 
+def contract_changed(old: Surface, new: Surface, constraints: set[str] | None) -> bool:
+    if old['contract'] == new['contract'] and old['provides'] == new['provides']:
+        return False
+    if ('clauses' not in old or 'clauses' not in new
+            or not set(old['provides']).issubset(new['provides'])):
+        return True
+    # Keep dependency changes conservative. An added capability cannot
+    # invalidate an existing requirement. A new version of an existing
+    # capability matters only to consumers that constrain its version.
+    def clauses(surface: Surface, kind: str) -> set[tuple[str, ...]]:
+        return {tuple(row[1:]) for row in surface['clauses'] if row[0] == kind}
+
+    if clauses(old, 'REQUIRE') != clauses(new, 'REQUIRE'):
+        return True
+    removed = clauses(old, 'PROVIDE') - clauses(new, 'PROVIDE')
+    return any(constraints is None or name in constraints for name, *_ in removed)
+
+
 def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
                     locked: set[str], runtime: set[str],
-                    consumers: dict[str, Object] | None = None) -> set[str]:
+                    consumers: dict[str, Object] | None = None,
+                    constraints: set[str] | None = None) -> set[str]:
     """Classify changes for this consumer. A source can ship several unrelated RPMs."""
     changes = set()
     for name in before.keys() | after.keys() | locked:
@@ -94,7 +114,7 @@ def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
         if old is None or new is None:
             changes.add(f'RPM availability ({name})')
             continue
-        if old['contract'] != new['contract'] or old['provides'] != new['provides']:
+        if contract_changed(old, new, constraints):
             changes.add(f'RPM contract ({name})')
         if incompatible(old, new, consumers):
             changes.add(f'shared library ABI ({name})')
