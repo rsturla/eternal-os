@@ -6,7 +6,16 @@
     "config:best-practices"
   ],
 
+  // Generate lowercase subjects with the repository’s deps: prefix.
+  "semanticCommits": "enabled",
+  "semanticCommitScope": null,
+
   "packageRules": [
+    {
+      // Override the chore and fix rules inherited from config:best-practices.
+      "matchPackageNames": ["*"],
+      "semanticCommitType": "deps"
+    },
     {
       // Keep GitHub Actions current. Digests are pinned so every update is a
       // one-line review.
