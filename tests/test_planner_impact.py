@@ -167,10 +167,23 @@ class DirectionalCompatibility(unittest.TestCase):
 
             old = provider('foo', 'bar')
             users = {name: compile_object(root / name,
-                     f'extern int {name}(void); int main(void) {{ return {name}(); }}',
+                     f'extern int {name}(void); int main(void) {{ return {name}() - 1; }}',
                      '-L', root, '-l:libx.so.1') for name in ('foo', 'bar')}
             added = provider('foo', 'bar', 'extra')
+            def execute(name):
+                return subprocess.run([root / name], env={'LD_LIBRARY_PATH': str(root), 'LC_ALL': 'C'},
+                                      capture_output=True, text=True)
+
+            self.assertEqual(execute('foo').returncode, 0)
             removed = provider('bar')
+            broken = execute('foo')
+            self.assertNotEqual(broken.returncode, 0)
+            self.assertIn('foo', broken.stderr)
+            self.assertEqual(execute('bar').returncode, 0)
+            from planner.elf import losses
+            obj = old['x']['objects'][path]
+            self.assertIsNone(losses(dict(obj, needed=['a', 'b']), dict(obj, needed=['b', 'a'])))
+            self.assertIsNone(losses(dict(obj, needed=['a']), dict(obj, needed=[])))
 
             def changes(new, objects):
                 return affected_inputs(old, new, {'x'}, {'x'}, objects)

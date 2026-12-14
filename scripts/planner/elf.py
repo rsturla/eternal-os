@@ -18,9 +18,15 @@ class Object(TypedDict):
 def parse(report: str) -> Object | None:
     sonames = re.findall(r'\(SONAME\).*?\[([^\]]+)\]', report)
     counts = re.findall(r"Symbol table '.dynsym' contains (\d+) entries:", report)
-    header = re.findall(r'^\s*(Class|Data|Machine|Flags):[ \t]*(.+)$', report, re.MULTILINE)
-    if len(sonames) > 1 or len(counts) != 1 or len(header) != 4 or len(dict(header)) != 4:
+    header = re.findall(r'^\s*(Class|Data|Machine|Flags|OS/ABI|Type):[ \t]*(.+)$', report, re.MULTILINE)
+    if len(sonames) > 1 or len(counts) != 1 or len(header) != 6 or len(dict(header)) != 6:
         return None
+    identity = dict(header)
+    if sonames and (identity['Type'].split()[0] != 'DYN' or 'PIE' in report.partition("Symbol table")[0].split()):
+        return None
+    # Compare the loader ABI across libraries and executables. Executables
+    # may legitimately have a different ELF type and OS ABI tag.
+    target = [identity[k] for k in ('Class', 'Data', 'Machine', 'Flags', 'OS/ABI')]
     versions: dict[str, str] = {}
     library = ''
     for line in report.splitlines():
@@ -68,14 +74,15 @@ def parse(report: str) -> Object | None:
             exports[key] = signature
     if not rows or rows != int(counts[0]):
         return None
-    return Object(target=[v for _, v in sorted(header)], soname=next(iter(sonames), ''),
-                  needed=sorted(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', report)),
+    return Object(target=target, soname=next(iter(sonames), ''),
+                  needed=re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', report),
                   exports=exports, imports=sorted(imports), dynamic=dynamic, required=required, weak=sorted(weak))
 
 
 def losses(old: Object, new: Object) -> set[str] | None:
     """None requires conservative handling. An empty set proves no export loss."""
-    if not old['soname'] or old['soname'] != new['soname'] or old['target'] != new['target']:
+    if (not old['soname'] or old['soname'] != new['soname'] or old['target'] != new['target']
+            or old['needed'] != new['needed']):
         return None
     return {key for key, signature in old['exports'].items() if new['exports'].get(key) != signature}
 
@@ -93,5 +100,5 @@ def affected(old: Object, new: Object, consumers: dict[str, Object] | None) -> b
     for obj in consumers.values():
         if obj['dynamic'] or lost.intersection(obj['imports']) or lost.intersection(obj['exports']):
             return True
-        direct |= old['soname'] in obj['needed'] and old['target'] == obj['target']
+        direct |= old['soname'] in obj['needed'] and old['target'][:4] == obj['target'][:4]
     return not direct

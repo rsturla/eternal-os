@@ -25,7 +25,7 @@ def dynamic_interface(report: str) -> str | None:
     obj = parse(report)
     if not obj or not obj['soname'] or not obj['exports']:
         return None
-    return digest([obj['target'], obj['soname'], obj['exports']])
+    return digest([obj['target'], obj['soname'], obj['needed'], obj['exports']])
 
 
 def incompatible(old: Surface, new: Surface, consumers: dict[str, Object] | None) -> bool:
