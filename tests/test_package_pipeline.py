@@ -160,7 +160,8 @@ class ArtifactTest(unittest.TestCase):
         profile.write_text('{}\n')
         transaction = self.root / 'state.json'
         transaction.write_text(json.dumps({'pending': ['probe'], 'catalog': {'probe': {'hash': 'planned'}}}))
-        args = argparse.Namespace(package='probe', output=self.root / 'prepared', transaction=transaction)
+        args = artifacts.Prepare(package='probe', output=self.root / 'prepared', transaction=transaction,
+                                 candidates=self.root, cache=self.root / 'cache', rpmx='rpmx')
         with patch.object(artifacts, 'ROOT', self.root), \
              patch.object(artifacts.subprocess, 'check_output', return_value='probe changed\n'), \
              patch.object(artifacts, 'run') as run:

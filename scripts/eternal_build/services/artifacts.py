@@ -19,6 +19,7 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 
 from eternal_build.adapters import rpmx as recipe_inputs
+from eternal_build.domain.requests import Acceptance, Prepare, Rebuild
 
 
 def digest(path, algorithm='sha256'):
@@ -111,7 +112,8 @@ def input_history(cache, paths, inputs, transaction, arch):
     return evidence
 
 
-def prepare(args):
+def prepare(args: Prepare) -> None:
+    build_release, snapshot = args.build_release, args.repository_snapshot
     import yaml
 
     recipe = ROOT / 'packages' / args.package / 'package.yaml'
@@ -131,25 +133,27 @@ def prepare(args):
     profile = yaml.safe_load(profile_path.read_text())
     transaction = json.loads(args.transaction.read_text()) if args.transaction else None
     if transaction:
+        if args.transaction is None or args.candidates is None:
+            raise ValueError('transaction preparation requires the candidate directory')
         if args.package not in transaction['pending']:
             raise ValueError('package is not pending in this transaction')
         if recipe_hash != transaction['catalog'][args.package]['hash']:
             raise ValueError('recipe inputs differ from the transaction snapshot')
-        args.build_release = str(transaction['build_release'] + transaction['wave'])
+        build_release = str(transaction['build_release'] + transaction['wave'])
         from eternal_build.adapters.repository import frozen_view
         shutil.copy2(args.transaction, bundle / 'transaction.json')
         repository_path = frozen_view(transaction, args.transaction, args.candidates, args.cache,
                                       expected=transaction.get('snapshot'))
-        args.repository_snapshot = repository_path.resolve().as_uri()
+        snapshot = repository_path.resolve().as_uri()
     runtime_profile = yaml.safe_load((ROOT / 'profiles/eternal.profile.yaml').read_text())
     command = [args.rpmx, 'srpm', recipe, '--arch', 'all', '--output', prepared, '--cache', args.cache]
     if args.signing_key:
         command += ['--signing-key', args.signing_key]
-    if args.build_release:
-        command += ['--build-release', args.build_release]
+    if build_release:
+        command += ['--build-release', build_release]
     with tempfile.TemporaryDirectory(prefix='eternal-source-profile-') as scratch:
-        if args.repository_snapshot:
-            selected = recipe_inputs.snapshot_profile(recipe, args.repository_snapshot, Path(scratch) / 'profile.yaml')
+        if snapshot:
+            selected = recipe_inputs.snapshot_profile(recipe, snapshot, Path(scratch) / 'profile.yaml')
             command += ['--profile', selected]
         # Runtime policy stays separate from the compiler/build-root policy.
         (bundle / 'test-profile.yaml').write_text(yaml.safe_dump(runtime_profile, sort_keys=False))
@@ -166,7 +170,7 @@ def prepare(args):
     for record in sorted((prepared / 'inputs').glob('*.json')):
         arch = record.stem
         data = json.loads(record.read_text())
-        if transaction:
+        if transaction and args.transaction is not None:
             planned = (args.transaction.parent / 'readiness' / f'wave-{transaction["wave"]}' /
                        args.package / arch / 'inputs' / record.name)
             if not planned.is_file():
@@ -183,7 +187,7 @@ def prepare(args):
             if digest(path, relative.split('/')[0]) != relative.split('/')[1]:
                 raise ValueError(f'corrupt dependency: {relative}')
             paths.add(relative)
-        if transaction:
+        if transaction and args.transaction is not None:
             evidence = input_history(args.cache, paths, data['inputs'], transaction, arch)
         else:
             evidence = {'consumed': []}
@@ -201,14 +205,14 @@ def prepare(args):
     has_tests = {}
     for arch in targets:
         plan_command = [args.rpmx, 'plan', str(recipe), '--arch', arch, '--json']
-        if args.build_release:
-            plan_command += ['--build-release', args.build_release]
+        if build_release:
+            plan_command += ['--build-release', build_release]
         plan = json.loads(subprocess.check_output(plan_command, text=True))['plan']
         has_tests[arch] = any(cell['tests'] for cell in plan['cells'])
     write_json(bundle / 'manifest.json', {
         'schema': 2, 'package': args.package, 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
         'sources': sources, 'targets': targets, 'has_tests': has_tests, 'recipe_hash': recipe_hash,
-        'dist_tag': profile.get('dist-tag'), 'build_release': args.build_release,
+        'dist_tag': profile.get('dist-tag'), 'build_release': build_release,
         'test_profile': digest(bundle / 'test-profile.yaml'),
         'view': transaction['interfaces'] if transaction else {},
         'repository_id': digest(args.transaction) if transaction else None,
@@ -253,7 +257,7 @@ def load_bundle(bundle):
 verify_build_receipt = recipe_inputs.verify_build_receipt
 
 
-def rebuild(args):
+def rebuild(args: Rebuild) -> None:
     data = load_bundle(args.bundle)
     recipe_hash = subprocess.check_output([str(ROOT / 'scripts/package-hash.sh'), data['package']], text=True).split()[1]
     if recipe_hash != data['recipe_hash']:
@@ -335,9 +339,9 @@ def accept(args):
     write_json(output / 'source-manifest.json', record)
 
 
-def accept_batch(args):
+def accept_batch(args: Acceptance) -> None:
     state = json.loads(args.state.read_text())
-    packages = json.loads(args.packages)
+    packages = args.packages
     if (state['pending'] or not state.get('repositories') or args.arch not in state['arches']
             or not isinstance(packages, list) or not packages
             or any(not isinstance(package, str) for package in packages)
@@ -407,7 +411,7 @@ def main():
         if name == 'accept-batch':
             command.add_argument('--state', type=Path, required=True)
             command.add_argument('--artifacts', type=Path, required=True)
-            command.add_argument('--packages', required=True, help='JSON array of source package names')
+            command.add_argument('--packages', type=json.loads, required=True, help='JSON array of source package names')
             command.add_argument('--arch', choices=['x86_64', 'aarch64'], required=True)
             command.add_argument('--repository', type=Path, required=True)
         if name in ('prepare', 'rebuild'):

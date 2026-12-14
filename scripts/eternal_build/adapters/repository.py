@@ -23,12 +23,13 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 
-from eternal_build.adapters import filtering
+from eternal_build.adapters import filtering, rpmx
 from eternal_build.evidence import provenance
 from eternal_build.evidence.elf import parse
 from eternal_build.planner.impact import dynamic_interface, remember, shared_library
 from eternal_build.evidence.fingerprints import archive_fingerprint, dependency_contract
 from eternal_build.planner.graph import architectures
+from eternal_build.domain.requests import Export
 from eternal_build.domain.model import Candidate, Transaction
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -392,7 +393,7 @@ def stamp_index(repository: Path, release: int) -> None:
     index.write_bytes(data)
 
 
-def view(args: argparse.Namespace, state: Transaction | None = None, *, frozen: bool = False) -> None:
+def view(args: argparse.Namespace | Export, state: Transaction | None = None, *, frozen: bool = False) -> None:
     if state is None:
         state = load_state(args.state)
     for arch in architectures(state):
@@ -417,7 +418,7 @@ def view(args: argparse.Namespace, state: Transaction | None = None, *, frozen: 
                         raise ValueError(f'duplicate or changed candidate: {source}')
                     shutil.copy2(source, pool / source.name)
                     replaced.add(rpm['source'])
-            run(RPMX, 'repo', '--rpms', pool, '--output', scratch / 'new')
+            run(rpmx.executable(), 'repo', '--rpms', pool, '--output', scratch / 'new')
             filtering.filter_repository(args.state.parent / 'baseline' / arch, scratch / 'old', replaced)
             run('mergerepo_c', '--all', '--repo', scratch / 'old', '--repo', scratch / 'new',
                 '--outputdir', destination, '--no-database', '--nogroups', '--noupdateinfo', '--compress-type=gz')

@@ -1,0 +1,61 @@
+"""Inputs shared by local execution and individual hosted worker commands."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class Execute:
+    state: Path
+    artifacts: Path
+    output: Path
+    rpmx: str
+    cache: Path
+    max_waves: int = 32
+
+
+@dataclass(frozen=True, kw_only=True)
+class Advance:
+    state: Path
+    artifacts: Path
+    cache: Path
+    final: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class Export:
+    state: Path
+    artifacts: Path
+    output: Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class Prepare:
+    package: str
+    output: Path
+    cache: Path
+    rpmx: str
+    transaction: Path | None = None
+    candidates: Path | None = None
+    signing_key: Path | None = None
+    build_release: str | None = None
+    repository_snapshot: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rebuild:
+    arch: str
+    bundle: Path
+    inputs: Path
+    cache: Path
+    output: Path
+    rpmx: str
+    transaction: Path | None = None
+    signing_key: Path | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Acceptance(Export):
+    arch: str
+    repository: Path
+    packages: list[str]

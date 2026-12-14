@@ -1,74 +1,42 @@
-"""Build a transaction in dependency order, then accept its final repository."""
+"""Drive a transaction through complete waves, sealing, acceptance and export."""
 
 import argparse
-import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
+from typing import Protocol
 
-from eternal_build.services import bootstrap, transaction as planner
-
-ROOT = Path(__file__).resolve().parents[3]
-
-
-def command(name, operation, *arguments):
-    subprocess.run([sys.executable, str(ROOT / 'scripts' / (name + '.py')), operation,
-                    *map(str, arguments)], check=True)
+from eternal_build.adapters.local import LocalExecutor
+from eternal_build.adapters.repository import load_state
+from eternal_build.domain.requests import Advance, Execute, Export
+from eternal_build.services import bootstrap, publication, transaction
 
 
-class LocalExecutor:
-    """Execution adapter. Both operations block until all work succeeds.
+class Executor(Protocol):
+    """Returning means every requested worker completed. Any failure stops advancement."""
 
-    build_wave reads an immutable state file and writes source/binary artifact
-    directories. accept writes accepted artifacts against the sealed repository.
-    A hosted adapter can dispatch workers and collect those same directories.
-    Any failure raises; the coordinator must not advance or export afterwards.
-    """
-
-    def __init__(self, artifacts, cache, rpmx):
-        self.artifacts, self.cache, self.rpmx = artifacts, cache, rpmx
-
-    def build_wave(self, state_path):
-        state = json.loads(state_path.read_text())
-        for package in state['pending']:
-            prepared = self.artifacts / f'prepared-w{state["wave"]}-{package}'
-            command('package-artifacts', 'prepare', '--package', package, '--output', prepared,
-                    '--transaction', state_path, '--candidates', self.artifacts, '--cache', self.cache, '--rpmx', self.rpmx)
-            bundle = self.artifacts / f'source-w{state["wave"]}-{package}'
-            shutil.move(prepared / 'bundle', bundle)
-            for arch in planner.architectures(state):
-                command('package-artifacts', 'rebuild', '--bundle', bundle, '--inputs', prepared / 'inputs',
-                        '--arch', arch, '--output', self.artifacts / f'binary-w{state["wave"]}-{package}-{arch}',
-                        '--transaction', state_path, '--cache', self.cache, '--rpmx', self.rpmx)
-
-    def accept(self, state_path, repository):
-        state = json.loads(state_path.read_text())
-        for arch in planner.architectures(state):
-            command('package-artifacts', 'accept-batch', '--state', state_path, '--artifacts', self.artifacts,
-                    '--packages', json.dumps(sorted(state['builds'])), '--arch', arch,
-                    '--repository', repository, '--output', self.artifacts)
+    def build_wave(self, state_path: Path) -> None: ...
+    def accept(self, state_path: Path, repository: Path) -> None: ...
 
 
-def build(args, executor=None):
-    executor = executor or LocalExecutor(args.artifacts, args.cache, args.rpmx)
+def build(args: Execute, executor: Executor | None = None) -> None:
     if args.max_waves < 1:
         raise ValueError('max-waves must be positive')
-    state = json.loads(args.state.read_text())
+    executor = executor or LocalExecutor(args.artifacts, args.cache, args.rpmx)
+    state = load_state(args.state)
     if not state['pending'] and not state['builds']:
         return
     for iteration in range(args.max_waves):
-        if not json.loads(args.state.read_text())['pending']:
+        if not state['pending']:
             break
         executor.build_wave(args.state)
-        planner.advance(argparse.Namespace(state=args.state, artifacts=args.artifacts,
-                                           final=iteration == args.max_waves - 1, cache=args.cache))
+        transaction.advance(Advance(state=args.state, artifacts=args.artifacts, cache=args.cache,
+                                    final=iteration == args.max_waves - 1))
+        state = load_state(args.state)
     repository = args.artifacts / 'acceptance-repository'
-    planner.seal(argparse.Namespace(state=args.state, artifacts=args.artifacts, output=repository))
+    transaction.seal(Export(state=args.state, artifacts=args.artifacts, output=repository))
     executor.accept(args.state, repository)
-    # Publication is separate. Export bytes only after every acceptance passed.
-    command('transaction-artifacts', 'pack', '--state', args.state, '--artifacts', args.artifacts, '--output', args.output)
+    publication.pack(Export(state=args.state, artifacts=args.artifacts, output=args.output))
 
 
 def main():
@@ -86,4 +54,4 @@ def main():
     parser.add_argument('--max-waves', type=int, default=32)
     args = parser.parse_args()
     os.environ['RPMX'] = args.rpmx
-    build(args)
+    build(Execute(**vars(args)))
