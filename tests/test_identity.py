@@ -17,6 +17,7 @@ VECTORS = json.loads((ROOT / 'tests/fixtures/identity.json').read_text())
 
 
 def invalid():
+    yield from ('null', '[]', '"x"')
     for vector in VECTORS:
         text = vector['text']
         yield text + '\n'
@@ -46,7 +47,11 @@ class ExecutionIdentity(unittest.TestCase):
 
     def test_revision_binds_each_field(self):
         record = json.loads(VECTORS[0]['text'])
-        for key in record.keys() - {'schema'}:
+        fields = {k: v for k, v in record.items() if k != 'schema'}
+        self.assertEqual(identity.canonical(identity.revision(**fields)), VECTORS[0]['text'].encode())
+        with self.assertRaises(ValueError):
+            identity.verify_assignment(record, VECTORS[0]['digest'], now=99)
+        for key in fields:
             changed = {**record, key: '2' + record[key][1:]}
             self.assertNotEqual(identity.digest(changed), VECTORS[0]['digest'])
 
@@ -56,7 +61,11 @@ class ExecutionIdentity(unittest.TestCase):
             identity.assign(args[0], args[1], '100', now=99)
         first = identity.assign(*args, now=99)
         retry = identity.assign(*args, now=99)
+        self.assertEqual(identity.read(identity.canonical(first)), first)
         current = identity.digest(retry)
+        for now in (-1, True):
+            with self.assertRaises(ValueError):
+                identity.verify_assignment(retry, current, now=now)
         identity.verify_assignment(retry, current, now=99)
         with self.assertRaises(ValueError):
             identity.verify_assignment(first, current, now=99)

@@ -193,7 +193,7 @@ when #99 is no longer supported for new transactions or rollback.
 
 ## Coordinator identity format (staging)
 
-The Python planner and Worker use the vectors in `tests/fixtures/identity.json`.
+Python and Cloudflare Worker tests share `tests/fixtures/identity.json`.
 Run `python3 -m unittest discover -s tests -p test_identity.py` with Node 20 or
 later to check both implementations. The current Actions coordinator still uses
 the existing checkpoints.
@@ -203,7 +203,9 @@ whitespace, no escapes and no trailing newline. Its ID is the lowercase SHA-256
 hex digest of those bytes. All values are strings. Positive decimal IDs have no
 leading zeroes. Preserve the original digits when reading GitHub IDs, including
 ones that exceed the JavaScript safe integer range. Reject extra fields,
-duplicate keys and unknown schemas.
+duplicate keys and unknown schemas. Use `identity.canonical(record)` to
+serialize a Python revision or assignment. It returns bytes. The Cloudflare
+Worker reads and writes the same ASCII data as a string.
 
 - `revision/v1` binds the GitHub repository ID and PR number, the PR head and
   proposed Git tree (40 lowercase hex digits each), and SHA-256 references to

@@ -45,6 +45,14 @@ def read(data: bytes) -> Mapping[str, str]:
     return MappingProxyType(record)
 
 
+def revision(*, repository: str, pr: str, head: str, tree: str,
+             baseline: str, policy: str) -> Mapping[str, str]:
+    record = {'schema': 'revision/v1', 'repository': repository, 'pr': pr,
+              'head': head, 'tree': tree, 'baseline': baseline, 'policy': policy}
+    canonical(record)
+    return MappingProxyType(record)
+
+
 def assign(revision: str, work: str, expires: int, *, now: int) -> Mapping[str, str]:
     if type(expires) is not int:
         raise ValueError('invalid expiry')
