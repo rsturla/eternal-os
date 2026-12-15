@@ -5,6 +5,9 @@ on:
     paths: &inputs
       - worker/**
       - tests/fixtures/identity.json
+      - tests/fixtures/wave.json
+      - scripts/eternal_build/planner/handoff.py
+      - tests/test_handoff.py
       - scripts/eternal_build/domain/identity.py
       - tests/test_identity.py
       - .github/workflows/test-worker.yml
@@ -33,5 +36,5 @@ jobs:
       - run: npm run types && git diff --exit-code -- worker-configuration.d.ts
       - run: npm run check
       - run: npm test
-      - run: python3 -m unittest discover -s tests -p test_identity.py
+      - run: python3 -m unittest tests.test_identity tests.test_handoff
         working-directory: .

@@ -11,11 +11,16 @@ from eternal_build.adapters.events import operation
 from eternal_build.domain.requests import Advance, Collect, Execute, Export, Initialise, Release, Report, Resume
 from eternal_build.planner import graph
 from eternal_build.planner.report import report
+from eternal_build.planner.handoff import handoff
 from eternal_build.services import execution, publication, transaction
 from eternal_build.worker_cli import worker_commands
 
 
 def transaction_commands(operations):
+    export = operations.add_parser('handoff', help='export a frozen wave for the staging coordinator')
+    export.add_argument('--state', type=Path, required=True)
+    export.add_argument('--revision', required=True, help='trusted transaction revision digest')
+    export.set_defaults(function=handoff)
     for name in ('plan', 'dry-run', 'explain'):
         command = operations.add_parser(name, help='inspect a saved decision without dispatching builds')
         command.add_argument('--state', type=Path, required=True)
