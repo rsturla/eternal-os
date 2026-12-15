@@ -58,8 +58,25 @@ def validate(state: dict) -> Transaction:
         if not isinstance(sealed, dict) or set(sealed) != set(arches) or not all(
                 isinstance(value, str) and value for value in sealed.values()):
             raise InvalidState('invalid sealed repository identities')
+    validate_history(state)
     validate_builds(state, arches)
     return cast(Transaction, state)
+
+
+def validate_history(state: dict) -> None:
+    history = state.get('closure_history', {})
+    if not isinstance(history, dict) or len(history) > 32:
+        raise InvalidState('invalid closure history')
+    seen: set[int] = set()
+    for key, entry in history.items():
+        if (not isinstance(key, str) or not re.fullmatch('[0-9a-f]{64}', key)
+                or not isinstance(entry, dict) or not counter(entry.get('wave'))
+                or not state.get('wave_start', 0) < entry['wave'] <= state['wave']
+                or entry['wave'] in seen or not isinstance(entry.get('packages'), dict)
+                or not entry['packages'] or any(name not in state['catalog'] or not isinstance(plan, dict)
+                                               for name, plan in entry['packages'].items())):
+            raise InvalidState('invalid closure history entry')
+        seen.add(entry['wave'])
 
 
 def validate_recovered(state: dict, arches: list[str]) -> None:

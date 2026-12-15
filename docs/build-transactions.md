@@ -169,6 +169,23 @@ Apply every matching row. For example, changing `ar` in `binutils` builds
 subpackage, also rebuild recipes that installed that subpackage. If existing
 binaries need a mandatory hardening fix, declare the repair explicitly.
 
+### Runtime cycles and repair waves
+
+Build requirements order the work within a frozen repository. Runtime
+requirements can appear after compilation. The planner compares each
+consumer with the providers in its own build view on each architecture.
+Even a capability that appeared and disappeared between two waves can
+invalidate a consumer. It cannot satisfy a new build. A break on either
+architecture schedules the source again on both.
+
+For example, if A drops a versioned symbol used by B, the next wave
+rebuilds B. If B then changes a library used by A, the planner revisits A.
+The cycle ends when all consumers are compatible. If two libraries offer
+the same SONAME, each must supply the required versioned symbols.
+For runtime plugins loaded by name without a declared dependency, add
+the hard requirement to the recipe or declare the provider and consumers
+in `rebuild-policy.yaml`. ELF imports alone cannot reveal that relationship.
+
 ### Checkpoints and diagnostics
 
 **A fresh transaction does not imply a full rebuild.** Changes to shared
@@ -182,6 +199,14 @@ Use `./scripts/affected.sh --base origin/main` to preview the recipes selected
 by the Git diff. With no common ancestor it selects all recipes. To see why
 a consumer was selected after a wave, run
 `./scripts/eternal-build explain NAME --state .work/transaction/state.json`.
+
+The `history` field records follow-on decisions, including the wave,
+reasons, provider fingerprints and binary locks for each architecture.
+The planner stops before saving a repeated decision with the same inputs
+and interfaces. Changing the build release or retrying a pending wave
+preserves the history and the 32-wave limit. A changed recipe starts a
+new comparison window. The last saved checkpoint remains available for
+inspection and resume. Only a settled transaction can proceed to sealing.
 
 ## Merge freshness
 

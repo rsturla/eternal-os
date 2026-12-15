@@ -257,6 +257,12 @@ class DirectionalCompatibility(unittest.TestCase):
                                   'user': {'app': {'objects': {'/usr/bin/app': users['foo']}}}}}
             with self.assertRaisesRegex(ValueError, 'x86_64 app:/usr/bin/app.*foo@API_1'):
                 verify_linkage(state)
+            # A second provider with the same SONAME cannot lend the
+            # missing symbol to the provider the loader actually selects.
+            state['surfaces']['new']['alternative'] = old['x']
+            with self.assertRaisesRegex(ValueError, 'foo@API_1'):
+                verify_linkage(state)
+            del state['surfaces']['new']['alternative']
             state['surfaces']['user']['app']['objects']['/usr/bin/app'] = users['bar']
             verify_linkage(state)
             state['surfaces']['new'] = {}

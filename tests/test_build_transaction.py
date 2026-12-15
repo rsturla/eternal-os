@@ -43,6 +43,41 @@ def built(state, name, fingerprint, view=None):
 
 
 class DependencyLookup(unittest.TestCase):
+    def test_runtime_cycle_revisits_intermediate_providers_without_ordering_builds(self):
+        state = fixture()
+        arch = 'aarch64'
+        for recipe in state['catalog'].values():
+            for target in recipe['targets'].values():
+                target.update(requires=[], build_requires=[])
+        state['surfaces'] = {'x1': {'x': {'provides': ['libx.so.1']}},
+                             'y1': {'y': {'provides': ['liby.so.1']}}, 'x2': {}, 'y2': {}}
+        built(state, 'y', 'y1', {'x': {arch: 'x1'}})
+        built(state, 'x', 'x2', state['interfaces'])
+        for name, need in [('x', 'liby.so.1'), ('y', 'libx.so.1')]:
+            target = state['builds'][name]['targets'][arch]
+            target.update(locked={}, requires=[need], rpms=[
+                dict(source=name, name=name, provides=[], requires=[need])])
+        state['builds']['y']['targets'][arch]['rpms'][0]['provides'] = ['liby.so.1']
+        self.assertEqual(TX.next_packages(state), {'y': ['x changed RPM availability (x) on aarch64']})
+        self.assertEqual(TX.ready_packages(state, {'x', 'y'}), ['x', 'y'])
+        with self.assertRaisesRegex(ValueError, 'aarch64 y.*libx.so.1'):
+            TX.verify_capabilities(state)
+        built(state, 'y', 'y2', state['interfaces'])
+        self.assertEqual(TX.next_packages(state), {'x': ['y changed RPM availability (y) on aarch64']})
+        built(state, 'x', 'x2', state['interfaces'])
+        self.assertEqual(TX.next_packages(state), {})
+        TX.verify_capabilities(state)
+
+    def test_missing_intermediate_history_widens_only_runtime_users(self):
+        state = fixture()
+        built(state, 'x', 'latest')
+        built(state, 'unrelated', 'user', {'x': {'aarch64': 'unknown'}})
+        target = state['builds']['unrelated']['targets']['aarch64']
+        target.update(locked={}, requires=['plugin'])
+        self.assertEqual(TX.next_packages(state)['unrelated'], ['x changed build inputs on aarch64'])
+        target['requires'] = []
+        self.assertNotIn('unrelated', TX.next_packages(state))
+
     def test_index_separates_architectures_and_removed_and_filtered_outputs(self):
         state = fixture()
         arch = 'x86_64'
@@ -127,6 +162,40 @@ class DependencyLookup(unittest.TestCase):
 
 
 class RebuildClosure(unittest.TestCase):
+    def test_repeated_wave_refuses_release_churn_without_overwriting_checkpoint(self):
+        state = fixture()
+        state.update(pending=['x'], reasons={'x': ['selected']})
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = argparse.Namespace(state=root / 'state.json', artifacts=root, final=False)
+            TX.write(args.state, state)
+            record = {'view': {}, 'binaries': {'x.rpm': 'checksum'}, 'consumed': []}
+            rpm = dict(name='x', source='x', arch='noarch', file='x.rpm', sha256='a' * 64,
+                       provides=['x-devel'], requires=[], contract=[], payload=[['/usr/include/x.h', 'same']])
+            with (patch.object(TX, 'checked_binaries', return_value=record),
+                  patch.object(TX, 'inspect_rpm', return_value=rpm),
+                  patch.object(TX, 'baseline_interface', return_value='old'),
+                  patch.object(TX, 'next_packages', return_value={'x': ['y changed on aarch64']}),
+                  patch.object(TX, 'select_wave', return_value=['x']), patch.object(TX, 'emit')):
+                TX.advance(args)
+                state = TX.load_state(args.state)
+                for key, entry in [('bad', {}), ('f' * 64, {'wave': 2, 'packages': {'x': {}}}),
+                                   ('f' * 64, {'wave': 1, 'packages': {'unknown': {}}})]:
+                    TX.write(args.state, dict(state, closure_history={key: entry}))
+                    with self.assertRaisesRegex(ValueError, 'invalid closure history'):
+                        TX.load_state(args.state)
+                state['build_release'] += 100
+                record['view'] = state['interfaces']
+                rpm['sha256'] = 'b' * 64
+                TX.write(args.state, state)
+                original = args.state.read_bytes()
+                with self.assertRaisesRegex(ValueError, 'wave 2 repeats wave 1.*y changed on aarch64.*explain x'):
+                    TX.advance(args)
+                self.assertEqual(args.state.read_bytes(), original)
+                rpm['payload'][0][1] = 'different'
+                TX.advance(args)
+                self.assertEqual(TX.load_state(args.state)['wave'], 2)
+
     def test_binary_locks_survive_publication_and_are_replaced_per_target(self):
         state = fixture()
         state['published'] = {'consumed': {'y': {'x86_64': ['x']}},
@@ -265,6 +334,13 @@ class RebuildClosure(unittest.TestCase):
                 self.assertEqual(state['builds'][package]['view'], inputs)
                 self.assertEqual(state['builds'][package]['wave'], wave)
                 self.assertEqual(set(inputs), set(['x', 'y', 'z'][:wave]))
+            with patch('sys.stdout', new_callable=io.StringIO) as output:
+                TX.report(argparse.Namespace(state=args.state, package='y'))
+            trace = json.loads(output.getvalue())['packages']['y']['history']
+            self.assertEqual([item['wave'] for item in trace], [1])
+            edge = trace[0]['decision']['targets']['aarch64']['changed']['x']
+            self.assertEqual(edge['consumed'], 'old')
+            self.assertEqual(edge['current'], state['interfaces']['x']['aarch64'])
             self.assertEqual(state['builds']['z']['view']['x'], state['interfaces']['x'])
             self.assertEqual(state['builds']['z']['view']['y'], state['interfaces']['y'])
 
@@ -949,7 +1025,8 @@ class TransactionReuse(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             state, args = self.snapshot(Path(temporary))
             del state['builds']['unrelated'], state['interfaces']['unrelated'], state['repositories']
-            state.update(pending=['z'], reasons={'z': ['stale input']}, requested=['x', 'y', 'z'], wave_start=1)
+            state.update(pending=['z'], reasons={'z': ['stale input']}, requested=['x', 'y', 'z'], wave_start=1,
+                         closure_history={'a' * 64: {'wave': 4, 'packages': {'z': {'action': 'build'}}}})
             TX.write(args.previous, state)
             with (patch.object(TX, 'capture', side_effect=self.capture),
                   patch.object(TX, 'catalog', return_value=state['catalog']),
@@ -960,6 +1037,7 @@ class TransactionReuse(unittest.TestCase):
             restored = TX.load_state(args.state)
             self.assertEqual(restored['pending'], ['z'])
             self.assertEqual(restored['wave_start'], 1)
+            self.assertEqual(restored['closure_history'], state['closure_history'])
             self.assertEqual(restored['wave'], 4)
             self.assertEqual(restored['builds'], state['builds'])
 
