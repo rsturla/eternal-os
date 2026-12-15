@@ -67,15 +67,29 @@ outputs:
     files:
       license: [/usr/share/licenses/freetype/**]
     tests:
-      - name: load
-        packages: [python3]
+      - name: brotli-linkage
+        packages: [bash-binsh, python3]
         script: |
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import ctypes
           lib = ctypes.CDLL("libfreetype.so.6")
-          # Resolve each codec through the loaded FreeType dependency tree.
-          for symbol in ("BrotliDecoderDecompress", "BZ2_bzDecompress", "png_read_info"):
-              getattr(lib, symbol)
+          getattr(lib, "BrotliDecoderDecompress")
+          PY
+      - name: bzip2-linkage
+        packages: [bash-binsh, python3]
+        script: |
+          python3 -I - <<'PY'
+          import ctypes
+          lib = ctypes.CDLL("libfreetype.so.6")
+          getattr(lib, "BZ2_bzDecompress")
+          PY
+      - name: png-linkage
+        packages: [bash-binsh, python3]
+        script: |
+          python3 -I - <<'PY'
+          import ctypes
+          lib = ctypes.CDLL("libfreetype.so.6")
+          getattr(lib, "png_read_info")
           PY
 
   - name: freetype-devel
@@ -88,11 +102,14 @@ outputs:
         - sed
         - grep
     tests:
-      - name: compile-and-run
-        packages: [gcc, glibc-devel, pkgconf]
+      - name: config-version
+        packages: [bash-binsh, coreutils, sed, pkgconf]
         script: |
           test -n "$(freetype-config --version)"
           test "$(freetype-config --ftversion)" = "${package.version}"
+      - name: render-bitmap
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
           cat > /tmp/test.c <<'EOF'
           #include <ft2build.h>
           #include FT_FREETYPE_H
@@ -115,6 +132,25 @@ outputs:
           EOF
           gcc /tmp/test.c $(pkg-config --cflags --libs freetype2) -o /tmp/test
           /tmp/test
+      - name: invalid-font
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <ft2build.h>
+          #include FT_FREETYPE_H
+          int main(void) {
+              FT_Library lib;
+              FT_Face face;
+              const unsigned char invalid[] = "not a font";
+              if (FT_Init_FreeType(&lib)) return 1;
+              FT_Error error = FT_New_Memory_Face(lib, invalid, sizeof invalid, 0, &face);
+              if (!error) FT_Done_Face(face);
+              FT_Done_FreeType(lib);
+              return error == 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs freetype2) -o probe
+          ./probe
 
   - name: freetype-doc
     summary: FreeType manuals
