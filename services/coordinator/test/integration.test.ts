@@ -8,6 +8,7 @@ import { afterEach, expect, it } from "vitest";
 import fixture from "../../../tests/fixtures/wave.json";
 import { canonical, digest, read } from "../src/identity";
 import { sha256Hex } from "../src/sha256";
+import { reconcileMerge } from "../src/github/integration";
 import { IntegrationLedger } from "../src/integration/ledger";
 import { Journal } from "../src/transactions/journal";
 
@@ -152,5 +153,76 @@ it("never revives a cancelled enrollment even when preparation arrives late", as
     ledger.cancel(intent);
     expect(() => ledger.confirm({ ...event, intent })).toThrow("Cancelled");
     expect(ledger.latest()).toEqual(baseline);
+  });
+});
+
+it("reconciles a multi-commit rebase from complete linear main history", async () => {
+  await run(async (ledger, j) => {
+    ledger.initialize(baseline);
+    await ledger.prepare(await prepare(j));
+    const repo = { id: Number(env.REPOSITORY_ID) };
+    const pr = {
+      merged: true,
+      state: "closed",
+      number: 42,
+      commits: 2,
+      merge_commit_sha: event.commit,
+      base: { repo, ref: "main" },
+      head: { repo, sha: event.head },
+    };
+    const middle = "2".repeat(40),
+      tip = "3".repeat(40);
+    function commit(sha: string, parent: string, tree: string) {
+      return {
+        sha,
+        parents: [{ sha: parent }],
+        commit: { tree: { sha: tree } },
+      };
+    }
+    const commits = [
+      commit(middle, event.parent, middle),
+      commit(event.commit, middle, event.tree),
+      commit(tip, event.commit, tip),
+    ];
+    const range = {
+      status: "ahead",
+      behind_by: 0,
+      ahead_by: 3,
+      total_commits: 3,
+      base_commit: { sha: event.parent },
+      merge_base_commit: { sha: event.parent },
+      commits,
+    };
+    const expected = {
+      intent: event.intent,
+      parent: event.parent,
+      tip,
+    };
+    for (const delta of [
+      { merged: false },
+      { commits: 1 },
+      { merge_commit_sha: tip },
+    ])
+      expect(() =>
+        reconcileMerge(ledger, expected, { ...pr, ...delta }, range),
+      ).toThrow();
+    for (const delta of [
+      { commits: commits.slice(0, 2) },
+      { merge_base_commit: { sha: middle } },
+      {
+        commits: [
+          commits[0],
+          commit(event.commit, tip, event.tree),
+          commits[2],
+        ],
+      },
+    ])
+      expect(() =>
+        reconcileMerge(ledger, expected, pr, { ...range, ...delta }),
+      ).toThrow();
+    expect(ledger.latest()).toEqual(baseline);
+    expect(reconcileMerge(ledger, expected, pr, range)).toBe("advanced");
+    expect(ledger.latest()?.commit).toBe(event.commit);
+    expect(reconcileMerge(ledger, expected, pr, range)).toBe("duplicate");
   });
 });
