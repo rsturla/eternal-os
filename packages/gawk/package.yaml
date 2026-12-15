@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
 # GNU awk pattern-matching language. Part of the minimal Eternal userland and the
-# bootstrap tool set. The source is the upstream release tarball.
+# bootstrap tool set.
 schema: 2
 
 package:
@@ -18,22 +18,25 @@ package:
     product: gawk
 
 sources:
-  - name: gawk-5.4.1.tar.xz
-    kind: archive
-    digest: "sha512:a1e79b71e13ce7d5487f89fb62125ec873dc89e0a3ff37ebdff017fdd6dfd38b1eaa95fedcf773c037ae84c95f0ea0817d53bc1c14b4284568f87606da6aa152"
+  # Upstream tag gawk-5.4.1
+  - name: gawk-5.4.1
+    kind: git
+    digest: sha512:aa71e2536a0b957518e7655d8a904a346e07657df0850af2b987e7ed42c094c00154881c192bbab5d536052df4351a99655cce9ab66902fbb32c60352abc6b27
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/gawk/gawk-5.4.1.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/gawk/gawk-5.4.1.tar.xz
+      - kind: git
+        url: https://git.savannah.gnu.org/git/gawk.git
+        commit: 52af7f12758da12db0ddbdb117a84e0685cd2f72
+      - kind: git
+        url: https://github.com/GitMirroring/gawk.git
+        commit: 52af7f12758da12db0ddbdb117a84e0685cd2f72
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, grep]
+  packages: [gcc, make, bash, coreutils, grep, texinfo]
   sysroot: [gmp-devel, mpfr-devel]
   pipeline:
     - uses: autotools/configure
