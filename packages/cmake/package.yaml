@@ -12,14 +12,14 @@ package:
     vendor: kitware
     product: cmake
 sources:
-- name: cmake-4.4.5.tar.gz
-  kind: archive
-  digest: sha512:f4b467b78ac097737a7e46aec352e5aa40a6ebee2d422bec6ee02e86d7f2fc2a600aa8d662f2ad641e0fab8dcd015452d23fc40dcab90eba5a1de9cb106be47b
+# Upstream tag v4.4.5
+- name: cmake-4.4.5
+  kind: git
+  digest: sha512:956201920187ceee3b45243c512338395bbf92a05c1f7964dec68463d8e0645bd3aa57b009ce464ce556f2387bf220b2452756ddfb5798f25990fc5188d7bbd8
   locators:
-  - kind: https
-    url: https://github.com/Kitware/CMake/releases/download/v4.4.5/cmake-4.4.5.tar.gz
-  - kind: https
-    url: https://cmake.org/files/v4.4/cmake-4.4.5.tar.gz
+  - kind: git
+    url: https://github.com/Kitware/CMake.git
+    commit: aa4fae824a02a175c4a11653d7a851a948f0c004
   extract:
     format: tar.gz
     strip-components: 1
