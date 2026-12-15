@@ -123,8 +123,13 @@ class Integration(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'retry limit'):
                 queue.prepare(self.state, pull)
             self.assertEqual(api.call_count, 3)
-        with patch.object(queue, 'evidence', return_value={'candidate': None}):
+        job = dict(name='Lint / Lint', conclusion='success', head_sha=attempt['source'], head_branch=attempt['ref'])
+        with patch.object(queue, 'evidence', return_value={'candidate': None}), \
+                patch.object(github, 'api', return_value={'jobs': [job]}):
             queue.prepare(self.state, pull)
+        self.assertEqual(integration.lint_run(self.state, self.base, self.tree()), 7)
+        self.assertIsNone(integration.lint_run(self.state, head, self.tree()))
+        self.assertIsNone(integration.lint_run(self.state, self.base, 'different-policy'))
         self.assertIsNone(integration.admit(self.state, 1, head, self.base, self.tree())['candidate'])
 
     def test_lag_budget_allows_docs_but_stops_new_packages(self):

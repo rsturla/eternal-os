@@ -158,6 +158,15 @@ def baseline(url, base, destination):
     return dict(publication_state(accepted), commit=snapshot['commit']), destination.resolve().as_uri(), {}
 
 
+def lint_run(state, base, tree):
+    """The exact Git tree includes lint inputs, scripts and the workflow itself."""
+    if state and state['commit'] == base:
+        for ready in state['ready'].values():
+            if ready['base'] == base and ready['tree'] == tree and ready['parent'] == state['generation']:
+                return ready.get('lint')
+    return None
+
+
 def wait_for_admission(number, head, base, tree):
     """Leave intent, approvals, cancellation and queue ordering entirely with GitHub."""
     for attempt in range(41):
