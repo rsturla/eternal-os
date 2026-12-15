@@ -68,13 +68,11 @@ outputs:
         - /usr/share/licenses/gmp/COPYING.LESSERv3
         - /usr/share/licenses/gmp/COPYINGv3
     tests:
-      - name: installed
-        packages: [bash-binsh]
-        script: |
-          for lib in /usr/lib64/libgmp.so.* /usr/lib/libgmp.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-linkage
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libgmp.so.*"]
 
   - name: gmp-devel
     summary: GMP development files
@@ -89,6 +87,107 @@ outputs:
     dependencies:
       run:
         - gmp = ${package.version}-${package.release}
+    tests:
+      - name: large-division
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <gmp.h>
+          int main(void) {
+              mpz_t a, b, c, q, r;
+              mpz_inits(a, b, c, q, r, NULL);
+              assert(mpz_set_str(a, "123456789012345678901234567890", 10) == 0);
+              mpz_set_ui(b, 97);
+              mpz_mul(c, a, b);
+              mpz_tdiv_qr(q, r, c, b);
+              assert(mpz_cmp(q, a) == 0 && mpz_cmp_ui(r, 0) == 0);
+              mpz_clears(a, b, c, q, r, NULL);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lgmp -o probe
+          ./probe
+      - name: greatest-common-divisor
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <gmp.h>
+          int main(void) {
+              mpz_t a, b, c;
+              mpz_inits(a, b, c, NULL);
+              assert(mpz_set_str(a, "123456789012345678901234567890", 10) == 0);
+              mpz_set_ui(b, 97);
+              mpz_gcd(c, a, b);
+              assert(mpz_cmp_ui(c, 1) == 0);
+              mpz_clears(a, b, c, NULL);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lgmp -o probe
+          ./probe
+      - name: modular-inverse
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <gmp.h>
+          int main(void) {
+              mpz_t a, b, c;
+              mpz_inits(a, b, c, NULL);
+              assert(mpz_set_str(a, "123456789012345678901234567890", 10) == 0);
+              mpz_set_ui(b, 97);
+              assert(mpz_invert(c, b, a) != 0);
+              mpz_mul(c, c, b);
+              mpz_mod(c, c, a);
+              assert(mpz_cmp_ui(c, 1) == 0);
+              mpz_clears(a, b, c, NULL);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lgmp -o probe
+          ./probe
+      - name: invalid-integer
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <gmp.h>
+          int main(void) {
+              mpz_t value;
+              mpz_init(value);
+              assert(mpz_set_str(value, "invalid", 10) == -1);
+              mpz_clear(value);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lgmp -o probe
+          ./probe
+      - name: add-fractions
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <gmp.h>
+          int main(void) {
+              mpq_t x, y;
+              mpq_inits(x, y, NULL);
+              mpq_set_ui(x, 1, 3);
+              mpq_set_ui(y, 2, 3);
+              mpq_add(x, x, y);
+              assert(mpq_cmp_ui(x, 1, 1) == 0);
+              mpq_clears(x, y, NULL);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lgmp -o probe
+          ./probe
 
   - name: gmp-doc
     summary: GMP documentation
