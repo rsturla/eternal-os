@@ -14,27 +14,34 @@ package:
     vendor: xmlsoft
     product: libxslt
 sources:
-- name: libxslt-1.1.45.tar.xz
-  kind: archive
-  digest: sha512:8f0608aad7250ccfe62808169d464a1641535b41a73b4fbbc1eeec9c9e785bbd8f4860d571eb567ee1e7abbd89ac3d707a5f3e3a9e836ecaf38155793ce47d78
+# Upstream tag v1.1.45
+- name: libxslt-1.1.45
+  kind: git
+  digest: sha512:053f123fe1734aaefc21cb28ef22ce553d3a73c06019b63f8e94696c8ec55e3136ca1e7e1f5e5104b092cc421f25da4a51cbf241e809f86f97bb874e0eb7f632
   locators:
-  - kind: https
-    url: https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz
+  - kind: git
+    url: https://github.com/GNOME/libxslt.git
+    commit: 35323d6a15f6e63c9919ddbc0abe64c90a0dd88a
   extract:
-    format: tar.xz
+    format: tar.gz
     strip-components: 1
 build:
   root:
     profile: ../../profiles/native.profile.yaml
   packages:
+  - autoconf
+  - automake
+  - libtool
   - gcc
   - make
   - bash
   - coreutils
   - pkgconf
+  - pkgconf-devel
   sysroot:
   - libxml2-devel
   pipeline:
+  - runs: autoreconf -fi
   - uses: autotools/configure
     with:
       args:
