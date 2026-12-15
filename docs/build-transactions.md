@@ -303,3 +303,20 @@ The session permitted GetObject and PutObject for 15 minutes under
 
 These digests identify this run. New builds can produce different RPM bytes.
 This exercise does not establish multi-architecture readiness.
+
+### Compare build records
+
+Add `--artifacts "$artifacts"` to the shadow command to verify the original
+source bundles and read the embedded receipts with the pinned rpmx. The
+audit checks each target lock against the source manifest. It compares the
+root role, architecture, name, EVR, source RPM and checksum of each provider
+with the receipt. It also checks the build release on source and binary RPMs.
+A missing original lock stops this audit.
+
+The report separates normalized build inputs from the exact release and
+output record. Test roots and the test profile have their own digest. The
+whole recipe and accepted repository remain conservative inputs. These
+comparison digests do not authorize skipping builds or tests. The current
+candidate archive lacks full input locks, so keep the source bundles through
+migration. The four x86_64 replays above matched their local audit digests
+using a read-only R2 session and the original source locks.
