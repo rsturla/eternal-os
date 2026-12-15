@@ -27,9 +27,12 @@ class Object:
         return f'shadow/v1/sha256/{self.sha256}'
 
 
-class Store(Protocol):
-    def create(self, ref: Object, source: BinaryIO) -> None: ...
+class Readable(Protocol):
     def open(self, ref: Object) -> BinaryIO: ...
+
+
+class Store(Readable, Protocol):
+    def create(self, ref: Object, source: BinaryIO) -> None: ...
 
 
 def check(stream: BinaryIO, ref: Object, output: BinaryIO | None = None) -> None:
@@ -58,7 +61,7 @@ def put(store: Store, path: Path, expected: str) -> Object:
     return ref
 
 
-def fetch(store: Store, ref: Object, path: Path) -> None:
+def fetch(store: Readable, ref: Object, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as directory:
         temporary = Path(directory) / 'content'
@@ -89,20 +92,26 @@ class Local:
         return (self.root / ref.key).open('rb')
 
 
+def endpoint(account: str, bucket: str) -> str:
+    if (not re.fullmatch('[0-9a-f]{32}', account)
+            or not re.fullmatch('[a-z0-9][a-z0-9-]{1,61}[a-z0-9]', bucket)):
+        raise ValueError('expected a Cloudflare account ID and a staging bucket name')
+    return f'{account}.r2.cloudflarestorage.com'
+
+
 class R2:
     """Single PUT per object. Use credentials restricted to a private staging bucket."""
 
     def __init__(self, account: str, bucket: str):
-        if (not re.fullmatch('[0-9a-f]{32}', account)
-                or not re.fullmatch('[a-z0-9][a-z0-9-]{1,61}[a-z0-9]', bucket)):
-            raise ValueError('expected a Cloudflare account ID and a staging bucket name')
+        host = endpoint(account, bucket)
         self.bucket = bucket
         # Leave ordinary builds independent of the optional staging SDK.
         config = import_module('botocore.config').Config(
+            signature_version='s3v4',
             request_checksum_calculation='when_required', response_checksum_validation='when_required',
             s3={'addressing_style': 'path'})
         self.client = import_module('boto3').client(
-            's3', region_name='auto', endpoint_url=f'https://{account}.r2.cloudflarestorage.com',
+            's3', region_name='auto', endpoint_url=f'https://{host}',
             aws_access_key_id=os.environ['R2_STAGING_ACCESS_KEY_ID'],
             aws_secret_access_key=os.environ['R2_STAGING_SECRET_ACCESS_KEY'],
             aws_session_token=os.environ.get('R2_STAGING_SESSION_TOKEN'), config=config)
@@ -117,3 +126,7 @@ class R2:
 
     def open(self, ref: Object) -> BinaryIO:
         return self.client.get_object(Bucket=self.bucket, Key=ref.key)['Body']
+
+    def download_url(self, ref: Object) -> str:
+        return self.client.generate_presigned_url(
+            'get_object', Params={'Bucket': self.bucket, 'Key': ref.key}, ExpiresIn=900)

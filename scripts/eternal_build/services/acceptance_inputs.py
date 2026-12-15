@@ -79,7 +79,7 @@ def _safe_file(name: str, directory: str, suffix: str) -> bool:
 class _Reader:
     """Download identical objects once, keeping writable working copies independent."""
 
-    store: objects.Store
+    store: objects.Readable
     size: int = 0
     paths: dict[objects.Object, Path] = field(default_factory=dict)
 
@@ -119,11 +119,38 @@ def _materialize_subject(reader: _Reader, target: Path, package: str, arch: str,
         shutil.copyfile(repo / filename, binary / filename)
 
 
-def materialize(store: objects.Store, root: objects.Object, arch: str, packages: list[str],
-                destination: Path) -> int:
-    """Restore the existing accept-batch layout atomically. Return actual transferred bytes."""
+def _validate_request(arch: str, packages: list[str]) -> None:
     if arch not in ('x86_64', 'aarch64') or not packages or len(packages) != len(set(packages)):
         raise ValueError('invalid acceptance request')
+
+
+def _validate_index(data: dict, arch: str, packages: list[str]) -> None:
+    if (data.keys() != {'schema', 'arch', 'state', 'repository', 'subjects'}
+            or data['schema'] != 'acceptance/v1' or data['arch'] != arch
+            or not isinstance(data['repository'], dict) or not isinstance(data['subjects'], dict)
+            or not set(packages) <= data['subjects'].keys()):
+        raise ValueError('wrong acceptance manifest')
+
+
+def batch_objects(store: objects.Readable, root: objects.Object, arch: str,
+                  packages: list[str]) -> set[objects.Object]:
+    """The trusted scheduler supplies both the sealed index and the assigned batch."""
+    _validate_request(arch, packages)
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / 'manifest.json'
+        objects.fetch(store, root, path)
+        data = read_json(path)
+    _validate_index(data, arch, packages)
+    refs = {root, objects.Object(**data['state'])}
+    for entries in [data['repository'], *(data['subjects'][name] for name in packages)]:
+        refs.update(objects.Object(**entry) for entry in entries.values())
+    return refs
+
+
+def materialize(store: objects.Readable, root: objects.Object, arch: str, packages: list[str],
+                destination: Path) -> int:
+    """Restore the existing accept-batch layout atomically. Return actual transferred bytes."""
+    _validate_request(arch, packages)
     if destination.exists():
         raise FileExistsError(destination)
     reader = _Reader(store)
@@ -132,11 +159,7 @@ def materialize(store: objects.Store, root: objects.Object, arch: str, packages:
         index = temporary / 'manifest.json'
         reader.fetch(asdict(root), index)
         data = read_json(index)
-        if (data.keys() != {'schema', 'arch', 'state', 'repository', 'subjects'}
-                or data['schema'] != 'acceptance/v1' or data['arch'] != arch
-                or not isinstance(data['repository'], dict) or not isinstance(data['subjects'], dict)
-                or not set(packages) <= data['subjects'].keys()):
-            raise ValueError('wrong acceptance manifest')
+        _validate_index(data, arch, packages)
 
         target = temporary / 'acceptance'
         checkpoint = target / 'transaction/state.json'
