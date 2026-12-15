@@ -11,6 +11,9 @@ on:
       - tests/test_acceptance_inputs.py
       - scripts/eternal_build/services/native_inputs.py
       - tests/test_native_inputs.py
+      - tests/test_staging_channel.py
+      - scripts/eternal_build/services/staging_channel.py
+      - scripts/eternal_build/adapters/staging_pointer.py
       - .github/actions/upload-acceptance/**
       - .github/workflows/_accept-rpm.yml
   workflow_dispatch:
@@ -25,7 +28,7 @@ permissions:
   contents: read
 
 jobs:
-  transport:
+  upload:
     if: github.ref == 'refs/heads/build-infrastructure' && (github.event_name == 'push' || inputs.arch == 'synthetic')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -55,6 +58,18 @@ jobs:
           retention-days: 1
           overwrite: true
       - uses: ./.github/actions/upload-acceptance
+
+  transport:
+    needs: upload
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: acceptance-aarch64
@@ -95,7 +110,8 @@ jobs:
         run: |
           "$RUNNER_TEMP/staging/bin/python" -m unittest -v \
             tests.test_acceptance_inputs.AcceptanceInputs.test_private_staging_round_trip \
-            tests.test_native_inputs.NativeInputs.test_private_staging_round_trip
+            tests.test_native_inputs.NativeInputs.test_private_staging_round_trip \
+            tests.test_staging_channel.Channel.test_private_pointer
 
   build:
     if: >-

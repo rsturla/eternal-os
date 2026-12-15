@@ -488,6 +488,23 @@ The audit compares these inputs independently of runner paths and timings.
 Release checks the case results and installed subjects again. Older bundles without a plan need a
 fresh run. These receipts alone do not authorize reuse across generations.
 
+### Rehearse a private generation switch
+
+The [staging channel](../scripts/eternal_build/services/staging_channel.py)
+uses verified candidate mirrors in the private bucket. Each storage test
+uses a unique pointer under `shadow/v1/fixtures/`. A reader resolves the
+pointer once and keeps the candidate digest for all subsequent reads.
+
+Before switching, the writer restores the complete candidate and checks
+its source, tree and evidence. It replaces the pointer only if the previous
+ETag still matches. A retry after a lost response recognizes the committed
+target. A rollback verifies the previous candidate and advances the version
+again. The new pointer blocks further promotions. A delayed writer holding
+the original ETag cannot overwrite the rollback.
+
+This exercise uses synthetic candidates. It has no production signing
+credentials or public bucket access. It does not change DNF client URLs.
+
 ### Check a signed base image
 
 Run the check on each native architecture with the directory containing
