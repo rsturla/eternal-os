@@ -92,11 +92,18 @@ outputs:
     - audit-libs
     - bzip2-libs
   tests:
-  - name: load
-    packages:
-      - python3
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libsemanage.so.[0-9]*"]
+  - name: load-library
+    packages: [bash-binsh, python3]
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libsemanage.so.2")'
+      python3 -I - <<'PY'
+      import ctypes
+      ctypes.CDLL("libsemanage.so.2")
+      PY
 - name: libsemanage-devel
   files:
     license:
@@ -108,17 +115,18 @@ outputs:
     run:
     - libsemanage = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc
-      - glibc-devel
+  - name: tcp-port
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
     script: |
-      cat > /tmp/test.c <<'EOF'
-      #include <semanage/handle.h>
-      int main(void) { semanage_handle_t *h = semanage_handle_create(); if (!h) return 1; semanage_handle_destroy(h); return 0; }
-      EOF
-      gcc /tmp/test.c -lsemanage -o /tmp/test
-      /tmp/test
+      gcc -Wall -Wextra -Werror "$TEST_FILES/port.c" $(pkg-config --cflags --libs libsemanage) -o probe
+      ./probe
+  - name: clone-port-range
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
+    script: |
+      gcc -Wall -Wextra -Werror "$TEST_FILES/clone.c" $(pkg-config --cflags --libs libsemanage) -o probe
+      ./probe
 - name: libsemanage-static
   files:
     license:
@@ -152,6 +160,14 @@ outputs:
       gcc /tmp/static-test.c -Wl,--whole-archive "$archive" -Wl,--no-whole-archive \
           $(pkg-config --libs --static libsemanage) -o /tmp/static-test
       /tmp/static-test
+  - name: static-port
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, binutils, grep]
+    files: tests
+    script: |
+      gcc -Wall -Wextra -Werror "$TEST_FILES/port.c" "$(pkg-config --variable=libdir libsemanage)/libsemanage.a" -Wl,--as-needed $(pkg-config --static --libs libsemanage) -o probe
+      ./probe
+      readelf -d probe > dynamic
+      if grep -F "[libsemanage.so." dynamic; then exit 1; fi
 - name: libsemanage-doc
   files:
     license:
