@@ -1,5 +1,11 @@
-import { dispatchFixture } from "../src/github/dispatch";
-vi.mock("../src/github/dispatch", () => ({ dispatchFixture: vi.fn() }));
+import {
+  dispatchFixture,
+  DispatchPreflightError,
+} from "../src/github/dispatch";
+vi.mock(import("../src/github/dispatch"), async (original) => ({
+  ...(await original()),
+  dispatchFixture: vi.fn(),
+}));
 import { env } from "cloudflare:workers";
 import { abortAllDurableObjects, reset } from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
@@ -80,4 +86,18 @@ it("handles an ambiguous dispatch without submitting another run", async () => {
     run: "94",
   });
   expect(dispatchFixture).toHaveBeenCalledTimes(1);
+});
+
+it("retries a failed preflight with the original reservation and assignment", async () => {
+  vi.mocked(verifyRunner).mockResolvedValue("11");
+  const dispatch = vi
+    .mocked(dispatchFixture)
+    .mockRejectedValueOnce(new DispatchPreflightError("installation"))
+    .mockResolvedValueOnce("81");
+  const rejected = await send("launch");
+  expect(rejected.status).toBe(503);
+  expect(await rejected.json()).toEqual({ preflight: "installation" });
+  await abortAllDurableObjects();
+  expect((await send("launch")).status).toBe(200);
+  expect(dispatch.mock.calls[0]?.[1]).toBe(dispatch.mock.calls[1]?.[1]);
 });

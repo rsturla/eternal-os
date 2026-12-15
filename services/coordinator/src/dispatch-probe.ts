@@ -23,6 +23,8 @@ export async function dispatchProbe(
   const ledger = env.DELIVERIES.getByName("dispatch-fixture:" + sha);
   if (dispatch === "launch") {
     const result = await ledger.launchFixture();
+    if (result.preflight)
+      return Response.json({ preflight: result.preflight }, { status: 503 });
     return Response.json(result, { status: result.run ? 200 : 202 });
   }
   if (dispatch === "prepare")
