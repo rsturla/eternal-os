@@ -231,8 +231,22 @@ up to 15 minutes. If publication is still behind, fix the release and requeue.
 
 A reusable checkpoint must belong to that PR head and contain completed
 builds. The planner imports all those builds together or discards them together.
-It still checks for new repairs, seals the final repository and runs acceptance
-on both architectures before promotion. A PR with no RPM work needs no candidate.
+It still checks for new repairs and seals the final repository. A PR with no
+RPM work needs no candidate.
+
+When an automatic restore needs no new builds, CI looks for a successful
+acceptance run on that PR branch and commit. Its verified candidate must name
+the exact checkpoint run. Missing or expired evidence schedules fresh tests.
+A checksum mismatch fails verification.
+
+CI compares each architecture's baseline and candidate RPM checksums, ignoring
+regenerated index timestamps. Until rpmx records exactly which RPMs each test
+installed, changing any available RPM retests that architecture. Each reused
+package must also have the same recipe, source manifest, test profile and
+execution policy. Only a pinned builder using the sealed Eternal repository
+qualifies. The summary lists reused and pending tests. Export always verifies
+the complete candidate and retains the original run and repository digest
+in each reused receipt. Manual checkpoint runs still test everything.
 
 The main queue uses rebase, one concurrent build and one PR per group.
 Keep `Commits`, `Lint / Lint`, `RPM transaction` and `RPM freshness` required.
