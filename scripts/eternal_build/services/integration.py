@@ -4,7 +4,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
+import time
+import urllib.error
 
 from eternal_build.adapters import github, repository
 from eternal_build.evidence.generation import authenticate, canonical
@@ -56,6 +60,7 @@ def confirm(state, main, merged):
         for number, admission in state['ready'].items():
             if admission['base'] != state['commit'] or admission['tree'] != tree:
                 continue
+            admit(state, number, admission['head'], state['commit'], tree)
             if not merged(number, admission, commit):
                 continue
             state = dict(state, commit=commit, tree=tree, ready={}, attempts={})
@@ -83,10 +88,21 @@ def check_artifact(candidate):
             or artifact['workflow_run']['id'] != candidate['run']
             or artifact['digest'] != candidate['digest']):
         raise ValueError('accepted evidence expired or changed')
+    inputs = github.api(f"actions/runs/{candidate['inputs']}/artifacts?name=acceptance-inputs")['artifacts']
+    if len(inputs) != 1 or inputs[0]['expired'] or inputs[0]['digest'] != candidate['pool']:
+        raise ValueError('sealed repository expired or changed')
 
 
 def bootstrap():
-    record = read()
+    # A new route may take a few seconds to reach the runner's edge.
+    for retry in range(6):
+        try:
+            record = read()
+            break
+        except urllib.error.HTTPError as error:
+            if error.code != 404 or retry == 5:
+                raise
+            time.sleep(5)
     pin = json.loads(Path('services/coordinator/staging.json').read_text())
     if not record['version']:
         main = github.api('git/ref/heads/main')['object']['sha']
@@ -102,6 +118,55 @@ def bootstrap():
     if read() != record or record['state']['published'] != pin:
         raise ValueError('staging integration record differs from the pin')
     print('Verified staging integration at', record['state']['commit'])
+
+
+def baseline(url, base, destination):
+    """Resolve only the confirmed parent. Never consult rolling during publisher lag."""
+    from eternal_build.adapters import repodata
+    from eternal_build.services.publication import publication_state
+    from eternal_build.adapters.storage import load_state
+
+    state = read()['state']
+    if not state or state['commit'] != git('rev-parse', base):
+        raise ValueError('integration has not confirmed the requested base')
+    snapshot = state['snapshot']
+    if not snapshot:
+        pin = state['published']
+        raw = repository.read_remote(url + '/build-state.json', lambda f: f.read())
+        if digest(raw) != pin['manifest']:
+            raise ValueError('rolling manifest changed since confirmation')
+        manifest = json.loads(raw)
+        authenticate(url, manifest)
+        return manifest, url, pin['indexes']
+
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        inputs = github.api(f"actions/runs/{snapshot['inputs']}/artifacts?name=acceptance-inputs")['artifacts']
+        if len(inputs) != 1 or inputs[0]['digest'] != snapshot['pool']:
+            raise ValueError('sealed repository digest changed')
+        github.download(snapshot['inputs'], 'acceptance-inputs', directory, {snapshot['inputs']: inputs})
+        path = directory / 'transaction/state.json'
+        if repository.digest(path) != snapshot['state']:
+            raise ValueError('snapshot differs from the accepted transaction')
+        accepted = load_state(path)
+        for arch, expected in accepted['repositories'].items():
+            index = directory / 'repository' / arch / 'repodata/repomd.xml'
+            if repository.digest(index) != expected:
+                raise ValueError('incorrect snapshot index')
+            repodata.verify(index)
+        shutil.move(directory / 'repository', destination)
+    return dict(publication_state(accepted), commit=snapshot['commit']), destination.resolve().as_uri(), {}
+
+
+def wait_for_admission(number, head, base, tree):
+    """Leave intent, approvals, cancellation and queue ordering entirely with GitHub."""
+    for attempt in range(41):
+        state = read()['state']
+        if state and state['commit'] == base and state['ready'].get(str(number), {}).get('head') == head:
+            return admit(state, number, head, base, tree)
+        if attempt == 40 or github.api('git/ref/heads/main')['object']['sha'] != base:
+            raise ValueError('no current preparation for this merge group')
+        time.sleep(15)
 
 
 if __name__ == '__main__':

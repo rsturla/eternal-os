@@ -44,6 +44,7 @@ jobs:
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
+          INTEGRATION_URL: ${{ github.ref == 'refs/heads/main' && vars.INTEGRATION_URL || '' }}
           TARGET_SHA: ${{ github.sha }}
           CANDIDATE_RUN: ${{ inputs.candidate_run }}
         run: |

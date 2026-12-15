@@ -41,6 +41,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      prepared: ${{ steps.verify.outputs.prepared }}
       head: ${{ steps.verify.outputs.head }}
       ref: ${{ steps.verify.outputs.ref }}
       number: ${{ steps.verify.outputs.number }}
@@ -57,6 +58,7 @@ jobs:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
           HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          INTEGRATION_URL: ${{ vars.INTEGRATION_URL }}
           MERGE_GROUP: ${{ github.event_name == 'merge_group' }}
         run: |
           git fetch --no-tags origin "$BASE_REF"
@@ -96,7 +98,12 @@ jobs:
       - name: Check commit conventions
         env:
           BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
-        run: ./scripts/check-commits.sh --base "$BASE"
+        run: |
+          if [[ "$GITHUB_REF_NAME" == ci/prepare/* ]]; then
+            git checkout --detach HEAD^2
+            BASE=origin/main
+          fi
+          ./scripts/check-commits.sh --base "$BASE"
 
   lint:
     if: github.event_name != 'workflow_dispatch' || inputs.phase == 'start'
@@ -105,7 +112,8 @@ jobs:
 
   plan:
     if: >-
-      (github.event_name != 'workflow_dispatch' || inputs.phase == 'start')
+      needs.freshness.outputs.prepared == ''
+      && (github.event_name != 'workflow_dispatch' || inputs.phase == 'start')
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     name: Plan RPM transaction
     needs: freshness
@@ -123,6 +131,11 @@ jobs:
 
   packages:
     name: Start RPM transaction
+    if: >-
+      !cancelled() && needs.freshness.result == 'success'
+      && needs.commits.result == 'success' && needs.lint.result == 'success'
+      && (needs.plan.result == 'success' ||
+          (needs.plan.result == 'skipped' && needs.freshness.outputs.prepared != ''))
     needs: [lint, commits, freshness, plan]
     permissions:
       contents: read
@@ -132,7 +145,7 @@ jobs:
       statuses: write
     uses: ./.github/workflows/_start-transaction.yml
     with:
-      empty: ${{ needs.plan.outputs.empty == 'true' }}
+      empty: ${{ needs.plan.outputs.empty == 'true' || needs.freshness.outputs.prepared != '' }}
       wave: ${{ needs.plan.outputs.wave }}
 
   blocked:

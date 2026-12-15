@@ -28,7 +28,11 @@ class WorkflowChecks(unittest.TestCase):
         jobs = yaml.safe_load((workflows / 'ci.yml').read_text())['jobs']
         self.assertEqual(jobs['plan']['needs'], 'freshness')
         self.assertEqual(set(jobs['packages']['needs']), {'lint', 'commits', 'freshness', 'plan'})
-        self.assertNotIn('if', jobs['packages'])  # GitHub requires every dependency to succeed.
+        gate = jobs['packages']['if']
+        for check in ('lint', 'commits', 'freshness'):
+            self.assertIn(f"needs.{check}.result == 'success'", gate)
+        self.assertIn("needs.plan.result == 'skipped' && needs.freshness.outputs.prepared != ''", gate)
+        self.assertIn("needs.freshness.outputs.prepared == ''", jobs['plan']['if'])
         self.assertEqual(jobs['blocked']['permissions'], {'statuses': 'write'})
         plan = yaml.safe_load((workflows / '_plan-transaction.yml').read_text())
         self.assertEqual(set(plan['permissions'].values()), {'read'})

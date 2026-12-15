@@ -114,7 +114,57 @@ by the Git diff. With no common ancestor it selects all recipes. To see why
 a consumer was selected after a wave, run
 `./scripts/eternal-build explain NAME --state .work/transaction/state.json`.
 
-## Merge freshness
+## Prepared merge groups (staging)
+
+GitHub owns merge intent, reviews and the one-PR rebase queue. The Python
+planner owns package selection, input locks and repairs. The Worker stores
+one versioned record per repository and integration branch.
+
+```mermaid
+sequenceDiagram
+    participant GH as GitHub
+    participant Q as queue.yml on main
+    participant DO as Coordinator
+    participant CI as CI on a preparation ref
+    GH->>Q: Main push, CI completion or scheduled reconciliation
+    Q->>DO: Read confirmed tree, generation and pending work
+    Q->>CI: Freeze GitHub test merge and dispatch CI
+    CI->>CI: Check locks, repair if needed, seal and test
+    CI-->>Q: CI completion and accepted artifact IDs
+    Q->>DO: Save head, base, tree and evidence digests at expected version
+    GH->>DO: Queue CI reads admission for the exact tree
+    GH->>GH: Check current PR, artifacts and all required checks
+    GH->>Q: Rebased main commit
+    Q->>DO: Confirm merged PR and tree once at expected version
+```
+
+The controller reads Git objects from the proposed tree without running its
+code. Only CI runs on `ci/prepare/<PR>/<base>/<head>`. The combined Git tree
+covers the recipes, build policy, tests and tooling. An obsolete preparation
+cannot authorize a different head or base. The controller retries dispatch
+once after an hour. The queue itself never dispatches builds. A missing
+preparation can wait up to ten minutes in the existing entry. GitHub can
+cancel that entry at any point. After removal or timeout there is no bot
+re-enqueue. A new merge request requires new intent.
+
+The next preparation can use the sealed two-architecture repository from
+`acceptance-inputs` while publication is behind. Its archive, transaction
+and index digests must match the accepted evidence. By default, two RPM
+generations may be outstanding. Documentation merges advance the confirmed
+commit without consuming this budget. A matching signed publication clears
+the lag. An expired parent snapshot or unknown main tree stops progress.
+Reconciliation walks first parents after a missed push and checks the
+merged PR and queue marker before advancing.
+
+**Deployment status.** Staging checks a pinned baseline and stale writes.
+The main workflow is disabled while `INTEGRATION_URL` is unset. Enabling it
+requires a separate main-bound coordinator, an authenticated `INTEGRATION_PIN`
+in the format of `services/coordinator/staging.json`, and a publisher able
+to drain outstanding generations. Keep the four checks below required.
+Measure submission to enqueue separately from enqueue to merge, reporting
+the sample size and p95 for already prepared groups.
+
+## Merge freshness (current default)
 
 An unrelated change on main can leave a PR's RPMs valid. The merge queue
 checks the exact combined tree before GitHub merges it. **Package builds

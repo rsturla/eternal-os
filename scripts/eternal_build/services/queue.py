@@ -1,0 +1,167 @@
+"""Trusted main workflow. Read Git objects only, never execute a proposed tree."""
+
+import copy
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+from eternal_build.adapters import github, repository
+from eternal_build.planner.inputs import check_overlap
+from eternal_build.services import integration, publication
+from eternal_build.services.integration import git
+
+
+def merged(number, admission, commit):
+    pull = github.api(f'pulls/{number}')
+    return (pull['merged'] and pull['merge_commit_sha'] == commit and pull['base']['ref'] == 'main'
+            and pull['head']['sha'] == admission['head'] and bool(github.queued_source(admission['tree'])))
+
+
+def evidence(attempt, state):
+    """Only a successful CI run on this exact preparation can admit its artifacts."""
+    source = attempt['source']
+    statuses = github.api(f'commits/{source}/status')['statuses']
+    status = next((s for s in statuses if s['context'] == 'RPM transaction'), None)
+    if not status or status['state'] != 'success':
+        return None
+    run = github.api(f"actions/runs/{int(status['target_url'].split('/')[-1])}")
+    if (run['head_branch'] != attempt['ref'] or run['path'] != '.github/workflows/ci.yml' or run['head_sha'] != source
+            or run['event'] != 'workflow_dispatch' or run['conclusion'] != 'success'):
+        return None
+    if status['description'] == 'No RPM changes':
+        if run['id'] != attempt['run']:
+            raise ValueError('empty selection must come from the dispatched start run')
+        return {'candidate': None}
+    if state['lag'] >= int(os.environ.get('MAX_UNPUBLISHED', '2')):
+        raise ValueError('publication lag budget exhausted')
+    items = github.api(f"actions/runs/{run['id']}/artifacts?name=release-candidate")['artifacts']
+    if len(items) != 1 or items[0]['expired']:
+        raise ValueError('missing accepted candidate')
+    item = items[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        github.download(run['id'], 'release-candidate', directory, {run['id']: items})
+        accepted = publication.verify_candidate(directory, attempt['tree'], source)
+        inputs = int(json.loads((directory / 'candidate.json').read_bytes())['inputs'])
+        pool = github.api(f'actions/runs/{inputs}/artifacts?name=acceptance-inputs')['artifacts']
+        if len(pool) != 1 or pool[0]['expired'] or pool[0]['workflow_run']['head_sha'] != source:
+            raise ValueError('sealed repository missing or belongs to another preparation')
+        parent = state['snapshot'] or state['published']
+        if set(accepted['arches']) != {'x86_64', 'aarch64'} or accepted['published']['commit'] != parent['commit']:
+            raise ValueError('candidate baseline or architectures differ')
+        return {'candidate': dict(run=run['id'], id=item['id'], digest=item['digest'], source=source,
+                                  inputs=inputs, pool=pool[0]['digest'], state=repository.digest(directory / 'state.json'))}
+
+
+def prepare(state, pull):
+    number = str(pull['number'])
+    base, head = state['commit'], pull['head']['sha']
+    ready = state['ready'].get(number)
+    if ready and ready['head'] == head:
+        try:
+            if ready['candidate']:
+                integration.check_artifact(ready['candidate'])
+            return
+        except ValueError:
+            del state['ready'][number]
+            del state['attempts'][number]
+    # GitHub maintains a test merge for open PRs. Freeze it on a dedicated
+    # branch so all the existing wave jobs run on the same SHA.
+    ref = f'ci/prepare/{number}/{base}/{head}'
+    attempt = state['attempts'].get(number, {})
+    if attempt.get('ref') != ref:
+        # Give the PR build a chance to finish before looking for its locks.
+        statuses = github.api(f'commits/{head}/status')['statuses']
+        if any(s['context'] == 'RPM transaction' and s['state'] == 'pending' for s in statuses):
+            return
+        git('fetch', '--no-tags', 'origin', f'refs/pull/{number}/merge')
+        source = git('rev-parse', 'FETCH_HEAD')
+        if git('show', '-s', '--format=%P', source) != f'{base} {head}':
+            raise ValueError('GitHub has not refreshed the test merge yet')
+        check_overlap(Path.cwd(), base, head)
+        tree = git('merge-tree', '--write-tree', base, head)
+        if tree != git('rev-parse', source + '^{tree}'):
+            raise ValueError('unexpected test merge tree')
+        target = 'refs/heads/' + ref
+        if git('ls-remote', 'origin', target).split() != [source, target]:
+            git('push', f'--force-with-lease={target}:', 'origin', f'{source}:{target}')
+        attempt = dict(ref=ref, source=source, tree=tree, count=0, sent=0)
+        state['attempts'][number] = attempt
+    elif attempt.get('run') and (result := evidence(attempt, state)):
+        state['ready'][number] = dict(head=head, base=base, tree=attempt['tree'],
+                                      parent=state['generation'], **result)
+        return
+    if time.time() - attempt['sent'] < 3600:
+        return
+    if attempt['count'] >= 2:
+        raise ValueError('preparation retry limit reached')
+    dispatched = github.api('actions/workflows/ci.yml/dispatches', {
+        'ref': ref, 'inputs': {'phase': 'start', 'pr_number': number}})
+    attempt.update(run=dispatched['workflow_run_id'], sent=int(time.time()), count=attempt['count'] + 1)
+
+
+def published_parent(state, url):
+    # A lagging or unreachable publisher is not on the admission path.
+    snapshot = state['snapshot']
+    if not snapshot:
+        return state
+    raw = repository.read_remote(url + '/build-state.json', lambda f: f.read())
+    manifest = json.loads(raw)
+    if (manifest.get('commit') != snapshot['commit'] or manifest.get('candidate_commit') != snapshot['source']
+            or not manifest.get('signature')):
+        return state
+    pin = integration.published(url)
+    if pin['manifest'] != integration.digest(raw):
+        raise ValueError('publication changed while verifying the parent')
+    return dict(state, published=pin, snapshot=None, lag=0)
+
+
+def reconcile():
+    record = integration.read()
+    main = git('rev-parse', 'origin/main')
+    if not record['version']:
+        pin = json.loads(os.environ['INTEGRATION_PIN'])
+        record = integration.save(record, integration.seed(pin, integration.published(os.environ['ROLLING_URL']), main))
+    previous = record['state']['attempts']
+    state = integration.confirm(record['state'], main, merged)
+    if state != record['state']:
+        record = integration.save(record, state)
+    state = copy.deepcopy(record['state'])
+    if state['snapshot'] and (os.getenv('GITHUB_EVENT_NAME') == 'schedule'
+                              or os.getenv('COMPLETED_WORKFLOW') == 'Release'):
+        try:
+            state = published_parent(state, os.environ['ROLLING_URL'])
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            print(f'::warning::Keeping sealed snapshot: {error}')
+    pulls: list[dict] = []
+    while True:
+        page = github.api(f'pulls?state=open&base=main&per_page=100&page={len(pulls) // 100 + 1}')
+        pulls.extend(page)
+        if len(page) < 100:
+            break
+    for number in set(state['attempts']) - {str(p['number']) for p in pulls}:
+        state['attempts'].pop(number)
+        state['ready'].pop(number, None)
+    for pull in pulls:
+        if pull['draft'] or (pull['head']['repo'] or {}).get('full_name') != os.environ['GITHUB_REPOSITORY']:
+            continue
+        try:
+            prepare(state, pull)
+        except (ValueError, subprocess.CalledProcessError) as error:
+            print(f"::warning::PR #{pull['number']} cannot be prepared: {error}")
+    if main != github.api('git/ref/heads/main')['object']['sha']:
+        return
+    if state != record['state']:
+        integration.save(record, state)
+    for number, old in previous.items():
+        if old['ref'] != state['attempts'].get(number, {}).get('ref'):
+            # Only delete our original scratch SHA, even if someone moved the ref.
+            ref = 'refs/heads/' + old['ref']
+            git('push', f"--force-with-lease={ref}:{old['source']}", 'origin', ':' + ref)
+
+
+if __name__ == '__main__':
+    reconcile()

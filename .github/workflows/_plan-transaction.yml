@@ -30,6 +30,8 @@ jobs:
   plan:
     name: Resolve dependency closure
     runs-on: ubuntu-26.04
+    env:
+      INTEGRATION_URL: ${{ vars.INTEGRATION_URL }}
     outputs:
       empty: ${{ steps.selection.outputs.empty }}
       wave: ${{ steps.plan.outputs.wave }}
