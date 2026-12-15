@@ -216,6 +216,15 @@ does not independently authenticate PR outputs or authorize release. Keep
 the test off for forks and restrict integration branch writes to trusted
 maintainers.
 
+### Hosted replay evidence
+
+At commit `1a95f27`, the [x86_64 run](https://github.com/rsturla/eternal-os/actions/runs/49533003718)
+and [aarch64 run](https://github.com/rsturla/eternal-os/actions/runs/49533008167)
+each fetched 15 objects. Both repeated claims returned HTTP 409 and both
+installed tests reproduced the original receipt byte for byte. The reported
+transfer counts cover the acceptance batch only. The native test tool
+mirror still travels separately as a GitHub artifact.
+
 ## Transaction recovery in local tests
 
 The [journal](src/transactions/journal.ts) is under test in the Workers
@@ -303,3 +312,9 @@ pending or unavailable reads up to seven times in total. A new attempt
 fences late responses. Dispatch with `assignment=inspect` to read the
 saved result. This verifies the fixture claim only. It provides no RPM
 evidence and cannot advance a real build.
+
+At commit `c6fe87c`, two calls in the [launch job](https://github.com/rsturla/eternal-os/actions/runs/49534463279)
+returned the same [child run](https://github.com/rsturla/eternal-os/actions/runs/49534492270).
+The [inspection job](https://github.com/rsturla/eternal-os/actions/runs/49534555741)
+read the verified result twice after two alarm checks. The local tests
+simulate lost dispatch responses, eviction and lease expiry.
