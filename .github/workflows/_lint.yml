@@ -14,18 +14,33 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup rpmx
-        uses: ./.github/actions/setup-rpmx
+      - name: Identify the Python environment
+        id: python
+        run: echo "version=$(python3 -VV | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      - name: pre-commit
+      - name: Restore static checks
+        id: tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/pre-commit
+            ~/.cache/pre-commit
+          key: lint-ubuntu-26.04-${{ runner.arch }}-${{ steps.python.outputs.version }}-${{ hashFiles('.github/workflows/_lint.yml', '.pre-commit-config.yaml') }}
+
+      - name: Install static checks
+        if: steps.tools.outputs.cache-hit != 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/pre-commit"
-          "$RUNNER_TEMP/pre-commit/bin/pip" install pre-commit mypy==2.4.1 types-PyYAML==6.0.12.20261206
-          "$RUNNER_TEMP/pre-commit/bin/pre-commit" run \
-            --all-files --show-diff-on-failure
+          "$RUNNER_TEMP/pre-commit/bin/pip" install pre-commit==4.7.0 mypy==2.4.1 types-PyYAML==6.0.12.20261206
+
+      - name: pre-commit
+        run: "$RUNNER_TEMP/pre-commit/bin/pre-commit run --all-files --show-diff-on-failure"
 
       - name: Type check the build application
         run: "$RUNNER_TEMP/pre-commit/bin/mypy"
+
+      - name: Setup rpmx
+        uses: ./.github/actions/setup-rpmx
 
       - name: Run unit tests and lint recipes
         run: ./scripts/lint-all.sh
