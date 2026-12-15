@@ -86,9 +86,13 @@ outputs:
     - libselinux
     - libxcrypt
   tests:
-  - name: modules
+  - name: permit-module
+    packages: [bash-binsh, coreutils]
     script: |
       test -f /usr/lib/security/pam_permit.so || test -f /usr/lib64/security/pam_permit.so
+  - name: unix-helper
+    packages: [bash-binsh, coreutils]
+    script: |
       test -x /usr/libexec/pam/unix_chkpwd
 - name: pam-libs
   files:
@@ -100,11 +104,18 @@ outputs:
     - /usr/lib*/libpamc.so.*
     - /usr/share/licenses/pam-libs/**
   tests:
-  - name: load
-    packages:
-      - python3
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libpam.so.[0-9]*", "libpam_misc.so.[0-9]*", "libpamc.so.[0-9]*"]
+  - name: load-library
+    packages: [bash-binsh, python3]
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libpam.so.0")'
+      python3 -I - <<'PY'
+      import ctypes
+      ctypes.CDLL("libpam.so.0")
+      PY
 - name: pam-devel
   files:
     license:
@@ -118,18 +129,24 @@ outputs:
     run:
     - pam-libs = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc
-      - glibc-devel
-      - pkgconf
+  - name: handle-items
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, pam]
+    files: tests
     script: |
-      cat > /tmp/test.c <<'EOF'
-      #include <security/pam_appl.h>
-      int main(void) { return pam_strerror(0, PAM_SUCCESS) == 0; }
-      EOF
-      gcc /tmp/test.c $(pkg-config --cflags --libs pam) -o /tmp/test
-      /tmp/test
+      gcc -Wall -Wextra -Werror "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs pam) -o probe
+      ./probe
+  - name: permit-stack
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pam]
+    files: tests
+    script: |
+      gcc -Wall -Wextra -Werror "$TEST_FILES/authentication.c" -lpam -o authentication
+      ./authentication "$TEST_FILES/pam.d" permit
+  - name: deny-stack
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pam]
+    files: tests
+    script: |
+      gcc -Wall -Wextra -Werror "$TEST_FILES/authentication.c" -lpam -o authentication
+      ./authentication "$TEST_FILES/pam.d" deny
 tests:
 - name: hardening
   pipeline:
@@ -138,30 +155,3 @@ tests:
       paths:
       - /usr/lib64/libpam.so.0.85.1
       - /usr/lib/libpam.so.0.85.1
-- name: authenticate-with-permit-module
-  packages:
-    - gcc
-    - glibc-devel
-  script: |
-    mkdir -p /tmp/pam.d
-    printf 'auth required pam_permit.so\naccount required pam_permit.so\n' > /tmp/pam.d/eternal-test
-    cat > /tmp/pam-test.c <<'EOF'
-    #include <security/pam_appl.h>
-    static int converse(int n, const struct pam_message **m,
-                        struct pam_response **r, void *data) {
-        (void)n; (void)m; (void)r; (void)data;
-        return PAM_CONV_ERR;
-    }
-    int main(void) {
-        pam_handle_t *handle = 0;
-        struct pam_conv conv = { converse, 0 };
-        int status = pam_start_confdir("eternal-test", "root", &conv, "/tmp/pam.d", &handle);
-        if (status != PAM_SUCCESS) return 1;
-        status = pam_authenticate(handle, 0);
-        if (status == PAM_SUCCESS) status = pam_acct_mgmt(handle, 0);
-        int end = pam_end(handle, status);
-        return status != PAM_SUCCESS || end != PAM_SUCCESS;
-    }
-    EOF
-    gcc /tmp/pam-test.c -lpam -o /tmp/pam-test
-    /tmp/pam-test
