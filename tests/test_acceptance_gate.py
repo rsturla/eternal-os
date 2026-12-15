@@ -48,7 +48,7 @@ import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
 if args[0] == 'plan':
-    print(json.dumps({'plan': {'cells': [{'tests': [{}]}]}}))
+    print(json.dumps({'plan': {'cells': [{'id':'', 'tests': [{'name':'smoke'}]}]}}))
 else:
     # Omitting the explicit profile would inherit the recipe's bootstrap policy.
     assert '--test-profile' in args, 'runtime profile must override build exclusions'
@@ -56,8 +56,9 @@ else:
     assert selected == Path(os.environ['EXPECTED_PROFILE']).resolve(), selected
     assert selected.is_file(), selected
     Path(args[args.index('--junit') + 1]).write_text('<testsuite/>')
-    print(json.dumps({'document':'rpmx-run-report', 'version':1, 'outcome':'passed',
-                      'acceptance':'completed', 'tests':[{'status':'passed'}]}))
+    print(json.dumps({'document':'rpmx-run-report', 'version':1, 'operation':'accept', 'outcome':'passed',
+                      'acceptance':'completed', 'tests':[{'status':'passed', 'cell_id':'', 'name':'smoke',
+                                                         'target_arch':'x86_64', 'execution_arch':'x86_64'}]}))
 ''')
             rpmx.chmod(0o755)
             for profile in (None, private):
@@ -81,12 +82,17 @@ import json, os, sys
 args = sys.argv[1:]
 if args[0] == 'plan':
     tests = [{'optional': True}] if os.environ['ONLY_OPTIONAL'] == '1' else [{}, {'optional': True}]
-    print(json.dumps({'plan': {'cells': [{'tests': tests}]}}))
+    for index, test in enumerate(tests):
+        test['name'] = str(index)
+    print(json.dumps({'plan': {'cells': [{'id':'', 'tests': tests}]}}))
 else:
     assert os.environ['ONLY_OPTIONAL'] != '1', 'unselected optional cases must not run'
     assert ('--include-optional-tests' in args) == (os.environ['INCLUDE_OPTIONAL'] == '1')
-    print(json.dumps({'document': 'rpmx-run-report', 'version': 1, 'outcome': 'passed',
-                      'acceptance': 'completed', 'tests': json.loads(os.environ['CASES'])}))
+    cases = json.loads(os.environ['CASES'])
+    for index, case in enumerate(cases):
+        case.update(name=str(index), cell_id='', target_arch='x86_64', execution_arch='x86_64')
+    print(json.dumps({'document': 'rpmx-run-report', 'version': 1, 'operation':'accept', 'outcome': 'passed',
+                      'acceptance': 'completed', 'tests': cases}))
 ''')
             rpmx.chmod(0o755)
             cases = [
@@ -120,7 +126,8 @@ import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
 if args[0] == 'plan':
-    print(json.dumps({'plan': {'cells': [{'tests': [{}, {}]}]}}))
+    print(json.dumps({'plan': {'cells': [{'id':'py=3', 'tests': [
+        {'name':'smoke', 'output':output} for output in ('lib', 'app')]}]}}))
 else:
     assert '--install-dir' in args and '--test-profile' in args
     assert '--root-lock' not in args
@@ -129,14 +136,20 @@ else:
     print(os.environ['REPORT'])
 ''')
             rpmx.chmod(0o755)
+            first, second = [dict(status="passed", name="smoke", output=output, cell_id="py=3",
+                                  target_arch="x86_64", execution_arch="x86_64") for output in ("lib", "app")]
             base = {"document": "rpmx-run-report", "version": 1, "outcome": "passed",
-                    "acceptance": "completed", "tests": [{"status": "passed"}, {"status": "passed"}]}
+                    "operation": "accept", "acceptance": "completed", "tests": [second, first]}
             cases = [("complete", base, True),
-                     ("missing case", dict(base, tests=[{"status": "passed"}]), False),
-                     ("skipped", dict(base, tests=[{"status": "passed"}, {"status": "skipped"}]), False),
-                     ("not run", dict(base, tests=[{"status": "passed"}, {"status": "not-run"}]), False),
+                     ("missing case", dict(base, tests=[first]), False),
+                     ("duplicate", dict(base, tests=[first, first]), False),
+                     ("wrong operation", dict(base, operation="build"), False),
+                     ("invalid version", dict(base, version=True), False),
                      ("running", dict(base, acceptance="running"), False),
                      ("incomplete", dict(base, outcome="incomplete"), False)]
+            for key, value in [("cell_id", "py=2"), ("name", "other"), ("status", "skipped"),
+                               ("status", "not-run"), ("target_arch", "aarch64"), ("execution_arch", "aarch64")]:
+                cases.append((key, dict(base, tests=[first, dict(second, **{key: value})]), False))
             for name, report, expected in cases:
                 with self.subTest(name=name):
                     output = root / "reports"

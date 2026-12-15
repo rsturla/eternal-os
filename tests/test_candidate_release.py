@@ -9,15 +9,16 @@ import sys
 import unittest
 
 if __package__:
-    from .transaction_fixture import checkpoint
+    from .transaction_fixture import ACCEPTANCE_PLAN, acceptance_report, checkpoint
 else:
-    from transaction_fixture import checkpoint
+    from transaction_fixture import ACCEPTANCE_PLAN, acceptance_report, checkpoint
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
+    from eternal_build.evidence import acceptance
     from eternal_build.services import publication as EXPORT
     from eternal_build.services import artifacts as ARTIFACTS
 SHA = 'a' * 40
@@ -37,7 +38,7 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
         'schema': 2, 'package': 'probe', 'recipe_hash': 'recipe', 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
         'sources': [{'file': srpm.name, 'sha256': ARTIFACTS.digest(srpm)}],
         'targets': dict.fromkeys(ARCHES, {'consumed': ['tool']}), 'test_profile': ARTIFACTS.digest(profile),
-        'has_tests': dict.fromkeys(ARCHES, True),
+        'acceptance_plans': dict.fromkeys(ARCHES, acceptance.selection(ACCEPTANCE_PLAN)),
     })
     identity = (subprocess.check_output(['rpm', '-qp', '--qf', '%{NAME}\n%{EPOCHNUM}\n%{VERSION}\n%{RELEASE}', str(binary)], text=True).splitlines()
                 if binary else ['probe', '0', '1', '1'])
@@ -47,7 +48,12 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
         accepted.mkdir(parents=True)
         rpm = accepted / (binary.name if binary else f'probe-1-1.{arch}.rpm')
         rpm.write_bytes(binary.read_bytes() if binary else arch.encode())
+        evidence = accepted / 'acceptance'
+        evidence.mkdir()
+        ARTIFACTS.write_json(evidence / 'plan.json', {'plan': ACCEPTANCE_PLAN})
+        ARTIFACTS.write_json(evidence / 'results.json', acceptance_report(arch))
         ARTIFACTS.write_json(accepted / 'source-manifest.json', {
+            'acceptance_evidence': acceptance.receipt(evidence, acceptance.selection(ACCEPTANCE_PLAN), arch),
             'schema': 1, 'package': 'probe', 'arch': arch, 'source_manifest': ARTIFACTS.digest(bundle / 'manifest.json'),
             'consumed': ['tool'], 'binaries': {rpm.name: ARTIFACTS.digest(rpm)}, 'acceptance': 'passed', 'acceptance_repository': arch,
         })
@@ -84,6 +90,29 @@ class AcceptedCandidate(unittest.TestCase):
     def test_exact_accepted_candidate_passes(self):
         state = EXPORT.verify_candidate(self.candidate, TREE, SHA)
         self.assertEqual(state['pending'], [])
+
+    def test_export_rechecks_raw_case_coverage_and_definitions(self):
+        evidence = self.root / 'pool/accepted-probe-x86_64/probe/x86_64/acceptance'
+        report = acceptance_report('x86_64')
+        report['tests'][0]['name'] = 'other'
+        ARTIFACTS.write_json(evidence / 'results.json', report)
+        args = argparse.Namespace(state=self.root / 'state.json', artifacts=self.root / 'pool',
+                                  output=self.root / 'export')
+        with self.assertRaisesRegex(ValueError, 'expected acceptance cases'):
+            EXPORT.stage(args)
+        plan = {'cells': [{'id': '', 'tests': [{'name': 'smoke', 'argv': ['true']}]}]}
+        ARTIFACTS.write_json(evidence / 'plan.json', {'plan': plan})
+        with self.assertRaisesRegex(ValueError, 'definitions differ'):
+            EXPORT.stage(args)
+
+    def test_repacked_candidate_cannot_drop_or_swap_native_cases(self):
+        path = self.candidate / 'packages/probe/aarch64/source-manifest.json'
+        self.rewrite(path, lambda data: data['acceptance_evidence']['tests'][0].update(execution_arch='x86_64'))
+        with self.assertRaisesRegex(ValueError, 'did not pass natively'):
+            EXPORT.verify_candidate(self.candidate, TREE)
+        self.rewrite(path, lambda data: data.pop('acceptance_evidence'))
+        with self.assertRaisesRegex(ValueError, 'invalid acceptance evidence'):
+            EXPORT.verify_candidate(self.candidate, TREE)
 
     def test_legacy_transaction_cannot_be_staged_or_promoted(self):
         path = self.candidate / 'state.json'

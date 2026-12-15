@@ -24,6 +24,9 @@ class BuildAcceptance(unittest.TestCase):
         (self.root / "profiles/eternal.profile.yaml").write_text(yaml.safe_dump({"repositories": [{"id": "eternal", "baseurl": "https://example.invalid"}]}))
         for name in ("build-all.sh", "build-python.py", "accept-rpms.py"):
             shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
+        verifier = Path('scripts/eternal_build/evidence/acceptance.py')
+        (self.root / verifier).parent.mkdir(parents=True)
+        shutil.copy2(ROOT / verifier, self.root / verifier)
         for name in ("demo", "openssf-compiler-options", "python-3.15", "python-tool", "python-demo"):
             recipe = self.root / "packages" / name / "package.yaml"
             recipe.parent.mkdir(parents=True)
@@ -39,8 +42,8 @@ def value(flag):
 name = Path(args[1]).parent.name if args[0] in ('plan', 'build', 'test') else None
 if args[0] == 'plan':
     output = {'python-tool':'python-3.15-tool', 'python-demo':'python-3.15-demo'}.get(name, name)
-    cell = {'packages':['python-3.15'] if name == 'python-demo' else [], 'sysroot':[],
-            'pipeline':[], 'build_tests':[], 'tests':[{'packages':['python-3.15-tool'] if name == 'python-demo' else []}],
+    cell = {'id':'', 'packages':['python-3.15'] if name == 'python-demo' else [], 'sysroot':[],
+            'pipeline':[], 'build_tests':[], 'tests':[{'name':'smoke', 'packages':['python-3.15-tool'] if name == 'python-demo' else []}],
             'outputs':[{'name':output, 'requires':['python-3.15'] if name == 'python-tool' else [], 'provides':[]}]}
     print(json.dumps({'plan':{'cells':[cell]}}))
     sys.exit(0)
@@ -68,8 +71,10 @@ elif args[0] == 'test':
     evidence.mkdir(parents=True)
     (evidence / 'consumer.log').write_text('acceptance evidence')
     Path(value('--junit')).write_text('<testsuite/>')
-    cases = [] if os.environ.get('MISSING_ACCEPT') == name else [{'status':'not-run' if os.environ.get('SKIP_ACCEPT') == name else 'passed'}]
-    print(json.dumps({'document':'rpmx-run-report', 'version':1, 'outcome':'passed',
+    cases = [] if os.environ.get('MISSING_ACCEPT') == name else [
+        {'name':'smoke', 'cell_id':'', 'target_arch':value('--arch'), 'execution_arch':value('--arch'),
+         'status':'not-run' if os.environ.get('SKIP_ACCEPT') == name else 'passed'}]
+    print(json.dumps({'document':'rpmx-run-report', 'version':1, 'operation':'accept', 'outcome':'passed',
                       'acceptance':'completed', 'tests':cases}))
 elif args[0] == 'repo':
     metadata = Path(value('--output')) / 'repodata'
