@@ -84,12 +84,28 @@ class WaveTransport(unittest.TestCase):
         ACTIONS.save(transaction, context)
         return transaction
 
+    def test_summary_carries_prior_runs_and_rebuild_decisions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state, context = ACTIONS.read(self.snapshot(root))
+            state['reused_from'] = dict(commit=SHA, tree='tree', packages=['a'])
+            state['closure_history'] = {'key': dict(wave=3, packages={'b': {'reasons': ['provider a changed']}})}
+            state['reasons']['c'] = ['missing <symbol> from b']
+            summary = root / 'summary'
+            with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), GITHUB_REPOSITORY='owner/repo',
+                            GITHUB_SERVER_URL='https://example.org'):
+                ACTIONS.transaction_summary(state, context)
+            for text in ('Reused: a', 'provider a changed', 'Build · c: missing &lt;symbol&gt; from b',
+                         'actions/runs/9)', 'actions/runs/10)', 'actions/runs/13)'):
+                self.assertIn(text, summary.read_text())
+
     def test_initialisation_keeps_pr_identity_in_transport_context(self):
         with tempfile.TemporaryDirectory() as temporary:
             transaction = self.snapshot(Path(temporary))
-            with patch.dict(os.environ, GITHUB_RUN_ID='9'), patch.object(ACTIONS, 'status'), patch.object(ACTIONS, 'describe'):
+            with patch.dict(os.environ, GITHUB_RUN_ID='9'), patch.object(ACTIONS, 'status') as status, patch.object(ACTIONS, 'describe'):
                 ACTIONS.initialise(argparse.Namespace(transaction=transaction, ref='topic', pr_number=85))
             state, context = ACTIONS.read(transaction)
+            status.assert_not_called()
             self.assertEqual(context['pr_number'], 85)
             self.assertNotIn('pr_number', state)
 

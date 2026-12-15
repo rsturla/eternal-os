@@ -6,6 +6,7 @@ and reports the transaction status on its source commit.
 """
 
 import hashlib
+import html
 import io
 import json
 import os
@@ -104,7 +105,7 @@ def source_cache(args):
 
 
 def preflight(args):
-    """Finish an empty selection without downloading a checkpoint or build tools."""
+    """Detect an empty selection without downloading a checkpoint or build tools."""
     from eternal_build.evidence import generation, provenance
     from eternal_build.services import refresh
 
@@ -136,8 +137,8 @@ def preflight(args):
         if not manifest.get('commit'):
             return
         subprocess.run(['git', 'merge-base', '--is-ancestor', manifest['commit'], args.base], check=True)
-    status(head, 'success', 'No RPM changes')
     outputs({'empty': True})
+    summary('No RPM changes. The rolling baseline and rebuild policy were checked.')
 
 
 def initialise(args):
@@ -148,7 +149,6 @@ def initialise(args):
     if previous:
         context['runs'] = json.loads(previous.read_text())['runs']
     save(args.transaction, context)
-    status(state['commit'], 'pending', 'Building the RPM dependency closure')
     describe(args)
 
 
@@ -357,11 +357,47 @@ def import_pr(args):
     print(f'Reviewed branch: {branch}\nStart: gh workflow run ci.yml --ref {branch} -f pr_number={args.number}')
 
 
-def describe(args):
+def summary(text):
+    if path := os.getenv('GITHUB_STEP_SUMMARY'):
+        with open(path, 'a') as stream:
+            print(text, file=stream)
+
+
+def transaction_summary(state, context):
+    """Each run carries the history, so the status link is enough to find the work."""
+    if not os.getenv('GITHUB_STEP_SUMMARY'):
+        return
+    runs = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs'
+    links = [f'[Plan]({runs}/{int(context["root_run"])})']
+    for wave, run in sorted(context['runs'].items(), key=lambda item: int(item[0])):
+        links.append(f'[Wave {int(wave)}]({runs}/{int(run)})')
+    reused = state.get('reused_from', {}).get('packages', [])
+    rows = ['Requested: ' + ', '.join(state['requested']), 'Reused: ' + (', '.join(reused) or 'none')]
+    if reused:
+        rows.append('Restored from ' + state['reused_from']['commit'])
+    for step in sorted(state.get('closure_history', {}).values(), key=lambda item: item['wave']):
+        if step['wave'] < state['wave']:
+            for name, plan in step['packages'].items():
+                rows.append(f"Wave {step['wave']} · {name}: " + ', '.join(plan.get('reasons', [])))
+    for name, reasons in sorted(state['reasons'].items()):
+        action = 'Build' if name in state['pending'] else 'Waiting'
+        rows.append(f"{action} · {name}: " + ', '.join(reasons))
+    if not state['pending'] and state['builds']:
+        rows.append('Acceptance: ' + ', '.join(sorted(state['builds'])))
+    details = html.escape('\n'.join(rows))
+    if len(details) > 60000:
+        details = details[:60000] + '\nSee state.json in the transaction checkpoint for the complete plan.'
+    summary(f"### RPM transaction · wave {state['wave']}\n\n" + ' · '.join(links)
+            + f'\n\n<pre>{details}</pre>\n')
+
+
+def describe(args, *, summarize=True):
     state, context = read(args.transaction)
     checkout = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     if checkout != state['commit'] or context['source_sha'] != state['commit']:
         raise ValueError('worker checkout differs from the transaction source commit')
+    if summarize:
+        transaction_summary(state, context)
     packages = sorted(state['builds'])
     matrix = [{'packages': packages[start:start + 4], 'batch': start // 4, 'arch': arch,
                'runner': 'ubuntu-26.04-arm' if arch == 'aarch64' else 'ubuntu-26.04'}
@@ -386,7 +422,7 @@ def record(args):
     # advance has succeeded; its preceding generation was built in this run.
     context['runs'][str(state['wave'] - 1)] = int(os.environ['GITHUB_RUN_ID'])
     save(args.transaction, context)
-    describe(args)
+    describe(args, summarize=False)
 
 
 def status(sha, result, description, url=None):
@@ -452,4 +488,5 @@ def dispatch(args):
         raise ValueError('GitHub did not return the dispatched workflow run')
     status(state['commit'], 'pending', f'RPM {"build" if state["pending"] else "acceptance"} wave {state["wave"]}',
            url=response['html_url'])
+    summary(f"[Open {phase} wave {state['wave']}]({response['html_url']})")
     print(response['html_url'])
