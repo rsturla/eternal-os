@@ -64,6 +64,11 @@ outputs:
     files:
       include: [/usr/lib*/lib*.so.*, /usr/share/licenses/xxhash-libs/**]
       license: [/usr/share/licenses/xxhash-libs/**]
+    tests:
+      - name: soname
+        packages: [patchelf]
+        script: |
+          test "$(patchelf --print-soname /usr/lib64/libxxhash.so.0)" = libxxhash.so.0
 
   - name: xxhash-devel
     files:

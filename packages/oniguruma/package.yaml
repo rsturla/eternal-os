@@ -29,7 +29,7 @@ build:
   pipeline:
     - uses: autotools/configure
       with:
-        args: [--enable-posix-api, --disable-static]
+        args: [--enable-posix-api, --enable-static]
     - uses: make/build
     - uses: make/install
     - runs: |
@@ -37,7 +37,7 @@ build:
     - uses: license/copy
       with:
         files: [COPYING]
-        outputs: [oniguruma, oniguruma-devel]
+        outputs: [oniguruma, oniguruma-devel, oniguruma-static]
     - uses: strip
   tests:
     - name: upstream
@@ -50,9 +50,9 @@ outputs:
       license: [/usr/share/licenses/oniguruma/**]
     tests:
       - name: soname
-        packages: [bash-binsh, coreutils]
+        packages: [patchelf]
         script: |
-          test -e /usr/lib64/libonig.so.5
+          test "$(patchelf --print-soname /usr/lib64/libonig.so.5)" = libonig.so.5
 
   - name: oniguruma-devel
     files:
@@ -78,3 +78,21 @@ outputs:
           EOF
           gcc test.c $(pkg-config --cflags --libs oniguruma) -o test
           ./test
+
+  - name: oniguruma-static
+    files:
+      include: ["@static", /usr/share/licenses/oniguruma-static/**]
+      license: [/usr/share/licenses/oniguruma-static/**]
+    dependencies:
+      run:
+        - oniguruma-devel = ${package.version}-${package.release}
+    tests:
+      - name: static-link
+        packages: [gcc]
+        script: |
+          cat > static.c <<'EOF'
+          #include <oniguruma.h>
+          int main(void) { return !onig_version(); }
+          EOF
+          gcc static.c /usr/lib64/libonig.a -o static-test
+          ./static-test
