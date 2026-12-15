@@ -71,6 +71,14 @@ jobs:
           fi
           ./scripts/eternal-build github freshness "${args[@]}"
 
+      - name: Preview changed recipes
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || 'origin/main' }}
+        run: |
+          packages=$(./scripts/affected.sh --base "$BASE" --json)
+          echo "Changed recipes" >> "$GITHUB_STEP_SUMMARY"
+          echo "    $packages" >> "$GITHUB_STEP_SUMMARY"
+
   commits:
     needs: freshness
     if: github.event_name != 'workflow_dispatch' || inputs.phase == 'start'
