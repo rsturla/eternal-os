@@ -15,12 +15,14 @@ package:
     product: patchelf
 
 sources:
-  - name: patchelf-0.18.0.tar.gz
-    kind: archive
-    digest: "sha512:ff08b24212d90a2d6e5987b181fffaa365efbfe2d4191462dd9d0f6655d78a719df1db0add192764677712e5a37a0efeaafdbaa904021c0d63cf5abfa37ab685"
+  # Upstream tag 0.18.0
+  - name: patchelf-0.18.0
+    kind: git
+    digest: sha512:6910cf71fea81c7e590bca6594ea0bf288293a0ca8c8c39669339beb8170eb778983e6b6f6295b7f6bfc1165d4e7715b79b26703693044ccabc1c7c69d73f807
     locators:
-      - kind: https
-        url: https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0.tar.gz
+      - kind: git
+        url: https://github.com/NixOS/patchelf.git
+        commit: 99c24238981b7b1084313aca8f5c493bb46f302c
     extract:
       format: tar.gz
       strip-components: 1
@@ -28,8 +30,9 @@ sources:
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc-c++, make, bash, coreutils]
+  packages: [gcc-c++, make, bash, coreutils, autoconf, automake, libtool]
   pipeline:
+    - runs: autoreconf -fi
     - uses: autotools/configure
     - uses: make/build
     - uses: make/install
