@@ -27,7 +27,7 @@ sources:
     digest: "sha512:3aea9ebd835b353e0c73356f0e4543ba4c3ad448e4f50a386c35cfaac81cbf45425b1a6c7552ed5673580acf2b58f8af2792f5b3019ffe478edd77c7ebf444dc"
     locators:
       - kind: https
-        url: https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz
+        url: https://cdn.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz
     extract:
       format: tar.xz
       strip-components: 1
@@ -93,15 +93,67 @@ outputs:
         - libuuid = ${package.version}-${package.release}
         - pam
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, grep]
+      - name: mount-version
+        packages: [bash-binsh]
         script: |
-          mount --version
-          lsblk --version
-          blkid --version
-          findmnt --version
-          flock --version
-          uuidgen | grep -E '^[0-9a-f-]{36}$'
+          version=$(mount --version 2>&1)
+          [[ $version == *"${package.version}"* ]]
+      - name: lsblk-version
+        packages: [bash-binsh]
+        script: |
+          version=$(lsblk --version 2>&1)
+          [[ $version == *"${package.version}"* ]]
+      - name: blkid-version
+        packages: [bash-binsh]
+        script: |
+          version=$(blkid --version 2>&1)
+          [[ $version == *"${package.version}"* ]]
+      - name: findmnt-version
+        packages: [bash-binsh]
+        script: |
+          version=$(findmnt --version 2>&1)
+          [[ $version == *"${package.version}"* ]]
+      - name: flock-version
+        packages: [bash-binsh]
+        script: |
+          version=$(flock --version 2>&1)
+          [[ $version == *"${package.version}"* ]]
+      - name: random-uuid
+        packages: [bash-binsh, coreutils]
+        script: |
+          export LC_ALL=C
+          uuid=$(uuidgen --random)
+          [[ $uuid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]
+      - name: hexdump
+        packages: [bash-binsh, coreutils]
+        script: |
+          export LC_ALL=C
+          [[ $(printf 'abc' | hexdump -v -e '1/1 "%02x"') == 616263 ]]
+      - name: fstab-target
+        packages: [bash-binsh, coreutils]
+        script: |
+          export LC_ALL=C
+          printf 'LABEL=fixture /data ext4 defaults 0 2\n' > fstab
+          [[ $(findmnt --fstab --tab-file fstab --noheadings --output TARGET) == /data ]]
+      - name: lock-contention
+        packages: [bash-binsh, coreutils]
+        script: |
+          export LC_ALL=C
+          flock lockfile bash -c 'if flock -n lockfile true; then exit 1; fi'
+          flock -n lockfile true
+      - name: option-parsing
+        packages: [bash-binsh, coreutils]
+        script: |
+          export LC_ALL=C
+          [[ $(getopt -o ab: -- -a -b value) == " -a -b 'value' --" ]]
+      - name: partition-image
+        packages: [bash-binsh, coreutils]
+        script: |
+          export LC_ALL=C
+          truncate -s 16M disk.img
+          printf 'label: dos\n,8M,L\n' | sfdisk disk.img
+          sfdisk --dump disk.img > partitions
+          [[ $(cat partitions) == *'type=83'* ]]
 
   - name: libblkid
     summary: Block device identification library
@@ -112,13 +164,16 @@ outputs:
       license:
         - /usr/share/licenses/libblkid/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libblkid.so.[0-9]*"]
+      - name: blkid-runtime
+        packages: [bash-binsh, python3]
+        files: tests
         script: |
-          for lib in /usr/lib64/libblkid.so.* /usr/lib/libblkid.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I "$TEST_FILES/blkid-runtime.py"
 
   - name: libfdisk
     summary: Partitioning library
@@ -129,13 +184,16 @@ outputs:
       license:
         - /usr/share/licenses/libfdisk/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libfdisk.so.[0-9]*"]
+      - name: fdisk-runtime
+        packages: [bash-binsh, python3]
+        files: tests
         script: |
-          for lib in /usr/lib64/libfdisk.so.* /usr/lib/libfdisk.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I "$TEST_FILES/fdisk-runtime.py"
 
   - name: libmount
     summary: Block device mounting library
@@ -146,13 +204,16 @@ outputs:
       license:
         - /usr/share/licenses/libmount/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libmount.so.[0-9]*"]
+      - name: mount-runtime
+        packages: [bash-binsh, python3]
+        files: tests
         script: |
-          for lib in /usr/lib64/libmount.so.* /usr/lib/libmount.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I "$TEST_FILES/mount-runtime.py"
 
   - name: libsmartcols
     summary: Table formatting library
@@ -163,13 +224,16 @@ outputs:
       license:
         - /usr/share/licenses/libsmartcols/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libsmartcols.so.[0-9]*"]
+      - name: smartcols-runtime
+        packages: [bash-binsh, python3]
+        files: tests
         script: |
-          for lib in /usr/lib64/libsmartcols.so.* /usr/lib/libsmartcols.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I "$TEST_FILES/smartcols-runtime.py"
 
   - name: libuuid
     summary: Universally unique identifier library
@@ -180,13 +244,16 @@ outputs:
       license:
         - /usr/share/licenses/libuuid/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libuuid.so.[0-9]*"]
+      - name: uuid-runtime
+        packages: [bash-binsh, python3]
+        files: tests
         script: |
-          for lib in /usr/lib64/libuuid.so.* /usr/lib/libuuid.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I "$TEST_FILES/uuid-runtime.py"
 
   - name: util-linux-devel
     summary: Development files for util-linux libraries
@@ -209,6 +276,37 @@ outputs:
         - libmount-devel = ${package.version}-${package.release}
         - libsmartcols-devel = ${package.version}-${package.release}
         - libuuid-devel = ${package.version}-${package.release}
+    tests:
+      - name: uuid
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/libraries-api.c" $(pkg-config --cflags --libs uuid mount blkid fdisk smartcols) -o probe
+          ./probe uuid
+      - name: mount
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/libraries-api.c" $(pkg-config --cflags --libs uuid mount blkid fdisk smartcols) -o probe
+          ./probe mount
+      - name: blkid
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/libraries-api.c" $(pkg-config --cflags --libs uuid mount blkid fdisk smartcols) -o probe
+          ./probe blkid
+      - name: fdisk
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/libraries-api.c" $(pkg-config --cflags --libs uuid mount blkid fdisk smartcols) -o probe
+          ./probe fdisk
+      - name: smartcols
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/libraries-api.c" $(pkg-config --cflags --libs uuid mount blkid fdisk smartcols) -o probe
+          ./probe smartcols
 
   - name: util-linux-doc
     summary: Documentation for util-linux
