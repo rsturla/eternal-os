@@ -101,10 +101,45 @@ outputs:
       provides:
         - /bin/bash
     tests:
-      - name: installed
+      - name: version
         packages: [bash-binsh, grep]
         script: |
-          bash --version | grep -q 'version 5.3.9'
+          bash --version | grep -F 'version ${package.version}'
+      - name: brace-expansion
+        packages: [bash-binsh, coreutils]
+        script: |
+          [[ $(bash --noprofile --norc -c 'printf "%s\n" a{1..3}') == $'a1\na2\na3' ]]
+      - name: indexed-array
+        packages: [bash-binsh, coreutils]
+        script: |
+          a=(one 'two words' three)
+          [[ $${#a[@]} == 3 && $${a[1]} == 'two words' ]]
+      - name: associative-array
+        packages: [bash-binsh, coreutils]
+        script: |
+          declare -A map=([first]=11 [second]=22)
+          [[ $${map[first]} == 11 ]]
+      - name: field-splitting
+        packages: [bash-binsh, coreutils]
+        script: |
+          [[ $(printf 'a:b:c' | { IFS=: read -r a b c || :; printf '%s-%s-%s' "$a" "$b" "$c"; }) == a-b-c ]]
+      - name: process-substitution
+        packages: [bash-binsh, coreutils]
+        script: |
+          [[ $(cat <(printf 'process substitution')) == 'process substitution' ]]
+      - name: pipefail
+        packages: [bash-binsh, coreutils]
+        script: |
+          if bash -euo pipefail -c 'false | true'; then exit 1; fi
+      - name: errexit
+        packages: [bash-binsh, coreutils]
+        script: |
+          if bash -eu -c 'false; echo unreachable'; then exit 1; fi
+      - name: exit-trap
+        packages: [bash-binsh, coreutils]
+        script: |
+          bash -c 'trap "printf trapped > trap.out" EXIT; :'
+          [[ $(cat trap.out) == trapped ]]
 
   - name: bash-binsh
     summary: /bin/sh provided by Bash
@@ -120,12 +155,22 @@ outputs:
       provides:
         - /bin/sh
     tests:
-      - name: installed
-        packages: [grep]
+      - name: shell-link
+        packages: [coreutils]
         script: |
-          test -L /usr/bin/sh
-          test -x /usr/bin/sh
-          sh -c 'echo ok' | grep -q ok
+          [[ -L /usr/bin/sh && -x /usr/bin/sh ]]
+      - name: suffix-removal
+        packages: [coreutils]
+        script: |
+          [[ $(sh -c 'x=abc; printf "%s" "$${x%bc}"') == a ]]
+      - name: and-list
+        packages: [coreutils]
+        script: |
+          sh -ec 'false && echo unreachable; :'
+      - name: exit-on-error
+        packages: [coreutils]
+        script: |
+          if sh -ec 'false; echo unreachable'; then exit 1; fi
 
   - name: bash-doc
     summary: Bash documentation
@@ -150,6 +195,12 @@ outputs:
     dependencies:
       run:
         - bash = ${package.version}-${package.release}
+    tests:
+      - name: custom-builtin
+        packages: [bash-binsh, gcc, glibc-devel]
+        files: tests
+        script: |
+          bash "$TEST_FILES/builtin.sh"
 
   - name: bash-builtins
     summary: Bash loadable builtins
@@ -162,6 +213,12 @@ outputs:
     dependencies:
       run:
         - bash = ${package.version}-${package.release}
+    tests:
+      - name: loadable-path-tools
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          bash "$TEST_FILES/loadable.sh"
 
 tests:
   - name: hardening
