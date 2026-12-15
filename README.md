@@ -13,6 +13,7 @@ pin its full commit and verify the SHA-512 digest of the rpmx archive.
 Document why a release archive is necessary if the Git source cannot build.
 
 - [Check commits and pull request titles](docs/git-workflow.md)
+- [See who plans, builds, verifies and publishes RPMs](docs/build-transactions.md#who-decides-what-runs)
 - [Run a native transaction or recover a release](docs/build-transactions.md)
 - [Bootstrap from RHEL](bootstrap/README.md)
 - [Sign a repository and rotate keys](docs/signing.md)
