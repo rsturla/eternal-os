@@ -23,12 +23,14 @@ package:
 context: files
 
 sources:
-  - name: rpm-6.1.0.tar.gz
-    kind: archive
-    digest: "sha512:988f57c3bcfb4b33e271d00dc4992e0cf0867b775f72864256f02e2996d00456d8aaa15c94428517e29b297e93fb68d173e3f7068dba7653d8eb226857868c09"
+  # Upstream tag rpm-6.1.0-release
+  - name: rpm-6.1.0
+    kind: git
+    digest: sha512:4ee8813627433fb84e6940de6e2f56fedbc5536b94c8d276b1a9bae7185c066f4378a0d6620c40f41ebb50fab5550a18b9134b41c091f9babde79ad76787f289
     locators:
-      - kind: https
-        url: https://github.com/rpm-software-management/rpm/archive/refs/tags/rpm-6.1.0-release.tar.gz
+      - kind: git
+        url: https://github.com/rpm-software-management/rpm.git
+        commit: f832c7e69945248dd5bcfcacfd10c176ee300fa2
     extract:
       format: tar.gz
       strip-components: 1
