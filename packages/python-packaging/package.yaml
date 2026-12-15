@@ -9,12 +9,14 @@ package:
   license: Apache-2.0 OR BSD-2-Clause
   upstream: https://packaging.pypa.io/
 sources:
-- name: packaging-26.3.tar.gz
-  kind: archive
-  digest: sha512:6a649d40efe6e6e9a7aaa1c4be9dc9e5eac40c35c57834407f9e610cda9f7c9c74d42bd2d5d86d3a7637cfa0201ad534997da8697acd7e5261f2fa18be478a95
+# Upstream tag 26.3
+- name: packaging-26.3
+  kind: git
+  digest: sha512:17f3487bb9384e47cdefb4ce1559081885f35e0735ce0e80261933359edf9a9b17c7502c45de54fdd2f6f6c3071a39b52853646f4ebb7f2e74b8a4d9cc87751c
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/7d/fa/3944b40b07da9ce895c0e6303a5ab7d53da063554f534556b134a54d6093/packaging-26.3.tar.gz
+  - kind: git
+    url: https://github.com/pypa/packaging.git
+    commit: 929fd4b1410ac7ef61ef3f45b2f5d7e87711a9b5
   extract:
     format: tar.gz
     strip-components: 1
