@@ -9,12 +9,14 @@ package:
   license: MIT
   upstream: https://hatch.pypa.io/
 sources:
-- name: hatchling-1.33.0.tar.gz
-  kind: archive
-  digest: sha512:e5bf8b63b80cb49776571a5e3a5161017035dfbc66dac4cc8c4a6b5854ca76aeca84536318dc76484b1e625e048ffaa4f4d3f17c6157c79bf56ef515b971a116
+# Upstream tag hatchling-v1.33.0
+- name: hatchling-1.33.0
+  kind: git
+  digest: sha512:2638fc1cdb6abfc951bac94abd587930eb4901d1bac17b928b9d0cbdd1a9264bb8c62c14484161ee79ee5bf4c9d16f640a9419f0d144599bc7f6c93a23cf4197
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/7a/f1/e47b937226ae3b093bbd0132eb0b7ee5bfad12c2b5324afd10ae49946b05/hatchling-1.33.0.tar.gz
+  - kind: git
+    url: https://github.com/pypa/hatch.git
+    commit: c93b5427189f68a1f113b7f282b5ad11cecf00f0
   extract:
     format: tar.gz
     strip-components: 1
@@ -58,16 +60,19 @@ build:
   - python-3.14-trove-classifiers
   pipeline:
   - uses: python/build-wheel
+    cwd: ${source.dir}/backend
     with:
       python: python3.14
       build-package: python-3.14-build
   - uses: python/install-wheel
+    cwd: ${source.dir}/backend
     with:
       python: /usr/bin/python${matrix.python.version}
       pip-python: python3.14
       script-version: ${matrix.python.version}
       pip-package: python-3.14-pip
   - uses: license/copy
+    cwd: ${source.dir}/backend
     with:
       files:
       - LICENSE.txt
