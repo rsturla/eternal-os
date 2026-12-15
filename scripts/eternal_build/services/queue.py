@@ -127,16 +127,19 @@ def published_parent(state, url):
     pending = state['unpublished']
     if not pending:
         return state
-    snapshot = pending[0]
     raw = repository.read_remote(url + '/build-state.json', lambda f: f.read())
     manifest = json.loads(raw)
-    if (manifest.get('commit') != snapshot['commit'] or manifest.get('candidate_commit') != snapshot['source']
-            or not manifest.get('signature')):
+    # Several ordered publications may finish between two reconciliations.
+    for index, snapshot in enumerate(pending):
+        if (manifest.get('signature') and manifest.get('commit') == snapshot['commit']
+                and manifest.get('candidate_commit') == snapshot['source']):
+            break
+    else:
         return state
     pin = integration.published(url)
     if pin['manifest'] != integration.digest(raw):
         raise ValueError('publication changed while verifying the parent')
-    return dict(state, published=pin, unpublished=pending[1:])
+    return dict(state, published=pin, unpublished=pending[index + 1:])
 
 
 def stage_publication(state):

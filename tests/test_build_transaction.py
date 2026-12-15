@@ -109,6 +109,16 @@ class DependencyLookup(unittest.TestCase):
         self.assertEqual(index.build_dependencies('unrelated'), {'x', 'z'})
         self.assertNotIn('x', index.build_dependencies('z'))
 
+    def test_new_soname_links_consumer_without_a_declared_edge(self):
+        state = fixture()
+        built(state, 'x', 'new')
+        built(state, 'unrelated', 'consumer')
+        state['surfaces'] = {
+            'new': {'lib': {'objects': {'lib': dict(soname='libnew.so.2', needed=[])}}},
+            'consumer': {'app': {'objects': {'app': dict(needed=['libnew.so.2'])}}},
+        }
+        self.assertIn('x', TX.DependencyIndex(state, 'x86_64').dependencies('unrelated'))
+
     def test_invalidations_and_readiness_share_one_inventory_pass_per_arch(self):
         class Inventory(list):
             scans = 0
