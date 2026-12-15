@@ -488,6 +488,34 @@ The audit compares these inputs independently of runner paths and timings.
 Release checks the case results and installed subjects again. Older bundles without a plan need a
 fresh run. These receipts alone do not authorize reuse across generations.
 
+### Check a signed base image
+
+Run the check on each native architecture with the directory containing
+the signed RPMs and `repodata/`. Take the index digest from the trusted
+candidate and supply an independently pinned public key. Keep the private
+key outside the job. Choose a new output directory for each attempt.
+
+```sh
+scripts/eternal-build candidate check-base --repository "$repository" \
+  --index-sha256 "$expected_index" --public-key "$public_key" --output "$output"
+```
+
+The check verifies the index signature and metadata checksums. It uses
+the builder pinned in `profiles/eternal.profile.yaml` with networking off.
+DNF5 solves only `eternal-base` and its required dependencies, checks RPM
+signatures and replays the transaction in an empty root. The check compares
+the installed RPMs with the transaction, checks dependency closure and
+starts the shell and DNF5 with immediate symbol binding. The container
+is discarded on every exit. Keep `install.log` for diagnostics and require
+`base.json` for successful evidence.
+
+[Staging](../.github/workflows/base-image.yml) downloads the current base
+closure, substitutes the rebuilt shadow-utils RPM and signs the local copy
+with a disposable key on each runner. This exercises the ownership of
+`/usr/bin/nologin` alongside util-linux. It has no release credentials.
+Production promotion still needs a trusted signing key and a single
+authenticated manifest pinning both architecture indexes.
+
 ### Restore a sealed acceptance batch
 
 Run this comparison on a trusted copy of the sealed transaction. Stage once
