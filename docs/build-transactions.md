@@ -453,6 +453,20 @@ Never reset it after a failure. The production coordinator must enforce
 the same transitions in durable storage before it replaces the current
 wave-based allocator.
 
+### Hosted acceptance inputs
+
+The [seal step](../.github/actions/upload-acceptance/action.yml) uploads a
+repository, binary receipts, transaction state and run references for each
+architecture. An acceptance job downloads its own architecture and fetches
+the selected source bundles from their recorded build runs. The download
+step checks the artifact digests, sealed index, source manifests and binary
+checksums. It reconstructs the test directories from the sealed RPMs before
+running the package tests without a GitHub token in the environment.
+
+Export still needs all accepted subjects and source bundles. Queue recovery
+can also restore a completed binary pool. Neither operation requires a second
+download of both repository trees.
+
 ### Restore a sealed acceptance batch
 
 Run this comparison on a trusted copy of the sealed transaction. Stage once

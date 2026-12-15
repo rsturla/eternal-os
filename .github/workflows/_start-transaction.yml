@@ -149,14 +149,16 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      - name: Upload native repositories and receipts
+        if: steps.plan.outputs.reused == 'true' && steps.plan.outputs.packages == '[]'
+        uses: ./.github/actions/upload-acceptance
       - name: Upload reused acceptance inputs
         if: steps.plan.outputs.reused == 'true' && steps.plan.outputs.packages == '[]'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: acceptance-inputs
           path: |
-            .work/transaction/
-            .work/repository/
+            .work/transaction/state.json
             .work/pool/
           if-no-files-found: error
           overwrite: true

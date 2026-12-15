@@ -124,6 +124,11 @@ def github_commands(parser):
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
         if name == 'sources':
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
+    command = commands.add_parser('acceptance', help='restore a sealed native batch')
+    command.add_argument('--directory', type=Path, required=True)
+    command.add_argument('--arch', choices=graph.ARCHES, required=True)
+    command.add_argument('--packages', type=json.loads, required=True)
+    command.set_defaults(function=github.acceptance)
     command = commands.add_parser('preflight')
     command.add_argument('--base', required=True)
     command.add_argument('--published', required=True)

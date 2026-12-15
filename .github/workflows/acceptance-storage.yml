@@ -11,6 +11,8 @@ on:
       - tests/test_acceptance_inputs.py
       - scripts/eternal_build/services/native_inputs.py
       - tests/test_native_inputs.py
+      - .github/actions/upload-acceptance/**
+      - .github/workflows/_accept-rpm.yml
   workflow_dispatch:
     inputs:
       arch:
@@ -23,6 +25,52 @@ permissions:
   contents: read
 
 jobs:
+  transport:
+    if: github.ref == 'refs/heads/build-infrastructure' && (github.event_name == 'push' || inputs.arch == 'synthetic')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare a two-architecture fixture
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          from tests.test_acceptance_inputs import fixture, write
+
+          root = Path('.work')
+          fixture(root / 'transaction/state.json', root / 'repository', root / 'pool')
+          write(root / 'transaction/context.json', {'runs': {'1': int(os.environ['GITHUB_RUN_ID'])}})
+          PYTHON
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-w1-app
+          path: .work/pool/source-w1-app/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - uses: ./.github/actions/upload-acceptance
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: acceptance-aarch64
+          path: .work/restored
+      - name: Restore one source and check the native layout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          root=.work/restored
+          test ! -e "$root/repository/x86_64"
+          test ! -e "$root/pool/binary-w1-app-x86_64"
+          test ! -e "$root/pool/source-w0-lib"
+          ./scripts/eternal-build github acceptance --directory "$root" --arch aarch64 --packages '["app"]'
+          cmp "$root/repository/aarch64/app.rpm" "$root/pool/binary-w1-app-aarch64/app/aarch64/app.rpm"
+          test ! -e "$root/pool/binary-w0-lib-aarch64/lib/aarch64/lib.rpm"
+
   verify:
     if: github.ref == 'refs/heads/build-infrastructure' && (github.event_name == 'push' || inputs.arch == 'synthetic')
     runs-on: ubuntu-26.04
