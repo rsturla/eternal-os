@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
 # GNU find utilities. Part of the minimal Eternal userland and the
-# bootstrap tool set. The source is the upstream release tarball.
+# bootstrap tool set.
 schema: 2
 
 package:
@@ -18,28 +18,41 @@ package:
     product: findutils
 
 sources:
-  - name: findutils-4.11.0.tar.xz
-    kind: archive
-    digest: "sha512:1b667c5363b599135ceabab6b4b5388dbee6de4e7fa301f5dfefc854473e442fbfe7dda93a28a70505c026987acd375d13169f76d18da49d29c1fb2e09c83fef"
+  # Upstream tag v4.11.0
+  - name: findutils-4.11.0
+    kind: git
+    digest: sha512:fc9bcbf650d2747b6706bc57476e82de5a2b1599ae945f08218efb755ac96487242647c4c8c9967fb11ff3c405e894b59a37250cf1111bdfb59c6885767e19fc
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/findutils/findutils-4.11.0.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/findutils/findutils-4.11.0.tar.xz
+      - kind: git
+        url: https://github.com/GitMirroring/findutils.git
+        ref: refs/tags/v4.11.0
+        commit: 66fc81d477f9e0e3dadeb80800c967d901f43ca7
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/findutils.git
+        ref: refs/tags/v4.11.0
+        commit: 66fc81d477f9e0e3dadeb80800c967d901f43ca7
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gnulib, gcc, make, bash, coreutils, autoconf, automake, perl, python3, gettext, texinfo, xz, tar, bison, gperf]
   environment:
     FORCE_UNSAFE_CONFIGURE: "1"
   pipeline:
+    - runs: |
+        sed -i '/^wget /d' bootstrap.conf
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: a575239e473656fd0c055a228963bdb48bd0c2cb
+        tarball-version: ${package.version}
+        bootstrap-args: [--no-git, --skip-po, --no-bootstrap-sync]
     - uses: autotools/configure
       with:
         args:
+          - --disable-nls
           - --localstatedir=/var/lib/locatedb
           - --libexecdir=/usr/libexec/findutils
     - uses: make/build
