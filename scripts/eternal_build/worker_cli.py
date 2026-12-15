@@ -4,12 +4,18 @@ import json
 import os
 from pathlib import Path
 
-from eternal_build.domain.requests import Accept, Acceptance, Prepare, Rebuild, Verify
-from eternal_build.services import artifacts
+from eternal_build.domain.requests import Accept, Acceptance, NativeBatch, Prepare, Rebuild, Verify
+from eternal_build.services import artifacts, native_batch
 
 
 def worker_commands(parser):
     subparsers = parser.add_subparsers(dest='operation', required=True)
+    batch = subparsers.add_parser('native-batch')
+    batch.set_defaults(function=native_batch.run, request=NativeBatch)
+    for path in ('batch', 'assignment', 'state', 'inputs', 'output', 'cache'):
+        batch.add_argument('--' + path, type=Path, required=True)
+    batch.add_argument('--expected', required=True, help='batch SHA-256 from the trusted dispatcher')
+    batch.add_argument('--rpmx', default=os.environ.get('RPMX', 'rpmx'))
     for name, function, request in (
             ('prepare', artifacts.prepare, Prepare),
             ('rebuild', artifacts.rebuild, Rebuild),

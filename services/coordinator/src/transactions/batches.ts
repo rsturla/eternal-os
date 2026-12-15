@@ -1,3 +1,4 @@
+import { sha256Hex } from "../sha256";
 import { z } from "zod";
 import type { Target } from "./targets";
 
@@ -66,4 +67,29 @@ export function batches(
     job.bytes += estimate.bytes;
   }
   return { jobs, oversized, deferred };
+}
+
+// Send the digest through the trusted dispatch channel, separately from the files.
+export async function nativeBatch(
+  assignment: string,
+  arch: Exclude<Target["platform"], "source">,
+  job: Batch,
+) {
+  const digest = z.string().regex(/^[0-9a-f]{64}$/);
+  const items = job.items.map(({ name, source }) => ({
+    name,
+    source: digest.parse(source),
+  }));
+  if (
+    !items.length ||
+    new Set(items.map((item) => item.name)).size !== items.length
+  )
+    throw new Error("Invalid native targets");
+  const text = JSON.stringify({
+    schema: "native-batch/v1",
+    assignment: digest.parse(assignment),
+    arch,
+    items,
+  });
+  return { text, expected: await sha256Hex(new TextEncoder().encode(text)) };
 }

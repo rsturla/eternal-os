@@ -108,6 +108,7 @@ jobs:
             ${{ runner.temp }}/rpm-wave-evidence/**/inputs/*.json
             ${{ runner.temp }}/rpm-wave-evidence/**/manifest.json
             ${{ runner.temp }}/rpm-wave-evidence/**/source-manifest.json
+            ${{ runner.temp }}/rpm-wave-evidence/**/target.json
             ${{ runner.temp }}/rpm-wave-evidence/**/candidate.json
             ${{ runner.temp }}/rpm-wave-evidence/**/results.json
             ${{ runner.temp }}/rpm-wave-evidence/**/run.log

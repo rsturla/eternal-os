@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { batches } from "../src/transactions/batches";
+import { batches, nativeBatch } from "../src/transactions/batches";
 import type { Target } from "../src/transactions/targets";
 
 const capacity = { seconds: 100, bytes: 1000, maxPackages: 3, slots: 2 };
@@ -61,4 +61,29 @@ it("waits for verified sources and omits completed siblings", () => {
     [{ name: "b", source }],
     [{ name: "c", source }],
   ]);
+});
+
+it("binds native work to one source, assignment and architecture", async () => {
+  const job = batches(inventory(["lib"]), "x86_64", new Map(), capacity)
+    .jobs[0]!;
+  const assignment = "b".repeat(64);
+  const wire = await nativeBatch(assignment, "x86_64", job);
+  expect(JSON.parse(wire.text)).toEqual({
+    schema: "native-batch/v1",
+    assignment,
+    arch: "x86_64",
+    items: [{ name: "lib", source }],
+  });
+  expect((await nativeBatch(assignment, "aarch64", job)).expected).not.toBe(
+    wire.expected,
+  );
+  expect((await nativeBatch(source, "x86_64", job)).expected).not.toBe(
+    wire.expected,
+  );
+  await expect(
+    nativeBatch(assignment, "x86_64", {
+      ...job,
+      items: [{ name: "lib", source: null }],
+    }),
+  ).rejects.toThrow();
 });
