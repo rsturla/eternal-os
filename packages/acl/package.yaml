@@ -61,16 +61,47 @@ outputs:
       run:
         - libacl = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: base-permissions
         packages: [bash-binsh, coreutils]
         script: |
-          touch /tmp/acl-test
-          getfacl /tmp/acl-test > /tmp/acl.out
-          case "$(cat /tmp/acl.out)" in
-            *"user::"*) ;;
-            *) exit 1 ;;
-          esac
-          setfacl --version
+          : > target
+          chmod 640 target
+          [[ $(getfacl -cn target) == *"user::rw-"* ]]
+      - name: named-user
+        packages: [bash-binsh, coreutils]
+        script: |
+          uid=$(id -u)
+          : > target
+          chmod 640 target
+          setfacl -m u:"$uid":r-- target
+          [[ $(getfacl -cn target) == *"user:$uid:r--"* ]]
+      - name: restore-acl
+        packages: [bash-binsh, coreutils]
+        script: |
+          uid=$(id -u)
+          : > target
+          chmod 640 target
+          setfacl -m u:"$uid":r-- target
+          getfacl -n target > saved.acl
+          setfacl -b target
+          [[ $(getfacl -cn target) != *"user:$uid:"* ]]
+          setfacl --restore=saved.acl
+          [[ $(getfacl -cn target) == *"user:$uid:r--"* ]]
+      - name: default-inheritance
+        packages: [bash-binsh, coreutils]
+        script: |
+          uid=$(id -u)
+          mkdir directory
+          setfacl -m d:u:"$uid":r-x directory
+          mkdir directory/inherited
+          [[ $(getfacl -cn directory/inherited) == *"user:$uid:r-x"* ]]
+      - name: invalid-entry
+        packages: [bash-binsh, coreutils]
+        script: |
+          : > target
+          status=0
+          setfacl -m invalid target 2> err || status=$?
+          [[ $status -gt 0 && $status -lt 126 && -s err ]]
 
   - name: libacl
     summary: Access control list runtime library
@@ -81,13 +112,26 @@ outputs:
       license:
         - /usr/share/licenses/libacl/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libacl.so.[0-9]*"]
+      - name: validate-acl
+        packages: [bash-binsh, python3]
         script: |
-          for lib in /usr/lib64/libacl.so.* /usr/lib/libacl.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I - <<'PY'
+          import ctypes as C
+
+          l = C.CDLL("libacl.so.1")
+          l.acl_from_text.argtypes = [C.c_char_p]
+          l.acl_from_text.restype = C.c_void_p
+          l.acl_valid.argtypes = [C.c_void_p]
+          l.acl_free.argtypes = [C.c_void_p]
+          a = l.acl_from_text(b"u::rw-,g::r--,o::---")
+          assert a and l.acl_valid(a) == 0
+          assert l.acl_free(a) == 0
+          PY
 
   - name: libacl-devel
     summary: Development files for libacl
@@ -100,6 +144,46 @@ outputs:
     dependencies:
       run:
         - libacl = ${package.version}-${package.release}
+    tests:
+      - name: duplicate-acl
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <acl/libacl.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <sys/acl.h>
+          int main(void) {
+            acl_t a = acl_from_text("u::rw-,g::r--,o::---");
+            if (!a || acl_valid(a))
+              return 1;
+            acl_t b = acl_dup(a);
+            if (!b || acl_cmp(a, b))
+              return 2;
+            ssize_t n = 0;
+            char *text = acl_to_text(b, &n);
+            if (!text || n <= 0 || !strstr(text, "user::rw-"))
+              return 3;
+            acl_free(text);
+            acl_free(b);
+            acl_free(a);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c -lacl -o probe
+          ./probe
+      - name: reject-invalid-text
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <sys/acl.h>
+          #include <stddef.h>
+          int main(void) {
+            return acl_from_text("invalid") != NULL;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c -lacl -o probe
+          ./probe
 
   - name: acl-doc
     summary: Documentation for acl
@@ -110,20 +194,3 @@ outputs:
         - /usr/share/licenses/acl-doc/**
       license:
         - /usr/share/licenses/acl-doc/**
-
-tests:
-  - name: link
-    packages: [gcc, glibc-devel, bash-binsh, coreutils]
-    script: |
-      cat > /tmp/acl-link.c <<'EOF'
-      #include <sys/acl.h>
-      #include <stddef.h>
-      int main(void) {
-        acl_t acl = acl_from_text("u::rwx,g::r-x,o::r-x");
-        if (acl == NULL) return 1;
-        acl_free(acl);
-        return 0;
-      }
-      EOF
-      gcc /tmp/acl-link.c -lacl -o /tmp/acl-link
-      /tmp/acl-link
