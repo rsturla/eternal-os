@@ -15,21 +15,45 @@ package:
     vendor: gnu
     product: libtool
 sources:
-- name: libtool-2.6.2.tar.xz
-  kind: archive
-  digest: sha512:7517648aaa704a87a35ce23c47dd6415c1ac81056aadb076960cd93c0ee31c431ab95aa85a4cc1eaaee1dcf860a90898fb6514f0bb4aa70b940757c8301260cf
+# Upstream tag v2.6.2
+- name: libtool-2.6.2
+  kind: git
+  digest: sha512:9c0f4cedecf7cdce723b0da0f2bd8c63686128f1142966b6919ea0de3a9fa1487fde532058d4a6caa2f40a9d2e9d770d90c0cad3c55935221485dcfda546c9a9
   locators:
-  - kind: https
-    url: https://ftp.gnu.org/gnu/libtool/libtool-2.6.2.tar.xz
-  - kind: https
-    url: https://mirrors.kernel.org/gnu/libtool/libtool-2.6.2.tar.xz
+  - kind: git
+    url: https://github.com/GitMirroring/libtool.git
+    ref: refs/tags/v2.6.2
+    commit: 309bb53a8adfb22c6e5869cc8da049bf123e5438
+  - kind: git
+    url: https://https.git.savannah.gnu.org/git/libtool.git
+    ref: refs/tags/v2.6.2
+    commit: 309bb53a8adfb22c6e5869cc8da049bf123e5438
   extract:
-    format: tar.xz
+    format: tar.gz
     strip-components: 1
+# Use the submodule commit recorded by upstream.
+- name: bootstrap
+  kind: git
+  digest: sha512:9ad2e287e253037eb63a685cee02ddf141153a758f3a713cbf814511e6c297ddb0d4bf909ed4245106914045bfb45ca58ec9a03a35e81cb1f26a6e04422605d0
+  locators:
+  - kind: git
+    url: https://github.com/gnulib-modules/bootstrap.git
+    commit: bfdcc277cd237fde115d3aa972add7608d348b90
+  extract:
+    format: tar.gz
+    strip-components: 1
+    destination: gl-mod/bootstrap
 build:
   root:
     profile: ../../profiles/native.profile.yaml
   packages:
+  - help2man
+  - gnulib
+  - autoconf
+  - automake
+  - python3
+  - texinfo
+  - xz
   - gcc
   - make
   - bash
@@ -37,9 +61,15 @@ build:
   - m4
   - perl
   pipeline:
+  - uses: git/gnulib-bootstrap
+    with:
+      gnulib-commit: 491f1bb7d3049f3ab7825f3ee665c209658e9965
+      tarball-version: ${package.version}
+      bootstrap-args: [--skip-git, --skip-po]
   - uses: autotools/configure
     with:
       args:
+      - HELP2MAN=/usr/bin/help2man
       - --disable-static
   - uses: make/build
   - uses: make/install
