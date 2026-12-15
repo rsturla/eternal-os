@@ -24,14 +24,14 @@ package:
     product: bash
 
 sources:
-  - name: bash-5.3.tar.gz
-    kind: archive
-    digest: "sha512:426702c8b0fb9e0c9956259973ce5b657890fd47f4f807a64febf20077bb48d0b91474ed6e843d2ef277186b46c5fffa79b808da9b48d4ec027d5e2de1b28ed8"
+  # Upstream tag bash-5.3
+  - name: bash-5.3
+    kind: git
+    digest: sha512:c52b2f1dbef7deca24905847c80a32721a8429cfbb78adcef365ce1e6b476b479b68a2176df586770628446a51556a44b923104a49ce97e3248736377137b49c
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/bash/bash-5.3.tar.gz
+      - kind: git
+        url: https://git.savannah.gnu.org/git/bash.git
+        commit: b8c60bc9ca365f8261fa97900b6fa939f6ebc303
     extract:
       format: tar.gz
       strip-components: 1
