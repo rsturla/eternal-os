@@ -418,7 +418,7 @@ def staging_dispatch(root, phase, wave):
     request = urllib.request.Request(
         'https://eternal-build-staging.robertsturla.workers.dev/next',
         data=json.dumps({'root': str(root), 'phase': phase, 'wave': wave}).encode(),
-        headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+        headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'User-Agent': 'eternal-build'})
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.load(response)
 
