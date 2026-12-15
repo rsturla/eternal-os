@@ -1,6 +1,8 @@
 """Read only a batch's source inputs and one sealed native repository."""
 
+import json
 import os
+import subprocess
 from pathlib import Path
 import shutil
 import sys
@@ -16,6 +18,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
     from eternal_build.adapters import objects
+    from eternal_build.adapters.signed_reads import SignedReads
     from eternal_build.adapters.storage import read_json, write
     from eternal_build.services import acceptance_inputs as inputs
     from eternal_build.services.artifacts import digest
@@ -90,11 +93,51 @@ class AcceptanceInputs(unittest.TestCase):
         expected = [root, objects.Object(**index['state'])]
         for subset in (index['repository'], index['subjects']['app']):
             expected.extend(objects.Object(**item) for item in subset.values())
-        with patch.object(remote, 'open', wraps=remote.open) as reads:
-            size = inputs.materialize(remote, root, 'aarch64', ['app'], self.out)
-        self.assertCountEqual([call.args[0] for call in reads.call_args_list], expected)
-        self.assertEqual(size, sum(ref.size for ref in expected))
+        assigned = inputs.batch_objects(remote, root, 'aarch64', ['app'])
+        self.assertCountEqual(assigned, expected)
+        urls = {ref.key: remote.download_url(ref) for ref in assigned}
+        # The child gets no R2 credentials. Do not pass URLs via argv or logs.
+        result = subprocess.run([
+            sys.executable, ROOT / 'scripts/shadow-acceptance.py', '--arch', 'aarch64',
+            '--signed-reads', os.environ['CLOUDFLARE_ACCOUNT_ID'], remote.bucket,
+            'restore', '--sha256', root.sha256, '--size', str(root.size), '--output', self.out, 'app',
+        ], env={}, input=json.dumps(urls), text=True, stdout=subprocess.PIPE, check=True, timeout=120)
+        self.assertEqual(json.loads(result.stdout)['bytes'], sum(ref.size for ref in expected))
         self.assertEqual((self.out / 'repository/aarch64/app.rpm').read_bytes(), b'app aarch64')
+
+    def test_grant_follows_the_sealed_batch(self):
+        root = self.stage()
+        index = read_json(self.store.root / root.key)
+        refs = inputs.batch_objects(self.store, root, 'aarch64', ['app'])
+        expected = {root, objects.Object(**index['state'])}
+        for group in [index['repository'], index['subjects']['app']]:
+            expected.update(objects.Object(**item) for item in group.values())
+        self.assertEqual(refs, expected)
+        for arch, names in [('x86_64', ['app']), ('aarch64', []), ('aarch64', ['unknown'])]:
+            with self.assertRaises(ValueError):
+                inputs.batch_objects(self.store, root, arch, names)
+
+    def test_signed_reads_reject_unassigned_objects_wrong_endpoints_and_redirects(self):
+        root = self.stage()
+        urls = {}
+        reader = SignedReads('a' * 32, 'staging', urls)
+        with self.assertRaises(PermissionError):
+            reader.open(root)
+        valid = f'https://{reader.host}/staging/{root.key}?token=private'
+        for wrong in [valid.replace('https:', 'http:'), valid.replace(reader.host, 'example.org'),
+                      valid.replace('staging/', 'other/'), valid.replace(root.key, 'other')]:
+            urls[root.key] = wrong
+            with self.assertRaises(ValueError):
+                reader.open(root)
+        urls[root.key] = valid
+        with patch('eternal_build.adapters.signed_reads.HTTPSConnection') as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 302
+            with self.assertRaisesRegex(OSError, 'HTTP 302') as caught:
+                reader.open(root)
+            self.assertNotIn('private', str(caught.exception))
+            response.close.assert_called_once()
+            connection.return_value.request.assert_called_once()
 
     def test_shared_objects_are_fetched_once_and_writable_copies_are_independent(self):
         for name, wave in [('app', 1), ('lib', 0)]:

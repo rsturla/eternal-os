@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/acceptance-storage.yml
       - scripts/eternal_build/adapters/objects.py
+      - scripts/eternal_build/adapters/signed_reads.py
       - scripts/eternal_build/services/acceptance_inputs.py
       - scripts/shadow-acceptance.py
       - tests/test_acceptance_inputs.py

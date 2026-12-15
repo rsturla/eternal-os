@@ -380,7 +380,18 @@ For a private replay, replace `--local "$store"` with
 The [storage check](../.github/workflows/acceptance-storage.yml) uses synthetic
 inputs in the branch-restricted `acceptance-staging` environment. Only its
 test step receives the bucket-scoped credentials. It compares the local
-and remote index digests and checks the exact object reads and byte count.
+and remote index digests and checks the exact object set and byte count.
+
+The trusted test uses the sealed index and assigned package list to issue
+[15-minute GET URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
+for the batch. The child process starts with an empty environment. It reads
+a JSON map of object keys to URLs on standard input with
+`--signed-reads "$account_id" "$staging_bucket"`. It verifies each object
+against the separately supplied index. Never log, cache or upload the map.
+The links work until expiry, including after the process exits. This tests
+the download protocol within one trusted job. It does not isolate untrusted
+code running on the same host.
+
 PR workers still use the existing Actions archive. Never pass these storage
 credentials to package recipes or an acceptance command.
 
