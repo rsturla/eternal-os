@@ -65,7 +65,7 @@ outputs:
       run:
         - libxcb = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
+      - name: display-and-screen
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
@@ -79,6 +79,19 @@ outputs:
           EOF
           gcc /tmp/test.c $(pkg-config --cflags --libs xcb) -o /tmp/test
           /tmp/test
+      - name: invalid-display
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <xcb/xcb.h>
+          int main(void) {
+              int display, screen;
+              char *host;
+              return xcb_parse_display("localhost:invalid", &host, &display, &screen) != 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs xcb) -o probe
+          ./probe
 
   - name: libxcb-doc
     summary: X protocol C library documentation
