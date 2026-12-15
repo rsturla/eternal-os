@@ -11,12 +11,14 @@ package:
   license: 0BSD
   upstream: https://rhash.sourceforge.net/
 sources:
-- name: rhash-1.4.6.tar.gz
-  kind: archive
-  digest: sha512:c125b71ec36cce2ec31057239cac8b987555f5e3b152dacb6386b905f8cc4d449c1de5b53e5a5206a2d87975681225c9b54e5826c10ffd91b3440f8595d22b15
+# Upstream tag v1.4.6
+- name: rhash-1.4.6
+  kind: git
+  digest: sha512:cd47768f5daacb171e34b986a329eaeac4fc9db4fd1e770d8a87573dc31f7c4b2b9dc1b24e3ec52e6ddcdf1e3a0cf34375973882176ab5e3487602f2c9b53639
   locators:
-  - kind: https
-    url: https://github.com/rhash/RHash/archive/refs/tags/v1.4.6.tar.gz
+  - kind: git
+    url: https://github.com/rhash/RHash.git
+    commit: 6562de382954d9893442b89b0e8b5c513eea6a88
   extract:
     format: tar.gz
     strip-components: 1
