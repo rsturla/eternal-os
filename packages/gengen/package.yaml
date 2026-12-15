@@ -1,0 +1,80 @@
+# Reference: https://github.com/wolfi-dev/os/blob/9ab52e8a8964b8331f6fdd38193d4547949a536c/gengen.yaml
+schema: 2
+
+package:
+  name: gengen
+  version: "1.4.3"
+  release: 1
+  summary: Generate C and C++ code from templates
+  license: GPL-3.0-or-later
+  upstream: https://www.gnu.org/software/gengen/
+
+sources:
+  # Upstream tag rel_1_4_3
+  - name: gengen-1.4.3
+    kind: git
+    digest: sha512:652782bab6161fa9a976ab729141485e5071212631c10dcf04a7ac5c870d32fe4ea220a6b96ebe7ae3779a3c16474588d8614ffb2fa984b76692c3bd3af339a8
+    locators:
+      - kind: git
+        url: https://git.savannah.gnu.org/git/gengen.git
+        commit: 82470d4f54d2ea6ddd856068e2aac525f56e8224
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, gcc-c++, make, bash, coreutils, autoconf, automake, m4, perl, texinfo]
+  pipeline:
+    - runs: autoreconf -fi
+    - uses: autotools/configure
+    - uses: make/build
+    - uses: make/install
+    - runs: rm -f "$STAGE/usr/share/info/dir"
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [gengen, gengen-doc]
+    - uses: strip
+  tests:
+    # The tests compare a shared log with a fixed sequence of messages.
+    - name: upstream
+      packages: [diffutils]
+      argv: [make, -j1, check]
+
+outputs:
+  - name: gengen
+    files:
+      license: [/usr/share/licenses/gengen/**]
+    tests:
+      - name: generate
+        packages: [coreutils, gcc-c++]
+        script: |
+          printf 'Hello @name@!\n' > greeting.h_skel
+          gengen -i greeting.h_skel -F greeting.h -f greeting --separate-files
+          cat > main.cc <<'EOF'
+          #include "greeting.h"
+          int main() {
+              greeting_gen_class("Eternal").generate_greeting(std::cout);
+          }
+          EOF
+          g++ main.cc greeting.cc -o greeting
+          test "$(./greeting)" = 'Hello Eternal!'
+
+  - name: gengen-doc
+    summary: GNU Gengen documentation
+    files:
+      include: ['@doc', '@man', '@info', /usr/share/licenses/gengen-doc/**]
+      license: [/usr/share/licenses/gengen-doc/**]
+    tests:
+      - name: manuals
+        packages: [grep]
+        script: |
+          grep -q '^\.TH' /usr/share/man/man1/gengen.1
+          test -s /usr/share/info/gengen.info
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check
