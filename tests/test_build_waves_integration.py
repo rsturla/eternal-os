@@ -284,19 +284,26 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         (base / 'rolling/build-state.json').write_text(json.dumps({
             'hashes': {}, 'commit': old['commit'], 'consumed': planner.published_inputs(self.baseline),
         }))
-        (project / 'README.md').write_text('independent change')
-        command(project, 'git', 'add', 'README.md')
+        # The libpng queue transition changed selection and publication code.
+        for module in ('planner/inputs.py', 'evidence/generation.py'):
+            with (project / 'scripts/eternal_build' / module).open('a') as stream:
+                stream.write('\n# independent change\n')
+        command(project, 'git', 'add', 'scripts/eternal_build')
         command(project, 'git', '-c', 'user.name=RPM wave test', '-c', 'user.email=wave-test@example.invalid',
-                '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'docs: unrelated change')
+                '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'build: change selection and publication')
         pool = project / '.work/queued-pool'
         for path in (project / '.work/artifacts').iterdir():
             if path.name.startswith(('source-w', 'binary-w')):
                 shutil.copytree(path, pool / path.name)
         state = project / '.work/queued/state.json'
-        command(project, 'scripts/eternal-build', 'init', '--queue-base', old['commit'],
+        init = ['scripts/eternal-build', 'init', '--queue-base', old['commit'],
                 '--published', (base / 'rolling').as_uri(), '--base-url', base.as_uri(),
                 '--arch', self.arch, '--state', state, '--cache', self.cache, '--build-release', 300,
-                '--packages', '["wave-d"]', '--checkpoint', '.work/transaction/state.json', '--artifacts', pool)
+                '--packages', '["wave-d"]', '--artifacts', pool]
+        self.assertNotEqual(command(project, *init, success=False).returncode, 0)
+        self.assertIn('no complete checkpoint', (project / 'commands.log').read_text())
+        self.assertFalse(state.exists())
+        command(project, *init, '--checkpoint', '.work/transaction/state.json')
         queued = json.loads(state.read_text())
         self.assertEqual(queued['pending'], [])
         self.assertEqual(queued['builds'], old['builds'])
