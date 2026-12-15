@@ -12,12 +12,14 @@ package:
   upstream: https://xxhash.com/
 
 sources:
-  - name: xxHash-0.8.4.tar.gz
-    kind: archive
-    digest: "sha512:1585ae3f3feded2492e43f4dd5dd43183329c57ffe92afa907f71eb26deaf34beab4434458a2d87e8795a4226339c5b0b493bd8a9186bb6f0c752fa1fdef10e3"
+  # Upstream tag v0.8.4
+  - name: xxHash-0.8.4
+    kind: git
+    digest: sha512:5da36247a0a8805b5202b2d06e7c5f21d3416983101347d713a398398e14f717beb44e8b9009a6da25d32994f5955e36bd23a889e0a0e765f48dfdc4081561d7
     locators:
-      - kind: https
-        url: https://github.com/Cyan4973/xxHash/archive/refs/tags/v0.8.4.tar.gz
+      - kind: git
+        url: https://github.com/Cyan4973/xxHash.git
+        commit: c87183a77d67f7d37e3d2d1b7eaac5e7c695e4f0
     extract:
       format: tar.gz
       strip-components: 1
