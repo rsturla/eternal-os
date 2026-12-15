@@ -39,8 +39,22 @@ outputs:
     dependencies:
       run:
         - eternal-baselayout
+    tests:
+      - name: layout-dependency
+        packages: [bash-binsh, coreutils]
+        script: |
+          for path in /etc/eternal /usr/lib/eternal /usr/share/eternal /var/lib/eternal; do
+            test -d "$path"
+            test ! -L "$path"
+            test "$(stat -c %a "$path")" = 755
+          done
+      - name: merged-bin
+        packages: [bash-binsh, coreutils]
+        script: |
+          test "$(readlink /bin)" = usr/bin
 
 tests:
   - name: license
+    packages: [bash-binsh, coreutils]
     script: |
-      test -f "$TEST_PACKAGE_ROOT/usr/share/licenses/basesystem/LICENSE"
+      test -s "$TEST_PACKAGE_ROOT/usr/share/licenses/basesystem/LICENSE"
