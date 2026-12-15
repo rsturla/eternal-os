@@ -81,17 +81,37 @@ outputs:
       run:
         - libwebp-libs = ${package.version}-${package.release}
     tests:
-      - name: process-image
-        packages: [coreutils]
+      - name: ppm-round-trip
+        packages: [bash-binsh, coreutils]
         script: |
           printf 'P6\n1 1\n255\n\377\000\000' > /tmp/red.ppm
           cwebp -quiet /tmp/red.ppm -o /tmp/red.webp
           dwebp -ppm -quiet /tmp/red.webp -o /tmp/result.ppm
           test "$(head -n1 /tmp/result.ppm)" = P6
+      - name: png-conversion
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'P6\n1 1\n255\n\377\000\000' > /tmp/red.ppm
+          cwebp -quiet /tmp/red.ppm -o /tmp/red.webp
           dwebp -quiet /tmp/red.webp -o /tmp/red.png
           cwebp -quiet /tmp/red.png -o /tmp/from-png.webp
-          img2webp /tmp/red.png /tmp/red.png -o /tmp/animation.webp
+          test -s /tmp/from-png.webp
+      - name: animation
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'P6\n1 1\n255\n\377\000\000' > /tmp/red.ppm
+          cwebp -quiet /tmp/red.ppm -o /tmp/red.webp
+          dwebp -quiet /tmp/red.webp -o /tmp/red.png
+          printf 'P6\n1 1\n255\n\000\000\377' > blue.ppm
+          cwebp -quiet blue.ppm -o blue.webp
+          dwebp -quiet blue.webp -o blue.png
+          img2webp /tmp/red.png blue.png -o /tmp/animation.webp
+          webpmux -get frame 2 /tmp/animation.webp -o second.webp
+          test -s second.webp
           webpmux -info /tmp/animation.webp
+      - name: gif-conversion
+        packages: [bash-binsh, coreutils]
+        script: |
           echo R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw== | base64 -d > /tmp/pixel.gif
           gif2webp /tmp/pixel.gif -o /tmp/from-gif.webp
           webpinfo /tmp/from-gif.webp
@@ -111,15 +131,26 @@ outputs:
         - /usr/share/licenses/libwebp-libs/COPYING
         - /usr/share/licenses/libwebp-libs/PATENTS
     tests:
-      - name: load
+      - name: load-webp
         packages: [python3]
         script: |
-          python3 - <<'PYTHON'
-          import ctypes
-          for soname in ("libwebp.so.7", "libwebpdecoder.so.3", "libwebpdemux.so.2",
-                         "libwebpmux.so.3", "libsharpyuv.so.0"):
-              ctypes.CDLL(soname)
-          PYTHON
+          python3 -I -c 'import ctypes; ctypes.CDLL("libwebp.so.7")'
+      - name: load-webpdecoder
+        packages: [python3]
+        script: |
+          python3 -I -c 'import ctypes; ctypes.CDLL("libwebpdecoder.so.3")'
+      - name: load-webpdemux
+        packages: [python3]
+        script: |
+          python3 -I -c 'import ctypes; ctypes.CDLL("libwebpdemux.so.2")'
+      - name: load-webpmux
+        packages: [python3]
+        script: |
+          python3 -I -c 'import ctypes; ctypes.CDLL("libwebpmux.so.3")'
+      - name: load-sharpyuv
+        packages: [python3]
+        script: |
+          python3 -I -c 'import ctypes; ctypes.CDLL("libsharpyuv.so.0")'
 
   - name: libwebp-devel
     summary: WebP development files
@@ -136,7 +167,7 @@ outputs:
       run:
         - libwebp-libs = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
+      - name: lossless-rgb
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
@@ -186,13 +217,31 @@ outputs:
     dependencies:
       run: ['libwebp-devel = ${package.version}-${package.release}']
     tests:
-      - name: archives
-        packages: [binutils]
+      - name: archive-webp
+        packages: [bash-binsh, binutils]
         script: |
-          for lib in libwebp libwebpdecoder libwebpmux libwebpdemux libsharpyuv; do
-            ar t /usr/lib*/"$lib".a > /tmp/members
-            test -s /tmp/members
-          done
+          ar t /usr/lib*/libwebp.a > members
+          test -s members
+      - name: archive-webpdecoder
+        packages: [bash-binsh, binutils]
+        script: |
+          ar t /usr/lib*/libwebpdecoder.a > members
+          test -s members
+      - name: archive-webpmux
+        packages: [bash-binsh, binutils]
+        script: |
+          ar t /usr/lib*/libwebpmux.a > members
+          test -s members
+      - name: archive-webpdemux
+        packages: [bash-binsh, binutils]
+        script: |
+          ar t /usr/lib*/libwebpdemux.a > members
+          test -s members
+      - name: archive-sharpyuv
+        packages: [bash-binsh, binutils]
+        script: |
+          ar t /usr/lib*/libsharpyuv.a > members
+          test -s members
 
 tests:
   - name: hardening
