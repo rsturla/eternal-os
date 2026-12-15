@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
 # GNU patch. Part of the minimal Eternal userland and the
-# bootstrap tool set. The source is the upstream release tarball.
+# bootstrap tool set.
 schema: 2
 
 package:
@@ -18,23 +18,31 @@ package:
     product: patch
 
 sources:
-  - name: patch-2.8.1.tar.xz
-    kind: archive
-    digest: "sha512:344cad0f3a19a651c8f0188c89402018c65406b106adecdfec52df4359046ca5d86a70ce8d7943f8c41deed79918291b0a86bfa57dcec2c0aa2b4bbca6edc698"
+  # Upstream tag v2.8.1
+  - name: patch-2.8.1
+    kind: git
+    digest: sha512:f6e4bbb3897ebe505ccef506ad8c289d252615c89fc71a10e9551da3c7ab762f24e67edbffdb66f5fd820c530d05ffb46aa0d9f0450520330c8f9495cdd5dc6d
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/patch/patch-2.8.1.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/patch/patch-2.8.1.tar.xz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/patch.git
+        commit: c2910144fe782b76222a694e59ae3d3fb94bca70
+      - kind: git
+        url: https://git.savannah.gnu.org/git/patch.git
+        commit: c2910144fe782b76222a694e59ae3d3fb94bca70
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gnulib, gcc, make, bash, coreutils, autoconf, automake, perl, python3, tar, bison]
   pipeline:
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: c09a5a45db5ef37297712ba2417ae2c16eface76
+        tarball-version: ${package.version}
+        bootstrap-args: [--no-git, --skip-po, --no-bootstrap-sync]
     - uses: autotools/configure
     - uses: make/build
     - uses: make/install
