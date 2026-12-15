@@ -43,11 +43,22 @@ outputs:
       include: ['@dev', /usr/share/xcb/**, /usr/share/licenses/xcb-proto-devel/COPYING]
       license: [/usr/share/licenses/xcb-proto-devel/COPYING]
     tests:
-      - name: protocol-files
+      - name: core-protocol
         packages: [pkgconf, coreutils]
         script: |
           dir="$(pkg-config --variable=xcbincludedir xcb-proto)"
-          test -f "$dir/xproto.xml"
+          test -s "$dir/xproto.xml"
+      - name: render-protocol
+        packages: [bash-binsh, pkgconf, python3]
+        script: |
+          dir="$(pkg-config --variable=xcbincludedir xcb-proto)"
+          python3 -I - "$dir/render.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          root = ElementTree.parse(sys.argv[1]).getroot()
+          assert root.get("extension-xname") == "RENDER"
+          assert root.find("request[@name='QueryVersion']") is not None
+          PY
 
   - name: python-3.15-xcbgen
     summary: XCB protocol generators for Python 3.15
