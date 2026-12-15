@@ -223,3 +223,26 @@ repository origins. The historical recovery path in `evidence/recovery.py`
 checks one audited generation. Keep that exception narrow. A new build needs
 independent verified locks and output digests, and test reuse needs separate
 evidence of the test environment.
+
+### Local release reservations
+
+Use one SQLite ledger per repository for local coordinator tests. The ledger
+in `adapters/reservations.py` is separate from the live Actions allocator.
+Do not copy it to runners or create one ledger per job.
+
+1. Initialize the ledger once with the highest verified historical build
+   release. Pass the latest verified floor to each reservation. Only a
+   trusted caller can supply the floor.
+2. Reserve a release with a stable source build request digest and an input
+   digest that covers all targets. Exclude the dispatch attempt from the
+   request. Save the returned release before starting source preparation.
+   A retry after a crash gets the same number. A new build needs a new
+   request, even if the source name is unchanged.
+3. Verify the SRPM and all target outputs before recording their aggregate
+   digest. Exclude attempt details from this digest. A conflicting digest
+   quarantines the entire reservation. Retain both results for diagnosis.
+
+The local ledger serializes writers and refuses to open missing databases.
+Never reset it after a failure. The production coordinator must enforce
+the same transitions in durable storage before it replaces the current
+wave-based allocator.
