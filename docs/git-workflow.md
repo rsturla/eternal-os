@@ -54,5 +54,15 @@ changes. CI also runs pre-commit and mypy for every change.
 - Shared inputs, bootstrap changes, missing recipes and unknown bases use
   the full suite. Run `./scripts/lint-all.sh` without a base to force it.
 
-The RPM freshness job previews changed recipes while lint runs. The planner
-can add dependencies or mandatory repairs after the checks pass.
+## Follow an RPM transaction
+
+Open **RPM transaction** on the commit. Its link follows the active run.
+The summary lists requested and reused packages, rebuild reasons, work
+waiting on providers and links to earlier waves. For a failure, open the
+failed job in that run. If the merge queue needs a new build, refresh the
+PR branch as described in [merge freshness](build-transactions.md#merge-freshness).
+
+**RPM freshness** previews the selection. The planner then runs alongside
+commit checks and lint with read-only repository permissions. CI waits for
+all four jobs before dispatching a build or approving an empty selection.
+The optional native integration and rpmx cache warming workflows run separately.
