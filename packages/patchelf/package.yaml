@@ -53,6 +53,22 @@ outputs:
           patchelf --print-needed consumer | grep -Fx libc-test.so
           patchelf --replace-needed libc-test.so libc.so.6 consumer
           ./consumer
+      - name: runtime-search-path
+        packages: [gcc, coreutils]
+        script: |
+          printf 'int main(void) { return 0; }\n' | gcc -x c - -o probe
+          patchelf --set-rpath '$ORIGIN/lib' probe
+          test "$(patchelf --print-rpath probe)" = '$ORIGIN/lib'
+          patchelf --remove-rpath probe
+          patchelf --print-rpath probe > path
+          test -z "$(cat path)"
+          ./probe
+      - name: invalid-elf
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'not an ELF file' > invalid
+          if patchelf --print-needed invalid 2>err; then exit 1; fi
+          test -s err
 
   - name: patchelf-doc
     summary: PatchELF documentation
