@@ -86,21 +86,201 @@ outputs:
         - python-3.12 = ${package.version}-${package.release}
         - python3.12 = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bzip2-libs, expat, libffi, zstd-libs, ncurses-libs, readline, sqlite-libs, xz-libs, zlib, bash-binsh, coreutils, gcc, grep]
+      - name: interpreter-version
+        packages: [bash-binsh]
         script: |
-          python3.12 -c 'import sys; print("%d.%d" % sys.version_info[:2])' | grep -qx 3.12
-          python3.12 -c 'import bz2, ctypes, decimal, hashlib, json, lzma, sqlite3, unicodedata, zlib; print("modules ok")'
-          python3.12 -c 'import cgi'
+          python3.12 -I -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+      - name: stdlib-path
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I -c 'import sysconfig; assert sysconfig.get_paths()["stdlib"] == "/usr/lib/python3.12"'
+      - name: compression-roundtrip
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import bz2, lzma, zlib
+          payload = bytes(range(256)) * 100
+          for compress, decompress in [
+              (bz2.compress, bz2.decompress),
+              (lzma.compress, lzma.decompress),
+              (zlib.compress, zlib.decompress),
+          ]:
+              assert decompress(compress(payload)) == payload
+          PY
+      - name: corrupt-stream
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import bz2, lzma, zlib
+          for decompress in (bz2.decompress, lzma.decompress, zlib.decompress):
+              try:
+                  decompress(b"not a compressed stream")
+              except (ValueError, EOFError, OSError, zlib.error, lzma.LZMAError):
+                  pass
+              else:
+                  raise AssertionError("malformed input accepted")
+          PY
+      - name: sha256
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import hashlib
+          assert (
+              hashlib.sha256(b"abc").hexdigest()
+              == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+          )
+          PY
+      - name: decimal
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import decimal
+          assert decimal.Decimal("0.1") + decimal.Decimal("0.2") == decimal.Decimal("0.3")
+          PY
+      - name: unicode
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import unicodedata
+          assert unicodedata.normalize("NFC", "e\u0301") == "\u00e9"
+          PY
+      - name: serialization
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import pickle, json
+          obj = {"unicode": "\u2603", "values": [None, True, 42]}
+          assert pickle.loads(pickle.dumps(obj)) == json.loads(json.dumps(obj)) == obj
+          PY
+      - name: xml
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import xml.etree.ElementTree as ET
+          assert ET.fromstring("<root><child>42</child></root>").findtext("child") == "42"
+          PY
+      - name: sqlite-constraints
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import sqlite3
+          with sqlite3.connect(":memory:") as db:
+              db.execute("CREATE TABLE example (id INTEGER PRIMARY KEY, value TEXT UNIQUE)")
+              db.execute("INSERT INTO example(value) VALUES (?)", ("payload",))
+              assert db.execute("SELECT value FROM example").fetchone() == ("payload",)
+              try:
+                  db.execute("INSERT INTO example(value) VALUES (?)", ("payload",))
+              except sqlite3.IntegrityError:
+                  pass
+              else:
+                  raise AssertionError("SQLite uniqueness lost")
+          PY
+      - name: history
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import readline
+          readline.clear_history()
+          readline.add_history("rpmx probe")
+          assert readline.get_history_item(1) == "rpmx probe"
+          readline.clear_history()
+          PY
+      - name: loopback
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import socket
+          with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+              listener.bind(("127.0.0.1", 0))
+              listener.settimeout(5)
+              listener.listen(1)
+              with socket.create_connection(listener.getsockname(), timeout=5) as client:
+                  accepted, _ = listener.accept()
+                  with accepted:
+                      accepted.settimeout(5)
+                      client.sendall(b"loopback")
+                      with accepted.makefile("rb") as incoming:
+                          assert incoming.read(8) == b"loopback"
+          PY
+      - name: tls-client-defaults
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import ssl
+          assert ssl.OPENSSL_VERSION
+          assert ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).verify_mode == ssl.CERT_REQUIRED
+          PY
+      - name: native-call
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import ctypes
+          libc = ctypes.CDLL(None)
+          libc.strlen.argtypes = [ctypes.c_char_p]
+          libc.strlen.restype = ctypes.c_size_t
+          assert libc.strlen(b"hello") == 5
+          PY
+      - name: temporary-files
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import tempfile, pathlib
+          payload = bytes(range(256)) * 100
+          with tempfile.TemporaryDirectory() as d:
+              p = pathlib.Path(d) / "payload"
+              p.write_bytes(payload)
+              assert p.read_bytes() == payload
+          PY
+      - name: subprocess
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import subprocess, sys
+          assert (
+              subprocess.check_output([sys.executable, "-I", "-c", "print(6*7)"], text=True)
+              == "42\n"
+          )
+          PY
+      - name: thread
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import threading
+          result = []
+          t = threading.Thread(target=lambda: result.append(42))
+          t.start()
+          t.join()
+          assert result == [42]
+          PY
+      - name: asyncio
+        packages: [bash-binsh]
+        script: |
+          python3.12 -I - <<'PY'
+          import asyncio
+          async def probe():
+              await asyncio.sleep(0)
+              return 42
+
+
+          assert asyncio.run(probe()) == 42
+          PY
+      - name: cgi-module
+        packages: [bash-binsh, coreutils]
+        script: |
+          python3.12 -I -c 'import cgi; assert cgi.__file__ == "/usr/lib/python3.12/cgi.py"'
           test ! -x /usr/lib/python3.12/cgi.py
-          python3.12 -c 'import ssl; print(ssl.OPENSSL_VERSION)'
-          python3.12 -c 'import readline; print("readline ok")'
-          python3.12 -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])' | grep -qx /usr/lib/python3.12
       - name: coinstall-default
         packages: [python-3.14-default]
         script: |
           python3.12 -c 'import sys; assert sys.version_info[:2] == (3, 12)'
           python3 -c 'import sys; assert sys.version_info[:2] == (3, 14)'
+      - name: syntax-error
+        packages: [bash-binsh]
+        script: |
+          export LC_ALL=C
+          status=0
+          python3.12 -I -c 'def broken(' > out 2> err || status=$?
+          [[ $status == 1 && ! -s out && $(<err) == *SyntaxError* ]]
 
   - name: python-3.12-libs
     summary: Python 3.12 runtime library
@@ -111,13 +291,20 @@ outputs:
       license:
         - /usr/share/licenses/python-3.12-libs/LICENSE
     tests:
-      - name: installed
-        packages: [bash-binsh]
+      - name: load-runtime
+        packages: [python-3.12, libffi]
         script: |
-          for lib in /usr/lib64/libpython3.12.so.* /usr/lib/libpython3.12.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3.12 -I - <<'PY'
+          import ctypes
+          lib = ctypes.CDLL("libpython3.12.so.1.0")
+          lib.Py_GetVersion.restype = ctypes.c_char_p
+          assert lib.Py_GetVersion().startswith(b"3.12.")
+          PY
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libpython3.12.so.*"]
 
   - name: python-3.12-default
     summary: Unversioned Python 3.12 command names
@@ -141,11 +328,16 @@ outputs:
         - python-3.14-default
         - python-3.15-default
     tests:
-      - name: installed
-        packages: [bzip2-libs, expat, libffi, zstd-libs, ncurses-libs, readline, sqlite-libs, xz-libs, zlib, bash-binsh, coreutils, gcc, grep]
+      - name: default-interpreter
+        packages: [coreutils]
         script: |
-          python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' | grep -qx 3.12
-          pydoc3 -h >/dev/null
+          test "$(readlink -f /usr/bin/python3)" = /usr/bin/python3.12
+          python3 -I -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+      - name: pydoc
+        packages: [bash-binsh]
+        script: |
+          pydoc3 json > help.txt
+          [[ $(<help.txt) == *"package json"* ]]
 
   - name: python-3.12-devel
     summary: Development files for Python 3.12
@@ -177,6 +369,29 @@ outputs:
           EOF
           gcc /tmp/embed.c $(python3.12-config --embed --cflags --ldflags) -o /tmp/embed
           /tmp/embed | grep -qx embedded
+      - name: extension
+        packages: [gcc, glibc-devel, grep, sed, bash-binsh, coreutils]
+        script: |
+          cat > extension.c <<'EOF'
+          #include <Python.h>
+          static PyObject *answer(PyObject *self, PyObject *args) {
+            (void)self;
+            (void)args;
+            return PyLong_FromLong(42);
+          }
+          static PyMethodDef methods[] = {
+              {"answer", answer, METH_NOARGS, "Return the answer"},
+              {NULL, NULL, 0, NULL}};
+          static struct PyModuleDef module = {
+              PyModuleDef_HEAD_INIT, "probe", NULL, -1, methods, NULL, NULL, NULL, NULL};
+          PyMODINIT_FUNC PyInit_probe(void) { return PyModule_Create(&module); }
+          EOF
+          gcc -shared -fPIC extension.c $(python3.12-config --cflags --ldflags) -o "probe$(python3.12-config --extension-suffix)"
+          python3.12 -c 'import probe; assert probe.answer() == 42'
+      - name: embed-metadata
+        packages: [pkgconf]
+        script: |
+          pkg-config --exists python-3.12-embed
 
   - name: python-3.12-doc
     summary: Documentation for Python 3.12
