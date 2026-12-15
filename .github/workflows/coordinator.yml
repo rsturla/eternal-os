@@ -208,31 +208,3 @@ jobs:
               jq -e '.claimed == true and .run == env.GITHUB_RUN_ID' response.json
             fi
           done
-
-  provision:
-    needs: deploy
-    if: github.event_name == 'push' && github.ref == 'refs/heads/build-infrastructure'
-    runs-on: ubuntu-26.04
-    permissions: {}
-    environment: coordinator-staging
-    timeout-minutes: 2
-    steps:
-      - name: Provision only the staging Workflow
-        env:
-          TOKEN: ${{ secrets.STAGING_WORKFLOW_PROVISION }}
-          ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          [[ "$ACCOUNT" == 30abddb26ad71eefd013c2d561a3948b && -n "$TOKEN" ]]
-          url="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workflows/eternal-build-staging-transactions"
-          request() {
-            curl -sS --max-time 20 -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@" "$url" -o response.json
-            jq '{success, errors, name: .result.name, script: .result.script_name, class: .result.class_name}' response.json
-          }
-          request
-          if jq -e '.success == false and .errors[0].code == 10200' response.json; then
-            request -X PUT --data '{"script_name":"eternal-build-staging","class_name":"StagingTransaction"}'
-            jq -e '.success == true' response.json
-            request
-          fi
-          jq -e '.success == true and .result.script_name == "eternal-build-staging" and .result.class_name == "StagingTransaction"' response.json
