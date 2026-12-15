@@ -36,6 +36,10 @@ def installed(directory: Path, arch: str):
         roots.append(lock['root_digest'])
         for packages in lock['packages'].values():
             names.update(rpm['name'] for rpm in packages)
+    locks = {path.resolve() for path in directory.rglob('root.lock.yaml')}
+    reported = {(ROOT / env['lock']).resolve() for env in report.get('environments', [])}
+    if locks != reported:
+        raise ValueError('incomplete acceptance environment report')
     return sorted(names), sorted(roots)
 
 
@@ -46,6 +50,11 @@ def inventory(state, arch):
     return [rpm for rpm in state['baseline'][arch] if rpm.get('source') not in replaced] + built
 
 
+def simple(name):
+    # RPM header and primary metadata usually supply bare capability names.
+    return not name.startswith('(') and not any(c in name for c in ' <>=\t')
+
+
 def fingerprint(rpms, installed):
     # Include competing providers. A new provider can change resolution even
     # when the previously installed binary is still available.
@@ -54,11 +63,15 @@ def fingerprint(rpms, installed):
         if rpm.get('name') in installed:
             required.update(rpm.get('requires', []))
             required.update(rpm.get('provides', []))
+            required.update(rpm.get('exclusions', []))
     complete = installed and installed <= {rpm.get('name') for rpm in rpms}
+    complete = complete and all(map(simple, required))
     files = {name for name in required if name.startswith('/')}
     inputs = sorted((rpm.get('name', ''), rpm.get('checksum') or rpm['sha256'])
                     for rpm in rpms if not complete or rpm.get('name') in required
                     or not required.isdisjoint(rpm.get('provides', []))
+                    or not required.isdisjoint(rpm.get('exclusions', []))
+                    or not all(map(simple, rpm.get('exclusions', [])))
                     or (files and any(item[0] in files for item in rpm.get('payload', []))))
     return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 
@@ -75,7 +88,9 @@ def candidates(state, arch, packages):
     for rpm in inventory(state, arch):
         for path, *_ in rpm.get('payload', []):
             providers[path].append(rpm)
-        for capability in {rpm['name'], *rpm['provides']}:
+        for capability in {rpm['name'], *rpm['provides'], *rpm.get('exclusions', [])}:
+            if not simple(capability):
+                return sorted(state['builds'])
             providers[capability].append(rpm)
     pending = [name for name, owner in owners.items() if owner in packages]
     for package in packages:
@@ -84,7 +99,7 @@ def candidates(state, arch, packages):
     while pending:
         need = pending.pop()
         # rpmx handles rich dependencies against the complete view.
-        if need.startswith('('):
+        if not simple(need):
             return sorted(state['builds'])
         for rpm in providers.pop(need, []):
             if rpm['name'] in owners:

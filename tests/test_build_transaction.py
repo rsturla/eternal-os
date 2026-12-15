@@ -857,9 +857,12 @@ class RepositoryMetadata(unittest.TestCase):
               <name>libx</name><checksum type="sha256">abc</checksum>
               <location xml:base="https://example.org/rolling/x86_64/" href="libx.rpm"/>
               <format><sourcerpm>x-stream-1-1.src.rpm</sourcerpm>
-              <provides><entry name="libx.so.1()(64bit)"/></provides><requires/></format>
+              <provides><entry name="libx.so.1()(64bit)"/></provides><requires/>
+              <conflicts><entry name="alt-x"/></conflicts>
+              <obsoletes><entry name="old-x"/></obsoletes></format>
               </package></metadata>''')
             record, = REPO.baseline_packages(repository)
+            self.assertEqual(record['exclusions'], ['alt-x', 'old-x'])
             self.assertEqual(record['source'], 'x-stream')
             self.assertEqual(record['url'], 'https://example.org/rolling/x86_64/libx.rpm')
             self.assertEqual(record['checksum'], 'sha256:abc')

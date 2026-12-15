@@ -16,6 +16,7 @@ class Output(TypedDict):
 
 
 class Provider(Output):
+    exclusions: NotRequired[list[str]]
     source: str
     requires: list[str]
 

@@ -37,6 +37,8 @@ def collect(args: Collect) -> None:
 
 
 def check_acceptance(state, arch, record):
+    if state.get('reused_from') and 'acceptance_inputs' not in record:
+        raise ValueError('missing acceptance inputs for resumed transaction')
     if 'accepted_by' in record and record.get('acceptance_policy') != acceptance.policy():
         raise ValueError('stale acceptance policy')
     if 'accepted_by' in record or 'acceptance_inputs' in record:

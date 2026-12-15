@@ -30,6 +30,10 @@ class AcceptanceInputs(unittest.TestCase):
         catalog = dict(app=dict(targets={'x86_64': dict(test_packages=[])}))
         state = dict(baseline={'x86_64': []}, builds=builds, catalog=catalog)
         self.assertEqual(acceptance.candidates(state, 'x86_64', ['app']), ['app', 'tool'])
+        self.rpms[3]['exclusions'] = ['app']
+        self.assertEqual(acceptance.candidates(state, 'x86_64', ['app']), ['app', 'other', 'tool'])
+        self.rpms[0]['requires'] = ['lib >= 2']
+        self.assertEqual(acceptance.candidates(state, 'x86_64', ['app']), sorted(builds))
         self.rpms[0]['requires'] = ['(tool or lib)']
         self.assertEqual(acceptance.candidates(state, 'x86_64', ['app']), sorted(builds))
 
@@ -39,6 +43,9 @@ class AcceptanceInputs(unittest.TestCase):
             rpm['sha256'] = 'changed'
             self.assertEqual(acceptance.fingerprint(self.rpms, self.installed) == before, rpm['name'] == 'other')
             rpm['sha256'] = rpm['name']
+        self.rpms[-1]['exclusions'] = ['lib']
+        self.assertNotEqual(acceptance.fingerprint(self.rpms, self.installed), before)
+        self.rpms[-1]['exclusions'] = []
         self.rpms[-1]['provides'].append('lib')
         self.assertNotEqual(acceptance.fingerprint(self.rpms, self.installed), before)
 
@@ -53,3 +60,7 @@ class AcceptanceInputs(unittest.TestCase):
         self.assertEqual(acceptance.installed(directory, 'x86_64'), (['tool'], ['root']))
         with self.assertRaisesRegex(ValueError, 'lock differs'):
             acceptance.installed(directory, 'aarch64')
+        report['environments'].clear()
+        (directory / 'results.json').write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, 'incomplete acceptance'):
+            acceptance.installed(directory, 'x86_64')

@@ -104,6 +104,8 @@ def baseline_packages(repository):
             'source': source_name(package.findtext('{*}format/{*}sourcerpm')),
             'provides': [entry.get('name') for entry in package.findall('{*}format/{*}provides/{*}entry')],
             'requires': [entry.get('name') for entry in package.findall('{*}format/{*}requires/{*}entry')],
+            'exclusions': [entry.get('name') for tag in ('conflicts', 'obsoletes')
+                           for entry in package.findall(f'{{*}}format/{{*}}{tag}/{{*}}entry')],
             'url': urllib.parse.urljoin(base.rstrip('/') + '/', href) if base else href,
             'checksum': f'{checksum.get("type")}:{checksum.text}',
             **({'evr': [version.get('epoch', '0'), version.get('ver'), version.get('rel')]} if version is not None else {}),
@@ -191,6 +193,7 @@ def inspect_rpm(path: Path) -> Candidate:
         payload.append([filename, archives.get(filename, fields[3]), fields[4], fields[-1]])
     record: Candidate = {'name': name, 'source': source_name(source), 'arch': arch, 'evr': evr,
             'provides': provides, 'requires': query('[%{REQUIRENAME}\n]'),
+            'exclusions': query('[%{CONFLICTNAME}\n][%{OBSOLETENAME}\n]'),
             'contract': dependency_contract(query, evr), 'exports': exports,
             'payload': sorted(payload), 'sha512': digest(path, 'sha512'), 'sha256': digest(path), 'file': path.name}
     if objects is not None:
