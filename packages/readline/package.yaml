@@ -25,14 +25,14 @@ package:
     product: readline
 
 sources:
-  - name: readline-8.3.tar.gz
-    kind: archive
-    digest: "sha512:513002753dcf5db9213dbbb61d51217245f6a40d33b1dd45238e8062dfa8eef0c890b87a5548e11db959e842724fb572c4d3d7fb433773762a63c30efe808344"
+  # Upstream tag readline-8.3
+  - name: readline-8.3
+    kind: git
+    digest: sha512:e8664e22e56910c22b241d873a2e6e7953bf8c6a45f448934484fe660910f3ffa1f990ffecc6e7e977067e6c23a2b6811161fea47fb6a87a7b3e873ad4291067
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/readline/readline-8.3.tar.gz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/readline/readline-8.3.tar.gz
+      - kind: git
+        url: https://git.savannah.gnu.org/git/readline.git
+        commit: 447b8290b3e2e2d117dc8e9cdb83b0dc6448a638
     extract:
       format: tar.gz
       strip-components: 1
