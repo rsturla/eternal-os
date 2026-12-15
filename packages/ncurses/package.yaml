@@ -110,7 +110,7 @@ outputs:
         - ncurses-base = ${package.version}-${package.release}
         - ncurses-libs = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: tool-versions
         packages: [bash-binsh, coreutils]
         script: |
           for command in tput infocmp tic; do
@@ -118,8 +118,47 @@ outputs:
             test "$${reported_version%.*}" = 'ncurses ${package.version}'
             [[ $${reported_version##*.} =~ ^[0-9]{8}$ ]]
           done
-          TERM=xterm tput cols
-
+      - name: terminfo-round-trip
+        packages: [bash-binsh, coreutils, diffutils]
+        files: tests
+        script: |
+          mkdir database
+          tic -x -o database "$TEST_FILES/eternal.terminfo"
+          infocmp -A "$PWD/database" eternal-test > regenerated.terminfo
+          text=$(cat regenerated.terminfo)
+          [[ $text == *'cols#80,'* && $text == *'lines#24,'* && $text == *'colors#8,'* ]] || {
+            printf 'unexpected custom terminal capabilities:\n%s\n' "$text" >&2
+            exit 1
+          }
+          mkdir second-database
+          tic -x -o second-database regenerated.terminfo
+          cmp database/e/eternal-test second-database/e/eternal-test
+      - name: columns
+        packages: [bash-binsh, ncurses-base]
+        script: |
+          export TERM=xterm
+          unset LINES COLUMNS
+          test "$(tput cols)" = 80
+      - name: colors
+        packages: [bash-binsh, ncurses-base]
+        script: |
+          export TERM=xterm
+          unset LINES COLUMNS
+          test "$(tput colors)" = 8
+      - name: cursor
+        packages: [bash-binsh, ncurses-base]
+        script: |
+          export TERM=xterm
+          unset LINES COLUMNS
+          test "$(tput cup 2 3)" = $'\e[3;4H'
+      - name: unknown-capability
+        packages: [bash-binsh, ncurses-base]
+        script: |
+          export TERM=xterm
+          unset LINES COLUMNS
+          status=0
+          tput nonexistent-capability 2>err || status=$?
+          [[ $status == 4 && -s err ]]
 
   - name: ncurses-base
     summary: Descriptions of common terminals
@@ -166,10 +205,16 @@ outputs:
       license:
         - /usr/share/licenses/ncurses-base/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, ncurses-libs]
+      - name: xterm
+        packages: [bash-binsh, ncurses]
         script: |
           test -f /usr/share/terminfo/x/xterm
+          infocmp xterm > entry
+          text=$(<entry)
+          [[ $text == *'cols#80,'* && $text == *'lines#24,'* && $text == *'colors#8,'* ]]
+      - name: linux
+        packages: [bash-binsh, coreutils]
+        script: |
           test -f /usr/share/terminfo/l/linux
 
   - name: ncurses-term
@@ -222,10 +267,13 @@ outputs:
       run:
         - ncurses-base = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, ncurses-libs]
+      - name: ansi80x25
+        packages: [bash-binsh, ncurses]
         script: |
           test -f /usr/share/terminfo/a/ansi80x25
+          infocmp ansi80x25 > entry
+          text=$(<entry)
+          [[ $text == *'cols#80,'* && $text == *'lines#25,'* && $text == *'colors#8,'* ]]
 
   - name: ncurses-libs
     summary: Terminal handling runtime libraries
@@ -242,13 +290,11 @@ outputs:
       run:
         - ncurses-base = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
-        script: |
-          for lib in /usr/lib64/libncurses.so.* /usr/lib/libncurses.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libncurses.so.[0-9]*", "libncursesw.so.[0-9]*", "libtinfo.so.[0-9]*"]
 
   - name: ncurses-devel
     summary: Development files for ncurses
@@ -262,6 +308,21 @@ outputs:
     dependencies:
       run:
         - ncurses-libs = ${package.version}-${package.release}
+    tests:
+      - name: capabilities
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, ncurses-base]
+        files: tests
+        script: |
+          export TERM=xterm
+          gcc -Wall -Wextra $(pkg-config --cflags ncursesw) "$TEST_FILES/behavior.c" $(pkg-config --libs ncursesw) -o probe
+          ./probe capabilities
+      - name: window-erase
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, ncurses-base]
+        files: tests
+        script: |
+          export TERM=xterm
+          gcc -Wall -Wextra $(pkg-config --cflags ncursesw) "$TEST_FILES/behavior.c" $(pkg-config --libs ncursesw) -o probe
+          ./probe window-erase
 
   - name: ncurses-doc
     summary: Documentation for ncurses
