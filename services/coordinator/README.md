@@ -383,3 +383,11 @@ verified outcome and commit. Remove both staging flags and deploy again
 after inspection. Omitting the binding does not delete Workflow history.
 Reverting the Worker must preserve the Durable Object namespace. An old
 Workflow cannot request a new launch after the deployment SHA changes.
+
+The [scoped deployment](https://github.com/rsturla/eternal-os/actions/runs/49537923932)
+at `ae521bf` bound the existing Workflow. An initial request returned HTTP
+404 shortly after deployment. The launcher retries only this response on
+the first idempotent start for up to 35 seconds of backoff. The [launch
+test](https://github.com/rsturla/eternal-os/actions/runs/49538217799)
+returned the same instance ID twice. The [inspection](https://github.com/rsturla/eternal-os/actions/runs/49538333745)
+confirmed the Workflow completed with a verified [child run](https://github.com/rsturla/eternal-os/actions/runs/49538247247).
