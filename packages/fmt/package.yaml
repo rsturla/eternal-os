@@ -19,12 +19,14 @@ package:
     product: fmt
 
 sources:
-  - name: fmt-12.2.1.tar.gz
-    kind: archive
-    digest: "sha512:d00479330c8b8c6a61a9420ac86c855964c3b611c0989158921a1ff7d1cac09f91cdec56219aebfbca0c47a3bdea98139620d45edaf14641b73288dcb3a6cc1c"
+  # Upstream tag 12.2.1
+  - name: fmt-12.2.1
+    kind: git
+    digest: sha512:e0d607cd35a21a8888f8f0aaca20a21e780eb62dfa904b46a4595afe6d54c9bbca700eb56bb5bbddd4a9525dd0345923b33fd0ae6b50af17b53b720060327aba
     locators:
-      - kind: https
-        url: https://github.com/fmtlib/fmt/archive/refs/tags/12.2.1.tar.gz
+      - kind: git
+        url: https://github.com/fmtlib/fmt.git
+        commit: 208219daff58f2a7438f6931cc2ddc358acf33ef
     extract:
       format: tar.gz
       strip-components: 1
