@@ -400,6 +400,9 @@ def dispatch(args):
     if not state['pending'] and not state['builds']:
         status(state['commit'], 'success', 'No RPM changes')
         return
+    if state['pending'] and (os.environ.get('GITHUB_EVENT_NAME') == 'merge_group'
+                             or context['source_ref'].removeprefix('refs/heads/').startswith('gh-readonly-queue/')):
+        raise ValueError('merge queue cannot dispatch builds; rebuild the PR against main')
     # A moving branch must not dispatch workers from a newer source tree.
     remote = subprocess.check_output(['git', 'ls-remote', 'origin', context['source_ref']], text=True).split()
     if len(remote) != 2 or remote[0] != state['commit']:

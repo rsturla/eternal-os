@@ -127,6 +127,31 @@ class WaveTransport(unittest.TestCase):
             ACTIONS.dispatch(argparse.Namespace(transaction=None))
         status.assert_called_once_with(SHA, 'success', 'No RPM changes')
 
+    @patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch')
+    def test_queue_can_only_dispatch_acceptance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            transaction = self.snapshot(Path(temporary))
+            args = argparse.Namespace(transaction=transaction)
+            state, context = ACTIONS.read(transaction)
+            with patch.object(ACTIONS, 'api') as api:
+                with patch.dict(os.environ, GITHUB_EVENT_NAME='merge_group'):
+                    with self.assertRaisesRegex(ValueError, 'cannot dispatch builds'):
+                        ACTIONS.dispatch(args)
+                context['source_ref'] = 'gh-readonly-queue/main/pr-85-' + 'b' * 40
+                ACTIONS.save(transaction, context)
+                with self.assertRaisesRegex(ValueError, 'cannot dispatch builds'):
+                    ACTIONS.dispatch(args)
+                api.assert_not_called()
+            state['pending'] = []
+            state['reasons'] = {}
+            (transaction / 'state.json').write_text(json.dumps(state))
+            with (patch.dict(os.environ, GITHUB_EVENT_NAME='merge_group', GITHUB_RUN_ID='14'),
+                  patch.object(ACTIONS.subprocess, 'check_output', return_value=SHA + ' refs/heads/' + context['source_ref']),
+                  patch.object(ACTIONS, 'api', return_value={'workflow_run_id': 15, 'html_url': 'url'}) as api):
+                ACTIONS.dispatch(args)
+                self.assertEqual(api.call_args_list[0].args[1]['inputs']['phase'], 'accept')
+
+    @patch.dict(os.environ, GITHUB_EVENT_NAME='pull_request')
     def test_branch_movement_cannot_dispatch_a_different_checkout(self):
         with tempfile.TemporaryDirectory() as temporary:
             transaction = self.snapshot(Path(temporary))
@@ -135,6 +160,7 @@ class WaveTransport(unittest.TestCase):
                     ACTIONS.dispatch(argparse.Namespace(transaction=transaction))
             api.assert_not_called()
 
+    @patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch')
     def test_dispatch_uses_the_saved_ref_and_snapshot_generation(self):
         with tempfile.TemporaryDirectory() as temporary:
             transaction = self.snapshot(Path(temporary))
