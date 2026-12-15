@@ -14,6 +14,7 @@ def worker_commands(parser):
     batch.set_defaults(function=native_batch.run, request=NativeBatch)
     for path in ('batch', 'assignment', 'state', 'inputs', 'output', 'cache'):
         batch.add_argument('--' + path, type=Path, required=True)
+    batch.add_argument('--payload-store', type=Path, help='use staged lock objects instead of per-recipe archives')
     batch.add_argument('--expected', required=True, help='batch SHA-256 from the trusted dispatcher')
     batch.add_argument('--rpmx', default=os.environ.get('RPMX', 'rpmx'))
     for name, function, request in (

@@ -10,12 +10,12 @@ import re
 import tempfile
 import time
 
-from eternal_build.adapters.events import operation
+from eternal_build.adapters.events import event, operation
 from eternal_build.adapters.storage import read_json, unique_fields, write
 from eternal_build.domain import identity
 from eternal_build.domain.requests import NativeBatch, Rebuild
 from eternal_build.planner.handoff import encode
-from eternal_build.services import artifacts
+from eternal_build.services import artifacts, native_inputs
 
 
 @dataclass(frozen=True)
@@ -76,10 +76,17 @@ def run(args: NativeBatch) -> None:
                 or data.get('recipe_hash') != state['catalog'][name]['hash']
                 or data.get('view') != state['interfaces'] or arch not in data.get('targets', {})):
             raise ValueError(f'wrong source or checkpoint for {name}')
+        archive = None if args.payload_store else directory / 'inputs'
+        if args.payload_store:
+            keys = native_inputs.locked(bundle / 'inputs' / f'{arch}.json', data['targets'][arch]['inputs'])
+            with operation('native.restore', package=name, arch=arch):
+                size = native_inputs.unpack(args.payload_store, args.cache, keys)
+                event('native.inputs', package=name, arch=arch, objects=len(keys), bytes=size)
+            batch.check_lease()
         with (tempfile.TemporaryDirectory(dir=args.output.parent) as tmp,
               operation('native.rebuild', package=name, arch=arch)):
             stage = Path(tmp)
-            artifacts.rebuild(Rebuild(arch=arch, bundle=bundle, transaction=args.state, inputs=directory / 'inputs',
+            artifacts.rebuild(Rebuild(arch=arch, bundle=bundle, transaction=args.state, inputs=archive,
                                       cache=args.cache, output=stage, rpmx=args.rpmx))
             result = stage / name / arch
             write(result / 'target.json', {'schema': 'native-result/v1', 'batch': args.expected,

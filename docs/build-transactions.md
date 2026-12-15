@@ -224,7 +224,12 @@ it from an untrusted download would let the worker substitute other inputs.
 
 Each item names a source and the SHA-256 of its verified
 `staged/NAME/bundle/manifest.json`. Supply its pinned architecture archive
-in `staged/NAME/inputs/`. The worker checks the planner decision, architecture,
+in `staged/NAME/inputs/` or pass `--payload-store DIRECTORY` with a
+[staged object directory](../scripts/eternal_build/services/native_inputs.py).
+In this mode the worker reads the pinned rpmx input records, restores
+only the requested payloads and verifies both the storage digest and the
+original lock digest. A second recipe rechecks cached bytes before use.
+The worker checks the planner decision, architecture,
 recipe, release and source view. Separate build roots share one job-local
 cache. A successful build atomically adds `NAME/ARCH/` to the output with a
 `target.json` reference to its binary manifest. Collect complete directories
