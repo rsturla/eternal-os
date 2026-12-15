@@ -55,15 +55,22 @@ async function installationToken(env: Bindings): Promise<string | undefined> {
   return installation.parse(await response.json()).token;
 }
 
-export async function getPullRequest(
-  env: Bindings,
-  number: number,
-): Promise<Response> {
+export async function readRevision(env: Bindings, number: number) {
   const token = await installationToken(env);
-  const url = `https://api.github.com/repos/${env.REPOSITORY}/pulls/${number}`;
-  return fetch(url, {
-    headers: token ? { ...headers, Authorization: `Bearer ${token}` } : headers,
-    redirect: "manual",
-    signal: AbortSignal.timeout(4000),
-  });
+  const signal = AbortSignal.timeout(4000);
+  function get(path: string) {
+    return fetch(`https://api.github.com/repos/${env.REPOSITORY}/${path}`, {
+      headers: token
+        ? { ...headers, Authorization: `Bearer ${token}` }
+        : headers,
+      redirect: "manual",
+      signal,
+    });
+  }
+  // GitHub's PR base.sha can still point at the commit from the last PR update.
+  const [pull, branch] = await Promise.all([
+    get(`pulls/${number}`),
+    get("git/ref/heads/main"),
+  ]);
+  return { pull, branch };
 }

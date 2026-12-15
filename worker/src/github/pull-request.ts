@@ -1,5 +1,5 @@
 import type { Bindings } from "../env";
-import { getPullRequest } from "./client";
+import { readRevision } from "./client";
 import { z } from "zod";
 
 const repository = z.object({ id: z.int().positive() });
@@ -53,20 +53,34 @@ export function parseRevision(
   return { number, head: pr.head.sha, base: pr.base.sha };
 }
 
-export async function checkRevision(env: Bindings, expected: Revision) {
-  const response = await getPullRequest(env, expected.number);
-  if (response.status === 404) return "stale";
-  if (!response.ok)
-    return response.headers.get("x-ratelimit-remaining") === "0"
-      ? "rate-limited"
-      : "unavailable";
-  const result = current.safeParse(await response.json());
+const mainRef = z.object({
+  ref: z.literal("refs/heads/main"),
+  object: z.object({ type: z.literal("commit"), sha: gitRef.shape.sha }),
+});
+
+export type CheckedRevision =
+  { tip: string } | "stale" | "rate-limited" | "unavailable";
+
+export async function checkRevision(
+  env: Bindings,
+  expected: Revision,
+): Promise<CheckedRevision> {
+  const { pull, branch } = await readRevision(env, expected.number);
+  if (pull.status === 404) return "stale";
+  for (const response of [pull, branch]) {
+    if (!response.ok)
+      return response.headers.get("x-ratelimit-remaining") === "0"
+        ? "rate-limited"
+        : "unavailable";
+  }
+  const result = current.safeParse(await pull.json());
   if (!result.success) return "stale";
   const pr = result.data;
-  return sameRepository(pr, env) &&
-    pr.number === expected.number &&
-    pr.head.sha === expected.head &&
-    pr.base.sha === expected.base
-    ? "current"
-    : "stale";
+  if (
+    !sameRepository(pr, env) ||
+    pr.number !== expected.number ||
+    pr.head.sha !== expected.head
+  )
+    return "stale";
+  return { tip: mainRef.parse(await branch.json()).object.sha };
 }

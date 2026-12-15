@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { exportPKCS8, generateKeyPair, jwtVerify } from "jose";
 import { afterEach, expect, it, vi } from "vitest";
-import { getPullRequest } from "../src/github/client";
+import { readRevision } from "../src/github/client";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -34,24 +34,25 @@ it("issues a repository-scoped read token and keeps the app JWT off PR reads", a
         permissions: { metadata: "read", pull_requests: "read" },
       });
     }
-    expect(url).toBe(
+    expect([
       "https://api.github.com/repos/rsturla/eternal-os/pulls/146",
-    );
+      "https://api.github.com/repos/rsturla/eternal-os/git/ref/heads/main",
+    ]).toContain(url);
     expect(auth).toBe("Bearer temporary");
     return Response.json({});
   });
   vi.stubGlobal("fetch", github);
-  await getPullRequest(
+  await readRevision(
     { ...app, APP_PRIVATE_KEY: await exportPKCS8(pair.privateKey) },
     146,
   );
-  expect(github).toHaveBeenCalledTimes(2);
+  expect(github).toHaveBeenCalledTimes(3);
 });
 
 it("rejects incomplete, revoked and overprivileged installations", async () => {
   const github = vi.fn();
   vi.stubGlobal("fetch", github);
-  await expect(getPullRequest(app, 146)).rejects.toThrow("Incomplete");
+  await expect(readRevision(app, 146)).rejects.toThrow("Incomplete");
   expect(github).not.toHaveBeenCalled();
   const pair = await generateKeyPair("RS256", { extractable: true });
   const bindings = {
@@ -59,13 +60,13 @@ it("rejects incomplete, revoked and overprivileged installations", async () => {
     APP_PRIVATE_KEY: await exportPKCS8(pair.privateKey),
   };
   github.mockResolvedValueOnce(new Response(null, { status: 401 }));
-  await expect(getPullRequest(bindings, 146)).rejects.toThrow("authenticate");
+  await expect(readRevision(bindings, 146)).rejects.toThrow("authenticate");
   github.mockResolvedValueOnce(
     Response.json({
       token: "temporary",
       permissions: { pull_requests: "read", contents: "write" },
     }),
   );
-  await expect(getPullRequest(bindings, 146)).rejects.toThrow();
+  await expect(readRevision(bindings, 146)).rejects.toThrow();
   expect(github).toHaveBeenCalledTimes(2);
 });
