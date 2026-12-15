@@ -118,14 +118,84 @@ outputs:
         - libxcrypt
         - pam
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc]
+      - name: account-defaults
+        packages: [bash-binsh, coreutils]
         script: |
-          useradd --help
-          groupadd --help
-          passwd --help
-          chage --help
           test -n "$(useradd -D)"
+      - name: create-account
+        packages: [bash-binsh, coreutils, grep, libc-bin]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/account.sh"
+          getent passwd rpmx-probe > entry
+          grep '^rpmx-probe:[^:]*:24567:24567:' entry
+      - name: duplicate-account
+        packages: [bash-binsh, coreutils, grep, libc-bin]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/account.sh"
+          status=0
+          useradd --uid 24568 --no-create-home rpmx-probe || status=$?
+          test "$status" = 9
+      - name: modify-account
+        packages: [bash-binsh, coreutils, grep, libc-bin]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/account.sh"
+          usermod --comment 'rpmx account test' --shell /bin/false rpmx-probe
+          getent passwd rpmx-probe > modified
+          grep 'rpmx account test:.*:/bin/false$' modified
+      - name: lock-account
+        packages: [bash-binsh, coreutils, grep, libc-bin]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/account.sh"
+          usermod --lock rpmx-probe
+          passwd -S rpmx-probe > status
+          grep '^rpmx-probe L' status
+      - name: password-aging
+        packages: [bash-binsh, coreutils, grep, libc-bin]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/account.sh"
+          chage -M 90 -W 7 rpmx-probe
+          chage -l rpmx-probe > aging.txt
+          grep -E '^Maximum number of days between password change[[:space:]]*:[[:space:]]*90$' aging.txt
+          grep -E '^Number of days of warning before password expires[[:space:]]*:[[:space:]]*7$' aging.txt
+      - name: remove-account
+        packages: [bash-binsh, coreutils, grep, libc-bin]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/account.sh"
+          userdel rpmx-probe
+          if getent passwd rpmx-probe; then exit 1; fi
+      - name: remove-group
+        packages: [bash-binsh, coreutils, grep, libc-bin]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/account.sh"
+          userdel rpmx-probe
+          groupdel rpmx-probe-group
+          if getent group rpmx-probe-group; then exit 1; fi
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libsubid.so.[0-9]*"]
 
   - name: shadow-utils-devel
     summary: Development files for shadow-utils
@@ -139,12 +209,51 @@ outputs:
       run:
         - shadow-utils = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc]
+      - name: uid-ranges
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        mode: transaction
+        files: tests
         script: |
-          printf '#include <shadow/subid.h>\nint main(void){return 0;}\n' > /tmp/subid.c
-          gcc /tmp/subid.c -lsubid -o /tmp/subid-test
-          /tmp/subid-test
+          export LC_ALL=C
+          sh "$TEST_FILES/subids.sh"
+          gcc -Wall -Wextra -Werror "$TEST_FILES/uid-ranges.c" -lsubid -o probe
+          ./probe
+      - name: gid-ranges
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/subids.sh"
+          gcc -Wall -Wextra -Werror "$TEST_FILES/gid-ranges.c" -lsubid -o probe
+          ./probe
+      - name: no-ranges
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/subids.sh"
+          gcc -Wall -Wextra -Werror "$TEST_FILES/no-ranges.c" -lsubid -o probe
+          ./probe
+      - name: uid-owners
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/subids.sh"
+          gcc -Wall -Wextra -Werror "$TEST_FILES/uid-owners.c" -lsubid -o probe
+          ./probe
+      - name: gid-owners
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        mode: transaction
+        files: tests
+        script: |
+          export LC_ALL=C
+          sh "$TEST_FILES/subids.sh"
+          gcc -Wall -Wextra -Werror "$TEST_FILES/gid-owners.c" -lsubid -o probe
+          ./probe
 
   - name: shadow-utils-doc
     summary: Documentation for shadow-utils
