@@ -11,12 +11,14 @@ package:
   license: MIT
   upstream: https://github.com/ToruNiina/toml11
 sources:
-- name: toml11-4.4.0.tar.gz
-  kind: archive
-  digest: sha512:1779c6b21a0a4000f49e5bf3a8b1288989622eb4a4e365cd6c49d9a8cc859ad18514b94dca63bd8a49f554aa7387882a1a089fadde267cebdf2a8aa49aacd11b
+# Upstream tag v4.4.0
+- name: toml11-4.4.0
+  kind: git
+  digest: sha512:75ead50c0c1c79fe63de0accd9f598234a1bf8ad27643b5b30ee3fc131e33c1c5daff544562f971e121e6b507b1212df16a9f328a2120982cd9edb71bd4b74c7
   locators:
-  - kind: https
-    url: https://github.com/ToruNiina/toml11/archive/refs/tags/v4.4.0.tar.gz
+  - kind: git
+    url: https://github.com/ToruNiina/toml11.git
+    commit: be08ba2be2a964edcdb3d3e3ea8d100abc26f286
   extract:
     format: tar.gz
     strip-components: 1
