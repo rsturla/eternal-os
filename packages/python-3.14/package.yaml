@@ -34,14 +34,16 @@ package:
     product: python
 
 sources:
-  - name: Python-3.14.10.tar.xz
-    kind: archive
-    digest: "sha512:730ea64f7e8815a5e1a4280b1205d77719875de630e6807b3140987b44e7b91215918cf75ed77250cf6feb5de98ff4175555cbba96eaf32564d2f421e723994a"
+  # Upstream tag v3.14.10
+  - name: Python-3.14.10
+    kind: git
+    digest: sha512:0931ad63042e2b18ee7e33430ca0c6ce210637f75f3431becda6905e81e9c3372d71158397078fd4b3c99953224c9fa768a225e58290a28baabb2caea09e4dc9
     locators:
-      - kind: https
-        url: https://www.python.org/ftp/python/3.14.10/Python-3.14.10.tar.xz
+      - kind: git
+        url: https://github.com/python/cpython.git
+        commit: b703b2c5e704341d61e367b9b940b77ed11dded0
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
