@@ -1,0 +1,49 @@
+name: Test published RPMs
+
+on:
+  schedule:
+    - cron: '21 4 * * 0'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      packages:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: ./.github/actions/setup-rpmx
+      - name: Run native installed tests
+        env:
+          BASE: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
+          PACKAGES: ${{ inputs.packages || 'all' }}
+          COMMIT: ${{ inputs.commit }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          ./scripts/eternal-build accept-rolling --arch "$ARCH" --published "$BASE/rolling" \
+            --packages "$PACKAGES" --commit "$COMMIT" --output .work/reports
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rolling-tests-${{ matrix.arch }}
+          path: .work/reports
+          retention-days: 7

@@ -33,6 +33,8 @@ jobs:
     env:
       INTEGRATION_URL: ${{ vars.INTEGRATION_URL }}
     outputs:
+      test_packages: ${{ steps.selection.outputs.test_packages }}
+      published_commit: ${{ steps.selection.outputs.published_commit }}
       empty: ${{ steps.selection.outputs.empty }}
       wave: ${{ steps.plan.outputs.wave }}
     steps:
@@ -153,3 +155,11 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+
+  test-published:
+    needs: plan
+    if: needs.plan.outputs.test_packages != ''
+    uses: ./.github/workflows/accept-rolling.yml
+    with:
+      packages: ${{ needs.plan.outputs.test_packages }}
+      commit: ${{ needs.plan.outputs.published_commit }}

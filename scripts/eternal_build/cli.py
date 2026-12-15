@@ -12,7 +12,7 @@ from eternal_build.adapters.events import operation
 from eternal_build.domain.requests import Advance, Collect, Execute, Export, Initialise, Release, Report, Resume
 from eternal_build.planner import graph
 from eternal_build.planner.report import report
-from eternal_build.services import execution, publication, transaction
+from eternal_build.services import execution, publication, rolling_tests, transaction
 from eternal_build.worker_cli import worker_commands
 
 
@@ -98,7 +98,7 @@ def github_commands(parser):
     lint.add_argument('--base', required=True)
     lint.set_defaults(function=github.lint)
     for name, function in [('restore', github.restore), ('init', github.initialise), ('describe', github.describe), ('sources', github.sources),
-                           ('record', github.record), ('dispatch', github.dispatch)]:
+                           ('test-inputs', github.test_inputs), ('record', github.record), ('dispatch', github.dispatch)]:
         command = commands.add_parser(name)
         command.add_argument('--transaction', type=Path, default=Path('.work/transaction'))
         command.set_defaults(function=function)
@@ -116,6 +116,9 @@ def github_commands(parser):
             command.add_argument('--base', help='Allow a settled candidate with the exact merged base tree')
             command.add_argument('--output', type=Path, default=Path('.work/previous'))
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
+        if name == 'test-inputs':
+            command.add_argument('--arch', required=True, choices=graph.ARCHES)
+            command.add_argument('--packages', required=True, type=json.loads)
         if name == 'sources':
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
     command = commands.add_parser('preflight')
@@ -176,8 +179,16 @@ def parser() -> argparse.ArgumentParser:
     execute.add_argument('--output', type=Path, required=True)
     execute.add_argument('--cache', type=Path, default=Path.home() / '.cache/rpmx/cas')
     execute.add_argument('--rpmx', default=os.environ.get('RPMX', 'rpmx'))
+    execute.add_argument('--previous-candidate', type=Path, help='verified candidate for a resumed transaction')
     execute.add_argument('--max-waves', type=int, default=32)
     execute.set_defaults(function=execution.build, request=Execute)
+    rolling = commands.add_parser('accept-rolling', help='run installed tests against published RPMs')
+    rolling.add_argument('--arch', choices=graph.ARCHES, required=True)
+    rolling.add_argument('--published', default='https://packages.eternal.sturla.tech/rolling')
+    rolling.add_argument('--packages', default='all', help='all or a JSON list of recipe names')
+    rolling.add_argument('--commit', help='require this published commit')
+    rolling.add_argument('--output', type=Path, required=True)
+    rolling.set_defaults(function=rolling_tests.run)
     clean = commands.add_parser('bootstrap', help='build downstream from the local ladder without publication')
     clean.add_argument('--plan-only', action='store_true', help='resolve the first wave without building it')
     clean.set_defaults(function=bootstrap)

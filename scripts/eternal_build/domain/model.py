@@ -52,6 +52,8 @@ class Repository(TypedDict):
 
 
 class Target(TypedDict):
+    has_tests: NotRequired[bool]
+    test_packages: NotRequired[list[str]]
     sources: list[str]
     outputs: list[Output]
     provides: list[str]
@@ -96,6 +98,7 @@ class BuildTarget(TypedDict):
 
 
 class Build(TypedDict):
+    built_recipe: NotRequired[str]
     wave: int
     view: Interfaces
     targets: dict[str, BuildTarget]

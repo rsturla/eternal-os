@@ -18,6 +18,7 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 
 from eternal_build.adapters import rpmx as recipe_inputs
+from eternal_build.planner import acceptance
 from eternal_build.adapters.events import operation, identity
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters.repository import frozen_view
@@ -250,13 +251,15 @@ def import_inputs(archive, cache):
                 shutil.copyfile(temporary.name, destination)
 
 
-def load_bundle(bundle):
+def load_bundle(bundle, *, sources=True):
     data = json.loads((bundle / 'manifest.json').read_text())
     if data['schema'] != 2 or not data['sources'] or not data['targets']:
         raise ValueError('invalid source manifest')
     if data['rpmx'] != (ROOT / '.rpmx-revision').read_text().strip():
         raise ValueError('source manifest uses another rpmx revision')
     verify_file(bundle / 'test-profile.yaml', data['test_profile'])
+    if not sources:
+        return data  # Acceptance only needs the descriptor. Export checks every SRPM.
     for source in data['sources']:
         if Path(source['file']).name != source['file'] or not source['file'].endswith('.src.rpm'):
             raise ValueError('invalid source RPM filename')
@@ -313,10 +316,10 @@ def rebuild(args: Rebuild) -> None:
     })
 
 
-def accept(args: Accept) -> None:
+def accept(args: Accept, *, state=None) -> None:
     import yaml
 
-    data = load_bundle(args.bundle)
+    data = load_bundle(args.bundle, sources=state is None)
     source = args.binaries / data['package'] / args.arch
     record = json.loads((source / 'source-manifest.json').read_text())
     if record['source_manifest'] != digest(args.bundle / 'manifest.json'):
@@ -345,7 +348,18 @@ def accept(args: Accept) -> None:
                    env=dict(os.environ, RPMX=args.rpmx) if args.rpmx else None)
     for name, expected in record['binaries'].items():
         verify_file(output / name, expected)
-    record['acceptance'] = 'passed' if data['has_tests'][args.arch] else 'not-required'
+    required = data['has_tests'][args.arch]
+    if state is not None:
+        recipe = state['catalog'][data['package']]
+        required = recipe['targets'][args.arch].get('has_tests', required)
+        record['tested_recipe'] = recipe['hash']
+    record['acceptance'] = 'passed' if required else 'not-required'
+    if record['acceptance'] == 'passed':
+        record['installed'], record['test_roots'] = acceptance.installed(output / 'acceptance', args.arch)
+    if state is not None:
+        record['acceptance_inputs'] = acceptance.fingerprint(
+            acceptance.inventory(state, args.arch), set(record.get('installed', [])))
+    record['acceptance_policy'] = acceptance.policy()
     record['acceptance_repository'] = digest(args.repository / args.arch / 'repodata/repomd.xml')
     write_json(output / 'source-manifest.json', record)
 
@@ -365,10 +379,10 @@ def accept_batch(args: Acceptance) -> None:
         accept(Accept(rpmx=getattr(args, 'rpmx', None), bundle=args.artifacts / f'source-w{wave}-{package}',
                                   binaries=args.artifacts / f'binary-w{wave}-{package}-{args.arch}',
                                   repository=args.repository, arch=args.arch,
-                                  output=args.output / f'accepted-{package}-{args.arch}'))
+                                  output=args.output / f'accepted-{package}-{args.arch}'), state=state)
 
 
-def verify(args: Verify) -> None:
+def verify(args: Verify, *, recipe=None) -> None:
     data = load_bundle(args.bundle)
     for arch in data['targets']:
         directory = args.output / data['package'] / arch
@@ -377,7 +391,12 @@ def verify(args: Verify) -> None:
             data['package'], arch, digest(args.bundle / 'manifest.json')
         ):
             raise ValueError(f'build source differs for {arch}')
-        expected_acceptance = 'passed' if data['has_tests'][arch] else 'not-required'
+        required = data['has_tests'][arch]
+        if recipe:
+            required = recipe['targets'][arch].get('has_tests', required)
+            if record.get('tested_recipe', data['recipe_hash']) != recipe['hash']:
+                raise ValueError('acceptance used another recipe')
+        expected_acceptance = 'passed' if required else 'not-required'
         if record['acceptance'] != expected_acceptance:
             raise ValueError(f'package acceptance did not pass for {arch}')
         if not record['binaries'] or set(record['binaries']) != {rpm.name for rpm in directory.glob('*.rpm')}:

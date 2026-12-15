@@ -19,7 +19,7 @@ class Executor(Protocol):
 def build(args: Execute, executor: Executor | None = None) -> None:
     if args.max_waves < 1:
         raise ValueError('max-waves must be positive')
-    executor = executor or LocalExecutor(args.artifacts, args.cache, args.rpmx)
+    executor = executor or LocalExecutor(args.artifacts, args.cache, args.rpmx, args.previous_candidate)
     state = load_state(args.state)
     if not state['pending'] and not state['builds']:
         return

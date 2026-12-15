@@ -115,13 +115,6 @@ jobs:
             ./scripts/eternal-build seal --state .work/transaction/state.json \
               --artifacts .work/candidates --output .work/repository
           fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: transaction-w${{ steps.advance.outputs.wave }}
-          path: .work/transaction/
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
       - name: Upload next candidate pool
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -135,6 +128,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/eternal-build github sources --artifacts .work/pool
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: transaction-w${{ steps.advance.outputs.wave }}
+          path: .work/transaction/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - name: Upload sealed acceptance inputs
         if: hashFiles('.work/repository/**/repomd.xml') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -163,6 +163,7 @@ jobs:
     with:
       packages: ${{ toJSON(matrix.packages) }}
       batch: ${{ matrix.batch }}
+      wave: ${{ inputs.wave }}
       arch: ${{ matrix.arch }}
       runner: ${{ matrix.runner }}
       snapshot_run: ${{ inputs.snapshot_run }}

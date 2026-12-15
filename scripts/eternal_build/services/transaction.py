@@ -24,7 +24,7 @@ from eternal_build.adapters.repository import (
 from eternal_build.evidence.fingerprints import archive_fingerprint, dependency_contract, fingerprint
 from eternal_build.planner.convergence import record_wave
 from eternal_build.planner.impact import remember, verify_capabilities, verify_linkage
-from eternal_build.planner.inputs import CHECKPOINT_INPUTS, selected as changed_recipes, tree_inputs
+from eternal_build.planner.inputs import CHECKPOINT_INPUTS, selected as changed_recipes, tests_only, tree_inputs
 from eternal_build.planner.report import report
 from eternal_build.planner.providers import choices
 from eternal_build.planner.readiness import bootstrap_wave, resolve_targets
@@ -60,6 +60,9 @@ def catalog(arches=ARCHES, *, root_packages=None) -> dict[str, Package]:
             cells = plan['cells']
             outputs = [output for cell in cells for output in cell['outputs']]
             targets[arch] = {
+                'test_packages': sorted({capability(value) for cell in cells for test in cell.get('tests', [])
+                                         if not test.get('optional') for value in test.get('packages', [])}),
+                'has_tests': any(not test.get('optional') for cell in cells for test in cell.get('tests', [])),
                 'sources': sorted({cell['package'] for cell in cells}),
                 'provides': sorted({output['name'] for output in outputs} |
                                    {capability(value) for output in outputs for value in output['provides']}),
@@ -222,7 +225,7 @@ def build_inputs(tree, package):
 
 
 def reuse(args: Resume) -> None:
-    """Carry verified builds into a new source tree; accept everything again."""
+    """Carry verified builds into a new source tree and recheck acceptance separately."""
     if args.state.exists():
         raise ValueError(f'transaction already exists: {args.state}')
     if capture('git', '-C', ROOT, 'rev-parse', 'HEAD').strip() != args.commit or capture(
@@ -245,6 +248,12 @@ def reuse(args: Resume) -> None:
     changed = sorted(name for name in recipes
                      if recipes[name] != state['catalog'].get(name)
                      or build_inputs(old_tree, name) != build_inputs(tree, name))
+    for name in set(changed) & state['builds'].keys():
+        if (state['catalog'][name]['hash'] != recipes[name]['hash']
+                and build_inputs(old_tree, name) != build_inputs(tree, name)
+                and tests_only(ROOT, old_tree, tree, name)):
+            state['builds'][name].setdefault('built_recipe', state['catalog'][name]['hash'])
+            changed.remove(name)
     for arch in architectures(state):
         baseline = args.previous.parent / 'baseline' / arch
         inventory = baseline_packages(baseline)

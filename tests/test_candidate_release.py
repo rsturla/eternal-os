@@ -51,6 +51,9 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
         rpm.write_bytes(binary.read_bytes() if binary else arch.encode())
         ARTIFACTS.write_json(accepted / 'source-manifest.json', {
             'schema': 1, 'package': 'probe', 'arch': arch, 'source_manifest': ARTIFACTS.digest(bundle / 'manifest.json'),
+            'acceptance_policy': acceptance.policy(),
+            'acceptance_inputs': acceptance.fingerprint([*(baseline or {}).get(arch, []),
+                                                       dict(name='probe', sha256=ARTIFACTS.digest(rpm))], set()),
             'consumed': ['tool'], 'binaries': {rpm.name: ARTIFACTS.digest(rpm)}, 'acceptance': 'passed', 'acceptance_repository': arch,
         })
         targets[arch] = {'consumed': ['tool'], 'rpms': [{'file': rpm.name, 'name': identity[0], 'evr': identity[1:], 'sha256': ARTIFACTS.digest(rpm), 'source': 'publish-fixture' if binary else 'probe'}]}
@@ -103,6 +106,14 @@ class AcceptedCandidate(unittest.TestCase):
         output = self.root / 'repacked'
         EXPORT.pack(argparse.Namespace(state=self.root / 'state.json', artifacts=pool, output=output))
         EXPORT.verify_candidate(output, TREE, SHA)
+
+    def test_stale_receipt_cannot_be_rebound_to_changed_inputs(self):
+        state, pool = self.reuse_inputs()
+        acceptance.reuse(state, pool, self.candidate, 42)
+        state['baseline']['aarch64'].append(dict(name='provider', checksum='changed'))
+        ARTIFACTS.write_json(self.root / 'state.json', state)
+        with self.assertRaisesRegex(ValueError, 'stale acceptance'):
+            EXPORT.pack(argparse.Namespace(state=self.root / 'state.json', artifacts=pool, output=self.root / 'stale'))
 
     def test_changed_provider_retests_only_affected_architecture(self):
         state, pool = self.reuse_inputs()
