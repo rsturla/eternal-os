@@ -65,11 +65,39 @@ outputs:
       config:
         - /etc/ca-certificates.conf
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, findutils]
+      - name: configured-roots
+        packages: [bash-binsh, python3]
         script: |
-          test -n "$(find /usr/share/ca-certificates -name '*.crt' -print -quit)"
-          test -s /etc/ca-certificates.conf
+          python3 -I - <<'PY'
+          import glob, pathlib
+          paths = glob.glob("/usr/share/ca-certificates/mozilla/*.crt")
+          assert len(paths) > 50, len(paths)
+          configured = [
+              line.strip()
+              for line in pathlib.Path("/etc/ca-certificates.conf").read_text().splitlines()
+              if line.strip() and not line.startswith("#")
+          ]
+          assert configured
+          actual = {
+              str(pathlib.Path(path).relative_to("/usr/share/ca-certificates"))
+              for path in paths
+          }
+          assert set(configured) == actual, (
+              "certificate configuration does not match installed roots"
+          )
+          PY
+      - name: load-individual-roots
+        packages: [bash-binsh, python3]
+        script: |
+          python3 -I - <<'PY'
+          import glob, ssl
+          paths = glob.glob("/usr/share/ca-certificates/mozilla/*.crt")
+          assert len(paths) > 50, len(paths)
+          for path in paths:
+              context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+              context.load_verify_locations(cafile=path)
+              assert context.cert_store_stats()["x509_ca"] >= 1, path
+          PY
 
   - name: ca-certificates-bundle
     summary: Concatenated Mozilla CA certificate bundle
@@ -83,10 +111,36 @@ outputs:
       license:
         - /usr/share/licenses/ca-certificates-bundle/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: bundle-aliases
+        packages: [bash-binsh, python3]
         script: |
-          test -s /etc/ssl/certs/ca-certificates.crt
-          test -s /etc/ssl/cert.pem
-          test -s /etc/pki/tls/certs/ca-bundle.crt
-          test "$(head -1 /etc/ssl/certs/ca-certificates.crt)" = "-----BEGIN CERTIFICATE-----"
+          python3 -I - <<'PY'
+          import pathlib
+          paths = [
+              "/etc/ssl/certs/ca-certificates.crt",
+              "/etc/ssl/cert.pem",
+              "/etc/ssl/certs/ca-bundle.crt",
+              "/etc/pki/tls/certs/ca-bundle.crt",
+          ]
+          data = pathlib.Path(paths[0]).read_bytes()
+          assert data.startswith(b"-----BEGIN CERTIFICATE-----")
+          assert data.count(b"-----BEGIN CERTIFICATE-----") > 50
+          for path in paths:
+              assert pathlib.Path(path).read_bytes() == data, path
+          PY
+      - name: load-bundle
+        packages: [bash-binsh, python3]
+        script: |
+          python3 -I - <<'PY'
+          import ssl
+          paths = [
+              "/etc/ssl/certs/ca-certificates.crt",
+              "/etc/ssl/cert.pem",
+              "/etc/ssl/certs/ca-bundle.crt",
+              "/etc/pki/tls/certs/ca-bundle.crt",
+          ]
+          for path in paths:
+              context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+              context.load_verify_locations(cafile=path)
+              assert context.cert_store_stats()["x509_ca"] > 50
+          PY
