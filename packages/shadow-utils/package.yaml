@@ -20,12 +20,14 @@ package:
     product: shadow
 
 sources:
-  - name: shadow-4.20.3.tar.gz
-    kind: archive
-    digest: "sha512:bac8358064019ae8dea4a66e739dc39d4d5dff245a3df979d526d183e0889854587534ad91b70cbd905fa30260930f903a1ecd4eb8380570c1d94b0b88780c66"
+  # Upstream tag 4.20.3
+  - name: shadow-4.20.3
+    kind: git
+    digest: sha512:e3667836b098503128f161621411b4e16526639d302e2275b11b072bcb1676057f73303e3ecb1c3b2d3487ed8f359cdd5d20ca8da3045c17c1e5f8ae5e6d6662
     locators:
-      - kind: https
-        url: https://github.com/shadow-maint/shadow/archive/refs/tags/4.20.3.tar.gz
+      - kind: git
+        url: https://github.com/shadow-maint/shadow.git
+        commit: 7188fbf46f397ab40d2e77d6f0bb8ebbe479cc0c
     extract:
       format: tar.gz
       strip-components: 1
