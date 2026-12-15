@@ -1,0 +1,43 @@
+name: Staging base image
+on:
+  push:
+    branches: [build-infrastructure]
+    paths:
+      - .github/workflows/base-image.yml
+      - scripts/eternal_build/services/base_image.py
+      - scripts/eternal_build/services/check_base.sh
+      - tests/stage_base.sh
+      - packages/shadow-utils/**
+      - profiles/eternal.profile.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Fresh eternal-base (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rpmx
+      - run: tests/stage_base.sh "$RUNNER_TEMP/base"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: base-${{ matrix.arch }}
+          path: ${{ runner.temp }}/base/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

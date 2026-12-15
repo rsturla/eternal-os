@@ -12,7 +12,7 @@ from eternal_build.domain.requests import Advance, Collect, Execute, Export, Ini
 from eternal_build.planner import graph, retirements
 from eternal_build.planner.report import report
 from eternal_build.planner.handoff import handoff
-from eternal_build.services import execution, publication, transaction
+from eternal_build.services import base_image, execution, publication, transaction
 from eternal_build.worker_cli import worker_commands
 
 
@@ -69,6 +69,12 @@ def transaction_commands(operations):
 
 def publication_commands(parser):
     commands = parser.add_subparsers(dest='operation', required=True)
+    base = commands.add_parser('check-base', help='verify a signed native eternal-base install offline')
+    base.add_argument('--repository', type=Path, required=True)
+    base.add_argument('--public-key', type=Path, required=True)
+    base.add_argument('--index-sha256', required=True)
+    base.add_argument('--output', type=Path, required=True)
+    base.set_defaults(function=base_image.check)
     collect_parser = commands.add_parser('collect')
     collect_parser.add_argument('--states', type=Path, required=True)
     collect_parser.set_defaults(function=publication.collect, request=Collect)
