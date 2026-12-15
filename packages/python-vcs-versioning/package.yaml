@@ -9,12 +9,14 @@ package:
   license: MIT
   upstream: https://github.com/pypa/setuptools-scm
 sources:
-- name: vcs_versioning-2.6.0.tar.gz
-  kind: archive
-  digest: sha512:dcae42cc2daa2918096c100d17dd2a9de7f83e79db98194bbc7ed4508dc9f90ab2ac26d8164f8ae0cd0b69ef0879e12d243b479ebe15338ad4ea872d4182a0d2
+# Upstream tag vcs-versioning-v2.6.0
+- name: vcs_versioning-2.6.0
+  kind: git
+  digest: sha512:c701c6ef87f8e485433749e44f154175ee2e767dc48095caa738392ef618a56a9ee7853201624691fa6c7dfbf678c82d636cf20b029f7d8985b500195e3897fb
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/ad/e7/2a691db7d076b75d099fdba1a14cd966931f2aeb591e77f6d22f15097326/vcs_versioning-2.6.0.tar.gz
+  - kind: git
+    url: https://github.com/pypa/setuptools-scm.git
+    commit: fa5c2319fef46bea5e387e1329245e7eaffa6f1e
   extract:
     format: tar.gz
     strip-components: 1
@@ -54,17 +56,24 @@ build:
   - python-3.14-setuptools
   - python-3.14-packaging
   pipeline:
+  - cwd: ${source.dir}/vcs-versioning
+    runs: |
+      # Supply the release version without a Git checkout or build-time date.
+      printf 'Version: %s\n' "${package.version}" > PKG-INFO
   - uses: python/build-wheel
+    cwd: ${source.dir}/vcs-versioning
     with:
       python: python3.14
       build-package: python-3.14-build
   - uses: python/install-wheel
+    cwd: ${source.dir}/vcs-versioning
     with:
       python: /usr/bin/python${matrix.python.version}
       pip-python: python3.14
       script-version: ${matrix.python.version}
       pip-package: python-3.14-pip
   - uses: license/copy
+    cwd: ${source.dir}/vcs-versioning
     with:
       files:
       - LICENSE.txt
