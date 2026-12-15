@@ -12,12 +12,14 @@ package:
   upstream: https://jqlang.org/
 
 sources:
-  - name: jq-1.8.2.tar.gz
-    kind: archive
-    digest: "sha512:fccc19e0806ea5da0db01bb6bab1538940fc6af4b9cde25bfa0ef3168fba3d884a47335cea9848b4733347f4a5591dc91fe59a092544b870feb4faf64ce4766f"
+  # Upstream tag jq-1.8.2
+  - name: jq-1.8.2
+    kind: git
+    digest: sha512:b6b8a58514d9aeb069b3137c6059fb5fa2d4f5b4ead74ba635ea41715a54b4638525711dbd559a75f48be4e070baaf3ed1384112e8e0e13d92b2e9bece3c0eea
     locators:
-      - kind: https
-        url: https://github.com/jqlang/jq/archive/34f7186b86743a083a589741b6cea95293524108.tar.gz
+      - kind: git
+        url: https://github.com/jqlang/jq.git
+        commit: 34f7186b86743a083a589741b6cea95293524108
     extract:
       format: tar.gz
       strip-components: 1
