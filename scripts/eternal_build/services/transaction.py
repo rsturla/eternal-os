@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 from eternal_build.evidence import generation as evidence, recovery
 from eternal_build.adapters.events import event, identity, operation
-from eternal_build.adapters.storage import save_state
+from eternal_build.adapters.storage import readiness_lock, save_state
 from eternal_build.domain.state import InvalidTransition
 from eternal_build.adapters import repository
 from eternal_build.adapters.repository import (
@@ -244,6 +244,15 @@ def reuse(args: Resume) -> None:
             if record['binaries'] != expected:
                 raise ValueError(f'reused candidate differs from transaction: {package}/{arch}')
     retry = set(state.get('invalidated', [])) | set(state['pending'])
+    # Queue revalidation needs the original lock for every retained target.
+    # Older resumes sometimes carried the RPMs without those locks.
+    locks = []
+    for name in sorted(set(state['builds']) - set(changed) - retry):
+        paths = [readiness_lock(state['builds'][name]['wave'], name, arch) for arch in architectures(state)]
+        if all((args.previous.parent / path).is_file() for path in paths):
+            locks.extend(paths)
+        else:
+            retry.add(name)
     state['reused_from'] = {'commit': state['commit'], 'tree': old_tree,
                           'packages': sorted(set(state['builds']) - set(changed) - retry)}
     state['commit'] = args.commit
@@ -264,14 +273,24 @@ def reuse(args: Resume) -> None:
     # Only roll back a directory we created. A retry must never merge an old
     # baseline with the one just verified against the previous checkpoint.
     baseline = args.state.parent / 'baseline'
+    readiness = args.state.parent / 'readiness'
     baseline.mkdir(parents=True)
+    created_readiness = False
     try:
+        readiness.mkdir()
+        created_readiness = True
+        for path in locks:
+            destination = args.state.parent / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(args.previous.parent / path, destination)
         shutil.copytree(args.previous.parent / 'baseline', baseline, dirs_exist_ok=True)
         state['pending'] = select_wave(state, args, set(state['reasons']), indexes)
         save_state(args.state, state)
     except BaseException:
         if not args.state.exists():
             shutil.rmtree(baseline)
+            if created_readiness:
+                shutil.rmtree(readiness)
         raise
     emit(state)
 
