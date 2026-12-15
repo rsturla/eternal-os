@@ -22,6 +22,7 @@ from eternal_build.adapters.repository import (
     read_remote, run, snapshot_key, verify_repairs, view, write,
 )
 from eternal_build.evidence.fingerprints import archive_fingerprint, dependency_contract, fingerprint
+from eternal_build.planner.convergence import record_wave
 from eternal_build.planner.impact import remember, verify_capabilities, verify_linkage
 from eternal_build.planner.inputs import CHECKPOINT_INPUTS, selected as changed_recipes, tree_inputs
 from eternal_build.planner.report import report
@@ -261,6 +262,7 @@ def reuse(args: Resume) -> None:
     state['invalidated'] = sorted(set(changed) | retry)
     if not state['pending'] or changed:
         state['wave_start'] = state['wave']
+        state.pop('closure_history', None)
     elif state['wave'] - state.get('wave_start', 0) >= 32:
         raise ValueError('checkpoint exhausted the rebuild wave limit')
     if not state['pending']:
@@ -407,8 +409,7 @@ def advance(args: Advance) -> None:
     state['reasons'] = next_packages(state, indexes)
     state['wave'] += 1
     state['pending'] = select_wave(state, args, set(state['reasons']), indexes)
-    if state['pending'] and (args.final or state['wave'] - state.get('wave_start', 0) >= 32):
-        raise InvalidTransition(f'rebuild closure did not settle: {state["reasons"]}')
+    record_wave(state, indexes, args.state, args.final)
     save_state(args.state, state)
     emit(state)
 

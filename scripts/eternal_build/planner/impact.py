@@ -7,6 +7,7 @@ import json
 import re
 
 from eternal_build.domain.elf import Object
+from eternal_build.planner.index import intermediate_offers
 from eternal_build.evidence.elf import affected, parse
 from eternal_build.evidence.fingerprints import DOCUMENTATION, fingerprint
 from eternal_build.domain.model import Candidate, Surface, Transaction
@@ -166,7 +167,13 @@ def verify_linkage(state: Transaction) -> None:
                         if key == current:
                             objects[f'{name}:{path}'] = obj
                         if shared_library(path) and obj['soname']:
-                            providers.setdefault(obj['soname'], set()).update(obj['exports'])
+                            # A previous provider might have supplied a symbol.
+                            # Every current alternative must still supply it.
+                            soname = obj['soname']
+                            if providers is libraries and soname in providers:
+                                providers[soname].intersection_update(obj['exports'])
+                            else:
+                                providers.setdefault(soname, set()).update(obj['exports'])
         for path, obj in sorted(objects.items()):
             for library in obj['needed']:
                 if library in previous and library not in libraries:
@@ -193,9 +200,18 @@ def verify_capabilities(state: Transaction) -> None:
         baseline = state['baseline'][arch]
         current = [record for record in baseline if record['source'] not in replaced]
         current.extend(rpm for build in state['builds'].values() for rpm in build['targets'][arch]['rpms'])
-        removed = {name for record in baseline for name in record['provides']}
-        for record in current:
-            removed.difference_update(record['provides'])
+        available = {name for record in current for name in record['provides']}
+        removed = {name for record in baseline for name in record['provides']} - available
+        for package, build in state['builds'].items():
+            if not build.get('view') or not any(rpm['requires'] for rpm in build['targets'][arch]['rpms']):
+                continue
+            for provider, offers in intermediate_offers(state, package, arch):
+                if offers is None:
+                    raise ValueError(f'{arch} {package} lacks intermediate evidence for {provider}')
+                for rpm in build['targets'][arch]['rpms']:
+                    missing = offers.intersection(rpm['requires']) - available
+                    if missing:
+                        raise ValueError(f'{arch} {rpm["name"]} needs removed RPM capabilities: {sorted(missing)}')
         for record in current:
             missing = removed.intersection(record['requires'])
             if missing:

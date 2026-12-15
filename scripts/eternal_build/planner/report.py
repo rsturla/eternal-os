@@ -49,6 +49,10 @@ def report(args: Report) -> None:
             raise ValueError(f'unknown recipe: {package}')
         indexes = dependency_indexes(transaction)
         plans = {name: decision(transaction, name, indexes) for name in ([package] if package else sorted(names))}
+        for entry in sorted(transaction.get('closure_history', {}).values(), key=lambda item: item['wave']):
+            for name, plan in entry['packages'].items():
+                if name in plans:
+                    plans[name].setdefault('history', []).append({'wave': entry['wave'], 'decision': plan})
         result = {'wave': state['wave'], 'checkpoint': state.get('reused_from'), 'packages': plans}
     else:
         names = set(state['candidates']) | state['missing'].keys()

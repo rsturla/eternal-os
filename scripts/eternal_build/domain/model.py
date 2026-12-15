@@ -112,6 +112,11 @@ class ReusedFrom(TypedDict):
     packages: list[str]
 
 
+class RepairWave(TypedDict):
+    wave: int
+    packages: dict[str, dict]
+
+
 class Transaction(TypedDict):
     schema: int
     commit: str
@@ -139,6 +144,7 @@ class Transaction(TypedDict):
     build_release: int
     wave: int
     wave_start: NotRequired[int]
+    closure_history: NotRequired[dict[str, RepairWave]]
 
 
 @dataclass(frozen=True)

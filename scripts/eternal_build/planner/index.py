@@ -1,7 +1,7 @@
 """Capability lookups for one frozen repository view and architecture."""
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from fnmatch import fnmatchcase
 
 from eternal_build.domain.model import Provider, Published, Repository, Transaction
@@ -17,6 +17,18 @@ def previous_inputs(state: Transaction, package: str, arch: str) -> list[str]:
     if not isinstance(providers, list) or not all(isinstance(p, str) for p in providers):
         raise ValueError(f'invalid published inputs for {package}/{arch}')
     return sorted({p for p in providers if p in state['catalog']})
+
+
+def intermediate_offers(state: Transaction, package: str, arch: str) -> Iterator[tuple[str, set[str] | None]]:
+    """Only the consumer's own frozen view can attest to an intermediate provider."""
+    history = state.get('surfaces', {})
+    for name, view in state['builds'][package]['view'].items():
+        key = view.get(arch)
+        if name == package or not key or key == state['interfaces'][name][arch]:
+            continue
+        surfaces = history.get(key)
+        yield name, (None if surfaces is None else
+                     {offer for record in surfaces.values() for offer in record['provides']})
 
 
 class DependencyIndex:
@@ -94,6 +106,12 @@ class DependencyIndex:
         result.update(self.policy.get(package, ()), self.policy.get('*', ()))
         if build:
             result.update(build['targets'][self.arch]['consumed'])
+            # Generated runtime requirements may have no build lock. Never
+            # advertise superseded capabilities to the readiness solver.
+            runtime = self.runtime(package)
+            if runtime:
+                result.update(name for name, offers in intermediate_offers(self.state, package, self.arch)
+                              if offers is None or not runtime.isdisjoint(offers))
         else:
             result.update(previous_inputs(self.state, package, self.arch))
         return result - {package}
