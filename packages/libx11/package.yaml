@@ -75,7 +75,7 @@ outputs:
         - libx11 = ${package.version}-${package.release}
         - xorgproto-devel
     tests:
-      - name: compile-and-run
+      - name: return-keysym
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
@@ -86,6 +86,39 @@ outputs:
           EOF
           gcc /tmp/test.c $(pkg-config --cflags --libs x11) -o /tmp/test
           /tmp/test
+      - name: unknown-keysym
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <X11/Xlib.h>
+          int main(void) {
+              return XStringToKeysym("Eternal_Unknown_Key") != NoSymbol;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs x11) -o probe
+          ./probe
+      - name: resource-lookup
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <X11/Xresource.h>
+          #include <string.h>
+          int main(void) {
+              XrmInitialize();
+              XrmDatabase db = XrmGetStringDatabase("app.color: blue");
+              if (!db) return 1;
+              XrmValue value;
+              char *type;
+              int found = XrmGetResource(db, "app.color", "App.Color", &type, &value);
+              int valid = found && !strcmp(type, "String")
+                          && value.size == sizeof "blue"
+                          && !memcmp(value.addr, "blue", sizeof "blue");
+              XrmDestroyDatabase(db);
+              return !valid;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs x11) -o probe
+          ./probe
 
   - name: libx11-doc
     summary: X11 core client library documentation
