@@ -74,6 +74,9 @@ class ArtifactTransport(unittest.TestCase):
 
 
 class WaveTransport(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF_NAME="topic"))
+
     def snapshot(self, root):
         transaction = root / 'transaction'
         transaction.mkdir()
@@ -202,6 +205,7 @@ class WaveTransport(unittest.TestCase):
                     ACTIONS.sources(args)
                 self.assertNotIn('accepted', ACTIONS.read(transaction)[1])
 
+    @patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF_NAME='ci/prepare/1/base/head')
     def test_preparation_reports_stale_without_dispatching_a_build(self):
         state = dict(commit=SHA, pending=['curl'], builds={})
         for ref in ('ci/prepare/1/base/head', 'refs/heads/ci/prepare/1/base/head'):
