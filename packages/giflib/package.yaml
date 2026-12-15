@@ -57,12 +57,23 @@ outputs:
     dependencies:
       run: ['giflib-libs = ${package.version}-${package.release}']
     tests:
-      - name: command
-        packages: [coreutils, grep, binutils]
+      - name: giftext-linkage
+        packages: [grep, binutils]
         script: |
           readelf -d /usr/bin/giftext | grep -F '[libgif.so.7]'
+      - name: describe-pixel
+        packages: [coreutils, grep]
+        script: |
           echo R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw== | base64 -d > /tmp/pixel.gif
           giftext /tmp/pixel.gif | grep -i screen
+      - name: invalid-image
+        packages: [bash-binsh]
+        script: |
+          printf invalid > broken
+          status=0
+          giftext broken > out 2> err || status=$?
+          test "$status" -eq 1
+          test -s err
 
   - name: giflib-libs
     files:
@@ -81,7 +92,7 @@ outputs:
     dependencies:
       run: ['giflib-libs = ${package.version}-${package.release}']
     tests:
-      - name: compile-and-run
+      - name: allocate-palette
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
