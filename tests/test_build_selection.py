@@ -18,7 +18,7 @@ class BuildSelectionTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / 'scripts').mkdir()
-        for name in ('affected.sh', 'package-hash.sh', 'list-packages.sh'):
+        for name in ('affected.sh', 'package-hash.sh', 'list-packages.sh', 'lint-all.sh', 'lint-recipes.py'):
             shutil.copy2(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         (self.root / 'scripts/eternal_build/planner').mkdir(parents=True)
         shutil.copy2(ROOT / 'scripts/eternal_build/planner/inputs.py', self.root / 'scripts/eternal_build/planner')
@@ -57,6 +57,37 @@ class BuildSelectionTest(unittest.TestCase):
         policy = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(policy)
         return policy
+
+    def test_lint_scope_only_narrows_known_inputs(self):
+        policy = self.policy()
+        for paths, expected in [
+                (None, 'full'), (set(), 'full'),
+                ({'README.md', 'docs/git-workflow.md', 'packages/consumer/README.md'}, 'docs'),
+                ({'packages/consumer/files/README.md', 'README.md'}, 'recipes'),
+                ({'packages/consumer/package.yaml'}, 'recipes'),
+                ({'packages/missing/package.yaml'}, 'full'),
+                ({'packages/consumer/package.yaml', '.rpmx-revision'}, 'full'),
+                ({'tests/test_recipe_policy.py'}, 'full'),
+                ({'bootstrap/recipes/demo/package.yaml'}, 'full'),
+                ({'.github/workflows/ci.yml'}, 'full')]:
+            with self.subTest(paths=paths):
+                self.assertEqual(policy.lint_scope(paths), expected)
+
+    def test_docs_lint_needs_no_rpm_tools(self):
+        (self.root / 'README.md').touch()
+        result = subprocess.run([self.root / 'scripts/lint-all.sh', '--base', 'HEAD', '--strict'],
+                                check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.strip(), 'Lint scope: docs')
+
+    def test_recipe_lint_uses_the_same_changed_files_as_selection(self):
+        script = self.root / 'scripts/lint-recipes.py'
+        (self.root / 'packages/consumer/patch').touch()
+        self.run_git('add', '.')
+        self.run_git('commit', '-qm', 'consumer: change patch')
+        result = subprocess.run([script, 'echo', '--base', 'HEAD^', '--strict'],
+                                check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.splitlines(), ['==> lint packages/consumer/package.yaml',
+                         f'lint {self.root}/packages/consumer/package.yaml --strict'])
 
     def test_selection_hashes_and_reuse_share_one_policy(self):
         policy = self.policy()

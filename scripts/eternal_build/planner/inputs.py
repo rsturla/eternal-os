@@ -51,18 +51,41 @@ def tree_inputs(root: Path, tree: str, package: str) -> dict[str, str]:
     return result
 
 
-def selected(names: list[str], base: str | None) -> list[str]:
+def changed_paths(base: str | None) -> set[str] | None:
     for ref in ([base] if base else ['origin/HEAD', 'origin/main', 'main']):
         merge = subprocess.run(['git', '-C', ROOT, 'merge-base', ref, 'HEAD'], capture_output=True)
         if not merge.returncode:
             break
     else:
-        print('No merge base found, selecting every package', file=sys.stderr)
-        return names
+        return None
     # Include both ends of renames, including moves between package directories.
     paths = set(entries(git(ROOT, 'diff', '--no-renames', '--name-only', '-z', merge.stdout.strip().decode(), 'HEAD')))
     paths.update(entries(git(ROOT, 'diff', '--no-renames', '--name-only', '-z', 'HEAD')))
     paths.update(entries(git(ROOT, 'ls-files', '-z', '--others', '--exclude-standard')))
+    return paths
+
+
+def lint_scope(paths: set[str] | None) -> str:
+    """Only narrow validation for changes with known, isolated inputs."""
+    if not paths:
+        return 'full'
+    scope = 'docs'
+    for path in paths:
+        if (path == 'README.md' or (path.startswith('docs/') and path.endswith('.md'))
+                or (path.startswith('packages/') and path.endswith('/README.md') and path.count('/') == 2)):
+            continue
+        package = owner(path)
+        if not package or not (ROOT / 'packages' / package / 'package.yaml').is_file():
+            return 'full'
+        scope = 'recipes'
+    return scope
+
+
+def selected(names: list[str], base: str | None) -> list[str]:
+    paths = changed_paths(base)
+    if paths is None:
+        print('No merge base found, selecting every package', file=sys.stderr)
+        return names
     affected = {owner(path) for path in paths}
     # The publisher carries retained RPMs forward. A missing recipe cannot
     # withdraw those RPMs, even when a replacement directory was added.
@@ -109,10 +132,13 @@ def main():
     affected.add_argument('--base')
     affected.add_argument('--all', action='store_true')
     affected.add_argument('--json', action='store_true')
+    commands.add_parser('lint-scope').add_argument('--base', required=True)
     commands.add_parser('hash').add_argument('names', nargs='*')
     args = parser.parse_args()
     names = sorted(p.parent.name for p in (ROOT / 'packages').glob('*/package.yaml') if p.is_file())
-    if args.command == 'affected':
+    if args.command == 'lint-scope':
+        print(lint_scope(changed_paths(args.base)))
+    elif args.command == 'affected':
         result = names if args.all else selected(names, args.base)
         if args.json:
             print(json.dumps(result, separators=(',', ':')))

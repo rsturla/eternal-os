@@ -41,3 +41,18 @@ Run both checks locally before pushing.
 Use your actual PR title in the second command. The commit hook checks
 message syntax. The range check also verifies the changed package paths.
 Reviewers check that the opening verb is imperative.
+
+## Run the same lint checks as CI
+
+Run `./scripts/lint-all.sh --base origin/main` to include committed and local
+changes. CI also runs pre-commit and mypy for every change.
+
+- Markdown under `docs/`, the root README and package READMEs need only
+  static checks. Files inside a package's build context still count as inputs.
+- Production recipe changes run package policy, profile and naming checks
+  across the catalog, then `rpmx lint` on the affected recipes.
+- Shared inputs, bootstrap changes, missing recipes and unknown bases use
+  the full suite. Run `./scripts/lint-all.sh` without a base to force it.
+
+The RPM freshness job previews changed recipes while lint runs. The planner
+can add dependencies or mandatory repairs after the checks pass.

@@ -12,9 +12,20 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-26.04
+    env:
+      BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || 'origin/main' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Select lint scope
+        id: lint
+        run: |
+          scope=$(python3 scripts/eternal_build/planner/inputs.py lint-scope --base "$BASE")
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Lint scope: $scope" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Identify the Python environment
         id: python
@@ -47,7 +58,16 @@ jobs:
         run: "$RUNNER_TEMP/pre-commit/bin/mypy"
 
       - name: Setup rpmx
+        if: steps.lint.outputs.scope != 'docs'
         uses: ./.github/actions/setup-rpmx
+        with:
+          host-tools: ${{ steps.lint.outputs.scope == 'full' }}
 
       - name: Run unit tests and lint recipes
-        run: ./scripts/lint-all.sh
+        if: steps.lint.outputs.scope != 'docs'
+        run: |
+          if [[ "${{ steps.lint.outputs.scope }}" == recipes ]]; then
+            # The static tools environment already contains PyYAML.
+            export PATH="$RUNNER_TEMP/pre-commit/bin:$PATH"
+          fi
+          ./scripts/lint-all.sh --base "$BASE"
