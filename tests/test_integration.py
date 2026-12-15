@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
     from eternal_build.adapters import github
-    from eternal_build.services import integration, queue
+    from eternal_build.services import integration, publisher, queue
     from eternal_build.services.integration import git
 
 
@@ -174,3 +174,26 @@ class Integration(unittest.TestCase):
             else:
                 self.assertEqual(after['unpublished'], [second])
                 self.assertEqual(after['generation'], 'two')
+
+    def test_dispatch_only_retries_completed_failures(self):
+        with patch.object(github, 'api', side_effect=[
+                {'workflow_run_id': 1}, {'status': 'in_progress'},
+                {'status': 'completed', 'conclusion': 'failure'}, {'workflow_run_id': 2},
+                {'status': 'completed', 'conclusion': 'success'}]) as api:
+            queue.stage_publication(self.state)
+            api.assert_not_called()
+            self.state['unpublished'] = [{'digest': 'first'}]
+            for expected in (1, 1, 2, 2):
+                queue.stage_publication(self.state)
+                self.assertEqual(self.state['staging']['run'], expected)
+            self.assertEqual(sum(len(c.args) == 2 for c in api.call_args_list), 2)
+
+    def test_publisher_refuses_missing_parent_and_reordered_work(self):
+        first = dict(digest='one', parent='initial')
+        second = dict(digest='two', parent='one')
+        with patch.object(publisher, 'read_pointer', return_value=({'accepted': 'other'}, 'tag')), \
+                patch.object(publisher, 'restore') as restore:
+            for pending in ([first, second], [second, first]):
+                with self.assertRaisesRegex(ValueError, 'parent|non-contiguous'):
+                    publisher.drain(None, 'test', 'prefix', dict(unpublished=pending), 'url')
+            restore.assert_not_called()

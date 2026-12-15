@@ -66,3 +66,17 @@ jobs:
           else
             "$RUNNER_TEMP/publisher/bin/python" tests/stage_publication.py rehearse
           fi
+      - name: Install each pinned repository into a fresh offline root
+        if: github.event_name == 'push'
+        run: |
+          image=$(python3 -c 'import yaml; print(yaml.safe_load(open("tests/fixtures/build-waves/profile.yaml"))["builder"]["image"])')
+          for version in 1 2; do
+            podman run --rm --network=none -v "$PWD/reader/$version/rolling:/repo:ro,Z" \
+              "$image" sh -eu -c '
+                dnf5 -y --installroot=/clean --releasever=rolling --no-gpgchecks \
+                  --repofrompath=fixture,file:///repo/x86_64 --repo=fixture \
+                  --setopt=optional_metadata_types=filelists install publish-fixture publish-kept
+                test "$(cat /clean/opt/publish-test/fixture)" = "$1"
+                test "$(cat /clean/opt/publish-test/kept)" = 1
+              ' sh "$version"
+          done

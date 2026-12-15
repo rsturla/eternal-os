@@ -153,8 +153,10 @@ The next preparation can use the sealed two-architecture repository from
 `acceptance-inputs` while publication is behind. Its archive, transaction
 and index digests must match the accepted evidence. By default, two RPM
 generations may be outstanding. Documentation merges advance the confirmed
-commit without consuming this budget. Each matching signed publication removes the oldest pending
-generation. New preparations use the newest pending snapshot. An expired parent snapshot or unknown main tree stops progress.
+commit without consuming this budget. Each matching signed publication
+removes the oldest pending generation. New preparations use the newest
+pending snapshot. An expired parent snapshot or unknown main tree stops
+progress.
 Reconciliation walks first parents after a missed push and checks the
 merged PR and queue marker before advancing.
 
@@ -169,9 +171,18 @@ the sample size and p95 for already prepared groups.
 ## Publishing a generation (private staging)
 
 The [staging workflow](../.github/workflows/publish-staging.yml) runs
-independently of merge checks. It rehearses publication with two small
-repositories in a private R2 prefix. The public release workflow still
-publishes to the existing locations.
+independently of merge checks. Pushes that change the publisher rehearse
+a release in a disposable R2 prefix. After the queue controller is enabled,
+`STAGE_PUBLICATION=true` lets it dispatch the workflow on
+`build-infrastructure` following confirmation. A scheduled reconciliation
+retries failed runs. The dispatcher remembers the run ID for each target.
+
+The publisher reads the confirmed backlog from the coordinator and checks
+the commit, tree, accepted artifact digest and transaction before assembling
+a complete repository. It starts from the pinned rolling baseline, then
+uses the previous private generation. If the job restarts, the accepted
+artifact digest in `confirmed/current.json` identifies the last completed
+release. A missing parent stops publication.
 
 1. Check the confirmed commit and tree, the repository indexes and every
    RPM in both binary repositories and SRPMS. This requires a full repository.
@@ -184,9 +195,10 @@ publishes to the existing locations.
 
 A reader must resolve `current.json` once per build and use the same
 `generations/<hash>/rolling/<arch>/` URL for every DNF request. The rehearsal
-interrupts uploads and the switch and checks that both generations remain
-readable. This path does not yet publish confirmed main builds or change
-the repository URL used by image builds.
+interrupts uploads and the switch, then installs both pinned generations
+into separate offline roots. Staging keeps full copies of each generation.
+It never clears the public release backlog or changes the public repository
+URL. The existing release workflow remains responsible for public rolling.
 
 ## Merge freshness (current default)
 
