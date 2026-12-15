@@ -19,12 +19,14 @@ package:
     product: libsolv
 
 sources:
-  - name: libsolv-0.7.41.tar.gz
-    kind: archive
-    digest: "sha512:60f5ebcfe85381e79fb560d2f3250002a5bbb79eb416650290b36189eb3c544eb2b8ab40b47aad8138623e269137a3844c4749d288ca98c0df287a561fa43317"
+  # Upstream tag 0.7.41
+  - name: libsolv-0.7.41
+    kind: git
+    digest: sha512:8b9b3b82552e7c9dd04534a6e82dc22ad39a332c74740ee201cd987c6914c79bacdb053ab5e626f1f187373ab92ee2161c38584699c085d8b79926390bb51dd1
     locators:
-      - kind: https
-        url: https://github.com/openSUSE/libsolv/archive/refs/tags/0.7.41.tar.gz
+      - kind: git
+        url: https://github.com/openSUSE/libsolv.git
+        commit: fa356d93545033a9962dfa99c4685e6299932922
     extract:
       format: tar.gz
       strip-components: 1
