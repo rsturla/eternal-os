@@ -236,9 +236,9 @@ def restore(args):
                     print('Published generation moved, planning from the new baseline')
                     continue
             subprocess.run(['git', 'fetch', '--no-tags', 'origin', state['commit']], check=True)
-            if not args.run and subprocess.check_output(
-                    ['git', 'diff', '--name-only', state['commit'], 'HEAD', '--', *CHECKPOINT_INPUTS]):
-                print('Checkpoint inputs changed, planning from the published baseline')
+            if not args.run and (changed := subprocess.check_output(
+                    ['git', 'diff', '--name-only', state['commit'], 'HEAD', '--', *CHECKPOINT_INPUTS])):
+                print('Checkpoint inputs changed:', changed.decode().strip())
                 continue
             shutil.copytree(source, args.output)
         download(run['id'], 'candidate-pool', args.artifacts, indexes)

@@ -51,8 +51,12 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
     old = load_state(previous)
     if git(root, 'rev-parse', old['commit'] + '^{tree}').decode().strip() != old['tree']:
         raise ValueError('checkpoint source tree differs from PR head')
-    if not compatible(old, current) or git(root, 'diff', '--name-only', old['tree'], current['tree'],
-                                           '--', *CHECKPOINT_INPUTS):
+    if not compatible(old, current):
+        print('Checkpoint selection, policy or recipe plan changed', file=sys.stderr)
+        return False
+    changed = git(root, 'diff', '--name-only', old['tree'], current['tree'], '--', *CHECKPOINT_INPUTS)
+    if changed:
+        print('Checkpoint inputs changed:', changed.decode().strip(), file=sys.stderr)
         return False
     artifacts = args.artifacts
     for name, build in old['builds'].items():
@@ -108,8 +112,10 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
                 return None
 
             results = resolve_targets(sorted(old['builds']), current['arches'], probe)
-            if any(result is not None for result in results.values()):
-                return False
+            for (name, arch), result in sorted(results.items()):
+                if result is not None:
+                    print(f'Checkpoint inputs changed for {name}/{arch}: {result}', file=sys.stderr)
+                    return False
     trial['reused_from'] = {'commit': old['commit'], 'tree': old['tree'], 'packages': sorted(old['builds'])}
     current.update(trial)
     return True

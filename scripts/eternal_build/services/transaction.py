@@ -179,9 +179,18 @@ def initialise(args: Initialise) -> None:
         from eternal_build.services.refresh import refresh
         if refresh(ROOT, state, args, checkpoint):
             state['reasons'] = next_packages(state)
-        else:
-            print('Queue inputs changed, rebuilding the PR selection', file=sys.stderr)
+        elif queue_base:
+            raise ValueError('queue checkpoint is stale; rebuild the PR against main before requeueing')
+    elif queue_base and selected:
+        raise ValueError('no complete checkpoint for this PR head; run PR CI before requeueing')
+    if queue_base and state['reasons']:
+        raise ValueError('queue requires new builds; rebuild the PR against main: '
+                         + ', '.join(sorted(state['reasons'])))
     state['pending'] = select_wave(state, args, set(state['reasons']))
+    # Provider selection can discover work even with no outstanding repairs.
+    if queue_base and state['pending']:
+        raise ValueError('queue requires provider changes; rebuild the PR against main: '
+                         + ', '.join(state['pending']))
     save_state(args.state, state)
     emit(state)
 
