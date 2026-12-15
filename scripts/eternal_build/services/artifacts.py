@@ -385,13 +385,14 @@ def verify(args: Verify) -> None:
             data['package'], arch, digest(args.bundle / 'manifest.json')
         ):
             raise ValueError(f'build source differs for {arch}')
-        acceptance.verify(record, data['acceptance_plans'][arch], arch)
         if not record['binaries'] or set(record['binaries']) != {rpm.name for rpm in directory.glob('*.rpm')}:
             raise ValueError(f'incomplete binary artifact for {arch}')
         for name, expected in record['binaries'].items():
             if Path(name).name != name:
                 raise ValueError('invalid binary filename')
             verify_file(directory / name, expected)
+        acceptance.verify(record, data['acceptance_plans'][arch], arch,
+                          [directory / name for name in record['binaries']])
     sources = args.output / data['package'] / 'src'
     sources.mkdir(exist_ok=True)
     for source in data['sources']:

@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from eternal_build.adapters.storage import read_json
-from eternal_build.evidence import provenance
+from eternal_build.evidence import acceptance, provenance
 from eternal_build.services import artifacts
 
 
@@ -108,7 +108,10 @@ def audit(candidate: Path, pool: Path, tree: str, commit: str) -> dict:
             exact = {'schema': 'build/v1', 'inputs': build_key, 'release': release,
                      'sources': sources, 'outputs': outputs, 'lock': lock_digest,
                      'view': fingerprint(manifest['view'])}
-            tests_key = fingerprint({'schema': 'tests/v1', 'arch': arch, 'outputs': outputs,
+            accepted = read_json(package / arch / 'source-manifest.json')
+            tests_key = fingerprint({'schema': 'tests/v2', 'arch': arch, 'outputs': outputs,
+                                     'plan': manifest['acceptance_plans'][arch],
+                                     'installed': acceptance.resolved_inputs(accepted['acceptance_evidence']),
                                      'test_roots': tests, 'profile': manifest['test_profile'],
                                      'repository': state['repositories'][arch], 'policy': policy})
             targets[arch] = {'record': exact, 'digest': fingerprint(exact), 'tests': tests_key}

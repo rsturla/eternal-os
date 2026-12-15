@@ -24,9 +24,10 @@ class BuildAcceptance(unittest.TestCase):
         (self.root / "profiles/eternal.profile.yaml").write_text(yaml.safe_dump({"repositories": [{"id": "eternal", "baseurl": "https://example.invalid"}]}))
         for name in ("build-all.sh", "build-python.py", "accept-rpms.py"):
             shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
-        verifier = Path('scripts/eternal_build/evidence/acceptance.py')
-        (self.root / verifier).parent.mkdir(parents=True)
-        shutil.copy2(ROOT / verifier, self.root / verifier)
+        evidence = Path('scripts/eternal_build/evidence')
+        (self.root / evidence).mkdir(parents=True)
+        for name in ('acceptance.py', 'test_roots.py'):
+            shutil.copy2(ROOT / evidence / name, self.root / evidence / name)
         for name in ("demo", "openssf-compiler-options", "python-3.15", "python-tool", "python-demo"):
             recipe = self.root / "packages" / name / "package.yaml"
             recipe.parent.mkdir(parents=True)

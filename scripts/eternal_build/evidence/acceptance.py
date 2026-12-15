@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from eternal_build.evidence import test_roots
+
 Case = tuple[str, str, str]
 
 
@@ -70,10 +72,11 @@ def receipt(directory: Path, expected: dict, arch: str) -> dict:
     check_report(report, expected, arch)
     fields = ('cell_id', 'output', 'name', 'status', 'execution_arch', 'target_arch')
     return {'plan': expected['sha256'], 'report': hashlib.sha256(raw).hexdigest(),
+            'roots': test_roots.collect(directory, report, arch),
             'tests': [{field: case.get(field) for field in fields} for case in report['tests']]}
 
 
-def verify(record: dict, expected: dict, arch: str) -> None:
+def verify(record: dict, expected: dict, arch: str, subjects: list[Path]) -> None:
     required = bool(expected['cases'])
     if record['acceptance'] != ('passed' if required else 'not-required'):
         raise ValueError(f'package acceptance did not pass for {arch}')
@@ -85,3 +88,14 @@ def verify(record: dict, expected: dict, arch: str) -> None:
             or not isinstance(evidence.get('tests'), list)):
         raise ValueError(f'invalid acceptance evidence for {arch}')
     check_cases(evidence['tests'], expected, arch)
+    test_roots.verify(evidence.get('roots', []), arch, subjects)
+
+
+def resolved_inputs(evidence: dict) -> list[dict]:
+    """Compare installed inputs across attempts without runner paths or run IDs."""
+    def canonical(item):
+        return json.dumps(item, sort_keys=True)
+
+    roots = [{'builders': root['builders'], 'packages': sorted(root['packages'], key=canonical)}
+             for root in evidence.get('roots', [])]
+    return sorted(roots, key=canonical)

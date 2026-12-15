@@ -29,3 +29,23 @@ def acceptance_report(arch):
             'outcome': 'passed', 'acceptance': 'completed',
             'tests': [{'name': 'smoke', 'cell_id': '', 'output': None, 'status': 'passed',
                        'target_arch': arch, 'execution_arch': arch}]}
+
+
+def write_acceptance(directory, arch, rpm):
+    import hashlib
+    import json
+
+    lock = directory / 'run/evidence/attempt/environments/native/root.lock.yaml'
+    lock.parent.mkdir(parents=True)
+    root = 'sha512:' + 'a' * 128
+    builder = {'architecture': arch, 'digest': 'sha256:' + 'b' * 64}
+    package = {'name': 'probe', 'evr': '1-1', 'origin': {'kind': 'candidate'},
+               'checksum': 'sha512:' + hashlib.sha512(rpm.read_bytes()).hexdigest()}
+    lock.write_text(json.dumps({'document': 'rpmx-root-lock', 'version': 2, 'profile': 'package-acceptance',
+                                'archs': [arch], 'builder': {'installer': builder, 'resolver': builder},
+                                'packages': {arch: [package]}, 'root_digest': root}))
+    report = acceptance_report(arch)
+    report['environments'] = [{'id': 'native', 'lock': str(lock), 'root_digest': root,
+                               'assembly_identity': 'sha512:' + 'c' * 128, 'status': 'passed'}]
+    (directory / 'plan.json').write_text(json.dumps({'plan': ACCEPTANCE_PLAN}))
+    (directory / 'results.json').write_text(json.dumps(report))
