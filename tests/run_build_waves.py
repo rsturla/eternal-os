@@ -47,7 +47,7 @@ def main(argv=None):
     if not names:
         parser.error('no native scenarios discovered')
     # Start the longest multi-wave scenarios first.
-    names.sort(key=lambda name: not name.startswith(('test_four_waves_', 'test_generic_consumer_')))
+    names.sort(key=lambda name: not name.startswith(('test_clean_abi_', 'test_four_waves_', 'test_generic_consumer_')))
     start = time.monotonic()
     try:
         Native.setUpClass()

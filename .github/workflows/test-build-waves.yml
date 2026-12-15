@@ -12,13 +12,18 @@ on:
       - .rpmx-revision
       - scripts/**
       - tests/test_build_waves_integration.py
+      - tests/run_build_waves.py
       - tests/wave_fixture.py
+      - tests/abi_replay.py
+      - tests/test_abi_replay.py
       - tests/fixtures/build-waves/**
       - LICENSE
   pull_request:
     paths:
       - tests/run_build_waves.py
       - tests/wave_fixture.py
+      - tests/abi_replay.py
+      - tests/test_abi_replay.py
       - .github/workflows/test-build-waves.yml
       - .github/actions/setup-rpmx/**
       - .rpmx-revision
@@ -74,6 +79,15 @@ jobs:
           else
             python3 tests/run_build_waves.py --jobs 2
           fi
+      - name: Upload the native ABI report
+        if: github.event_name != 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: abi-${{ matrix.arch }}
+          overwrite: true
+          path: ${{ runner.temp }}/rpm-wave-evidence/abi/abi-report.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Save verified inputs for future pull requests
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.fixture.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -85,9 +99,11 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rpm-wave-evidence-${{ matrix.arch }}
+          overwrite: true
           include-hidden-files: true
           path: |
             ${{ runner.temp }}/rpm-wave-evidence/**/commands.log
+            ${{ runner.temp }}/rpm-wave-evidence/**/build-state.json
             ${{ runner.temp }}/rpm-wave-evidence/**/state.json
             ${{ runner.temp }}/rpm-wave-evidence/**/inputs/*.json
             ${{ runner.temp }}/rpm-wave-evidence/**/manifest.json
@@ -96,3 +112,21 @@ jobs:
             ${{ runner.temp }}/rpm-wave-evidence/**/results.json
             ${{ runner.temp }}/rpm-wave-evidence/**/run.log
           retention-days: 7
+
+  transition:
+    name: Verify both ABI transitions
+    if: always() && github.event_name != 'push'
+    needs: integration
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Require successful native jobs
+        env:
+          RESULT: ${{ needs.integration.result }}
+        run: test "$RESULT" = success
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: abi-*
+          path: reports
+      - name: Verify both native reports against the tested revision
+        run: python3 tests/abi_replay.py reports "$GITHUB_SHA"
