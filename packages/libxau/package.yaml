@@ -65,18 +65,43 @@ outputs:
       run:
         - libxau = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
+      - name: authority-path
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
+          #include <string.h>
           #include <X11/Xauth.h>
           int main(void) {
               char *name = XauFileName();
-              return name == 0;
+              return !name || strcmp(name, "/tmp/test.auth");
           }
           EOF
           gcc /tmp/test.c $(pkg-config --cflags --libs xau) -o /tmp/test
           XAUTHORITY=/tmp/test.auth /tmp/test
+      - name: authority-round-trip
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <stdio.h>
+          #include <string.h>
+          #include <X11/Xauth.h>
+          int main(void) {
+              FILE *file = tmpfile();
+              Xauth input = {.number_length = 1, .number = "7",
+                             .data_length = 3, .data = "a\0b"};
+              if (!file || !XauWriteAuth(file, &input)) return 1;
+              rewind(file);
+              Xauth *record = XauReadAuth(file);
+              if (!record) return 1;
+              int valid = record->number_length == 1 && record->number[0] == '7'
+                          && record->data_length == 3 && !memcmp(record->data, input.data, 3);
+              XauDisposeAuth(record);
+              fclose(file);
+              return !valid;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs xau) -o probe
+          ./probe
 
   - name: libxau-doc
     summary: X11 authorization library documentation
