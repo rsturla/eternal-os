@@ -128,7 +128,7 @@ sequenceDiagram
     participant CI as CI on a preparation ref
     GH->>Q: Main push, CI completion or scheduled reconciliation
     Q->>DO: Read confirmed tree, generation and pending work
-    Q->>CI: Freeze GitHub test merge and dispatch CI
+    Q->>CI: Construct the merge tree and dispatch CI
     CI->>CI: Check locks, repair if needed, seal and test
     CI-->>Q: CI completion and accepted artifact IDs
     Q->>DO: Save head, base, tree and evidence digests at expected version
@@ -148,14 +148,26 @@ a successful preparation lint run for the same tree and base. Otherwise it
 runs the usual checks. The controller retries dispatch
 once after an hour, provided no wave is active on that preparation ref. A manual Prepare queue run can retry exhausted attempts
 after the same cooldown. The queue itself never dispatches builds. A missing
-preparation can wait up to ten minutes in the existing entry. GitHub can
+preparation can wait up to 45 minutes in the existing entry. GitHub can
 cancel that entry at any point. After removal or timeout there is no bot
 re-enqueue. A new merge request requires new intent.
 
 ### Production activation and recovery
 
-The controller selects up to three open PRs per pass. GitHub queue order
-takes priority. Each new main commit invalidates previous preparations.
+The controller selects up to three PRs per pass in GitHub queue order.
+For A, B and C it constructs the trees for main + A, main + A + B and
+main + A + B + C. It fetches each PR head and checks both parents locally.
+A test-only or documentation change can start the next preparation immediately.
+For an RPM change the next preparation needs its predecessor's accepted
+repository. A conflict or an infrastructure change stops the prediction.
+Extra slots can prepare unqueued PRs against the current main commit.
+
+Speculative results cannot authorize a merge. After a rebase, the controller
+checks the PR head, actual base tree, combined tree and RPM generation.
+It compares the expected RPM inventory with the publisher's local inventory
+on both architectures. If any check differs, it prepares the affected
+tree again. Only the confirmed base can receive an admission.
+
 The next admission waits for a successful **Release** push run on that commit.
 The controller verifies the digest of the run's `rolling-pin` artifact. It
 compares the publisher's local manifest and both index hashes with rolling.
@@ -165,10 +177,10 @@ Production does not use the private staging backlog or change RPM signing.
 
 1. Keep the merge queue and all four required checks active for main.
    Start activation between merge groups. Leave `INTEGRATION_URL` unset.
-2. Point `build-infrastructure` at the reviewed main commit. Dispatch
-   **Build coordinator** on that branch. The deployment uses the existing
-   Cloudflare credential in the branch-restricted `coordinator-staging`
-   environment. The production Worker has separate storage and only
+2. Dispatch **Build coordinator** on main. The `coordinator-production`
+   environment allows only main. Its Cloudflare token has the Individual
+   Workers Editor role on `eternal-build-production` only. The Worker
+   must already exist. The production Worker has separate storage and only
    accepts updates from the main queue workflow.
 3. Verify the published manifest and both indexes against the last release.
    Set the repository variable `INTEGRATION_PIN` to a JSON object with

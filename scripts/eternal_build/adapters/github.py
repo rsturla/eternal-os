@@ -146,8 +146,8 @@ def preflight(args):
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     if preparing():
         from eternal_build.services import integration
-        state = integration.read()['state']
-        if not state or state['commit'] != args.base or state['unpublished']:
+        state = integration.preparation_parent(integration.read()['state'], args.base)
+        if state['unpublished']:
             return
         manifest, _, _ = integration.baseline(args.published, args.base, Path('.work/integrated'))
     elif args.queue:
