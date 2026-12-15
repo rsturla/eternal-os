@@ -129,15 +129,30 @@ def bootstrap():
     print('Verified staging integration at', record['state']['commit'])
 
 
+def preparation_parent(state, base):
+    """A speculative ref can read only the parent assigned by the controller."""
+    commit = git('rev-parse', base)
+    ref = os.getenv('GITHUB_REF_NAME', '')
+    if state and ref.startswith('ci/prepare/'):
+        attempt = state['attempts'].get(ref.split('/')[2], {})
+        if attempt.get('ref') == ref and attempt.get('base') == commit:
+            snapshot = attempt.get('snapshot')
+            if snapshot:
+                return dict(state, commit=commit, unpublished=[snapshot])
+            if attempt['generation'] == state['generation']:
+                return dict(state, commit=commit)
+    if not state or state['commit'] != commit:
+        raise ValueError('integration has not confirmed the requested base')
+    return state
+
+
 def baseline(url, base, destination):
     """Resolve only the confirmed parent. Never consult rolling during publisher lag."""
     from eternal_build.adapters import repodata
     from eternal_build.services.publication import publication_state
     from eternal_build.adapters.storage import load_state
 
-    state = read()['state']
-    if not state or state['commit'] != git('rev-parse', base):
-        raise ValueError('integration has not confirmed the requested base')
+    state = preparation_parent(read()['state'], base)
     if not state['unpublished']:
         pin = state['published']
         raw = repository.read_remote(url + '/build-state.json', lambda f: f.read())
@@ -178,16 +193,20 @@ def lint_run(state, base, tree):
 
 def wait_for_admission(number, head, base, tree):
     """Leave intent, approvals, cancellation and queue ordering entirely with GitHub."""
-    for attempt in range(41):
+    deadline = time.monotonic() + 45 * 60
+    while True:
         state = read()['state']
         if state and state['commit'] == base and state['ready'].get(str(number), {}).get('head') == head:
             return admit(state, number, head, base, tree)
         preparation = (state or {}).get('attempts', {}).get(str(number), {})
-        if preparation.get('ref') == f'ci/prepare/{number}/{base}/{head}' and preparation.get('blocked'):
+        if (preparation.get('ref') == f'ci/prepare/{number}/{base}/{head}'
+                or (preparation.get('head') == head and preparation.get('base_tree') == (state or {}).get('tree')
+                    and (state or {}).get('commit') == base)) and preparation.get('blocked'):
             raise ValueError(preparation['blocked'])
-        if attempt == 40 or github.api('git/ref/heads/main')['object']['sha'] != base:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or github.api('git/ref/heads/main')['object']['sha'] != base:
             raise ValueError('no current preparation for this merge group')
-        time.sleep(15)
+        time.sleep(min(15, remaining))
 
 
 if __name__ == '__main__':

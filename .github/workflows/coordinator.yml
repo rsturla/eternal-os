@@ -34,9 +34,9 @@ jobs:
 
   production:
     needs: test
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/build-infrastructure'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
-    environment: coordinator-staging
+    environment: coordinator-production
     concurrency: coordinator-production
     timeout-minutes: 10
     defaults:

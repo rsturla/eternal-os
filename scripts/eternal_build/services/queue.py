@@ -10,7 +10,7 @@ import time
 
 from eternal_build.adapters import github, repository
 from eternal_build.planner.inputs import check_overlap
-from eternal_build.services import integration, production, publication
+from eternal_build.services import integration, production, publication, refresh
 from eternal_build.services.integration import git
 
 
@@ -50,61 +50,73 @@ def evidence(attempt, state):
         pool = github.api(f'actions/runs/{inputs}/artifacts?name=acceptance-inputs')['artifacts']
         if len(pool) != 1 or pool[0]['expired'] or pool[0]['workflow_run']['head_sha'] != source:
             raise ValueError('sealed repository missing or belongs to another preparation')
-        parent = state['unpublished'][-1] if state['unpublished'] else state['published']
+        parent = attempt.get('snapshot') or (state['unpublished'][-1] if state['unpublished'] else state['published'])
         if set(accepted['arches']) != {'x86_64', 'aarch64'} or accepted['published']['commit'] != parent['commit']:
             raise ValueError('candidate baseline or architectures differ')
         return {'candidate': dict(run=run['id'], id=item['id'], digest=item['digest'], source=source,
-                                  inputs=inputs, pool=pool[0]['digest'], state=repository.digest(directory / 'state.json'))}
+                                  inputs=inputs, pool=pool[0]['digest'], state=repository.digest(directory / 'state.json'),
+                                  inventory=production.predicted_inventory(accepted))}
 
 
-def prepare(state, pull):
-    number = str(pull['number'])
-    base, head = state['commit'], pull['head']['sha']
-    ready = state['ready'].get(number)
-    if ready and ready['head'] == head:
-        try:
-            if ready['candidate']:
-                integration.check_artifact(ready['candidate'])
-            return
-        except ValueError:
-            del state['ready'][number]
-            del state['attempts'][number]
-    # GitHub maintains a test merge for open PRs. Freeze it on a dedicated
-    # branch so all the existing wave jobs run on the same SHA.
-    ref = f'ci/prepare/{number}/{base}/{head}'
+def prepare(state, pull, parent=None):
+    """Keep speculative evidence separate until the exact base reaches main."""
+    number, head = str(pull['number']), pull['head']['sha']
+    base, snapshot = parent or (state['commit'], None)
+    future = base != state['commit']
+    generation = snapshot['digest'] if snapshot else state['generation']
+    base_tree = git('rev-parse', base + '^{tree}')
     attempt = state['attempts'].get(number, {})
-    if attempt.get('ref') != ref:
-        # Give the PR build a chance to finish before looking for its locks.
+    if (attempt.get('head'), attempt.get('base_tree'), attempt.get('generation')) != (head, base_tree, generation):
+        attempt = {}
+    if attempt and attempt['base'] != base:
+        # A real GitHub rebase can have different ancestry than our prediction.
+        check_overlap(Path.cwd(), base, head)
+        if git('merge-tree', '--write-tree', base, head) != attempt['tree']:
+            attempt = {}
+    if attempt.get('verified') and attempt['verified']['candidate']:
+        try:
+            integration.check_artifact(attempt['verified']['candidate'])
+        except ValueError:
+            attempt = {}
+    if not attempt or future:
+        state['ready'].pop(number, None)
+    if not attempt:
+        state['attempts'].pop(number, None)
         statuses = github.api(f'commits/{head}/status')['statuses']
         if any(s['context'] == 'RPM transaction' and s['state'] == 'pending' for s in statuses):
             return
-        git('fetch', '--no-tags', 'origin', f'refs/pull/{number}/merge')
-        source = git('rev-parse', 'FETCH_HEAD')
-        if git('show', '-s', '--format=%P', source) != f'{base} {head}':
-            raise ValueError('GitHub has not refreshed the test merge yet')
+        # GitHub's refs/pull/N/merge may still name a much older main commit.
+        # Fetch only the head. Do not check out or execute the proposed tree.
+        git('fetch', '--no-tags', 'origin', f'refs/pull/{number}/head')
+        if git('rev-parse', 'FETCH_HEAD') != head:
+            raise ValueError('pull request head changed during preparation')
         check_overlap(Path.cwd(), base, head)
         tree = git('merge-tree', '--write-tree', base, head)
-        if tree != git('rev-parse', source + '^{tree}'):
-            raise ValueError('unexpected test merge tree')
-        # Dispatch executes the workflow at the new ref. Only prepare data
-        # changes automatically, including both sides of any rename.
         if not production.eligible(base, tree):
             raise ValueError('automatic preparation only supports packages and documentation')
+        source = git('-c', 'user.name=Queue preparation', '-c', 'user.email=queue@users.noreply.github.com',
+                     'commit-tree', tree, '-p', base, '-p', head, '-m', f'Prepare #{number} on {generation}')
+        ref = f'ci/prepare/{number}/{base}/{head}'
         target = 'refs/heads/' + ref
         remote = git('ls-remote', 'origin', target).split()
-        if remote != [source, target]:
-            observed = remote[0] if remote else ''
-            git('push', f'--force-with-lease={target}:{observed}', 'origin', f'{source}:{target}')
-        attempt = dict(ref=ref, source=source, tree=tree, count=0, sent=0)
+        observed = remote[0] if remote else ''
+        git('push', f'--force-with-lease={target}:{observed}', 'origin', f'{source}:{target}')
+        attempt = dict(ref=ref, source=source, tree=tree, count=0, sent=0, base=base, head=head,
+                       base_tree=base_tree, generation=generation, snapshot=snapshot)
         state['attempts'][number] = attempt
+    ref = attempt['ref']
+    attempt['future'] = future
     attempt.pop('blocked', None)
-    if attempt.get('run') and (result := evidence(attempt, state)):
+    if not attempt.get('verified') and attempt.get('run') and (result := evidence(attempt, state)):
         jobs = github.api(f"actions/runs/{attempt['run']}/jobs")['jobs']
         if not any(job['name'] == 'Lint / Lint' and job['conclusion'] == 'success'
                    and job['head_sha'] == attempt['source'] and job['head_branch'] == ref for job in jobs):
             raise ValueError('missing successful lint on the prepared merge')
-        state['ready'][number] = dict(head=head, base=base, tree=attempt['tree'], lint=attempt['run'],
-                                      parent=state['generation'], **result)
+        attempt['verified'] = result
+    if attempt.get('verified'):
+        if not future:
+            state['ready'][number] = dict(head=head, base=base, tree=attempt['tree'], lint=attempt['run'],
+                                          parent=state['generation'], **attempt['verified'])
         return
     if time.time() - attempt['sent'] < 3600:
         return
@@ -153,6 +165,20 @@ def stage_publication(state):
             return
     run = github.api('actions/workflows/publish-staging.yml/dispatches', {'ref': 'build-infrastructure'})
     state['staging'] = dict(target=target, run=run['workflow_run_id'])
+
+
+def successor(attempt):
+    """Predict no publication only for changes that leave rolling usable."""
+    if not attempt or not attempt.get('run') or attempt.get('blocked'):
+        return None
+    result = attempt.get('verified')
+    snapshot = attempt.get('snapshot')
+    if result and result['candidate']:
+        candidate = result['candidate']
+        snapshot = dict(candidate, commit=attempt['source'])
+    elif not result and not refresh.covers(Path.cwd(), attempt['base'], attempt['source']):
+        return None
+    return attempt['source'], snapshot
 
 
 def reconcile():
@@ -208,14 +234,28 @@ def reconcile():
         state['ready'].pop(number, None)
     if size:
         pulls = production.window(pulls, size)
+    parent = None
+    expected = 0
     for pull in pulls:
+        position = pull.get('position')
+        if position is not None and (position != expected or (position and not parent)):
+            continue
+        if position is None:
+            parent = None
         if pull['draft'] or (pull['head']['repo'] or {}).get('full_name') != os.environ['GITHUB_REPOSITORY']:
             continue
         number = str(pull['number'])
         before = state['attempts'].get(number, {}).get('run')
         try:
-            prepare(state, pull)
+            if parent:
+                prepare(state, pull, parent)
+            else:
+                prepare(state, pull)
+            if position is not None:
+                expected += 1
+                parent = successor(state['attempts'].get(number))
         except (ValueError, subprocess.CalledProcessError) as error:
+            parent = None
             print(f"::warning::PR #{number} cannot be prepared: {error}")
         if state['attempts'].get(number, {}).get('run') != before:
             record = integration.save(record, state)

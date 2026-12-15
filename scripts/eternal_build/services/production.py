@@ -6,14 +6,15 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from eternal_build.adapters import github
+from eternal_build.adapters import github, repository
+from eternal_build.planner import acceptance
 from eternal_build.services import integration, refresh
 from eternal_build.services.integration import git
 
 
 def eligible(base, tree):
     return not git('diff', '--no-renames', '--name-only', '-z', base, tree, '--',
-                   ':(exclude)packages/**', ':(exclude)docs/**/*.md', ':(exclude)README.md')
+                   ':(exclude)packages/**', ':(exclude,glob)docs/**/*.md', ':(exclude)README.md')
 
 
 def initial(pin, url, main):
@@ -41,6 +42,18 @@ def receipt(commit):
     return None
 
 
+def inventory(packages):
+    """Compare exact RPM bytes even when publication rewrites repository metadata."""
+    return integration.digest(integration.canonical({
+        arch: sorted((rpm['name'], rpm['source'], rpm.get('checksum') or 'sha256:' + rpm['sha256'])
+                     for rpm in records) for arch, records in packages.items()
+    }))
+
+
+def predicted_inventory(accepted):
+    return inventory({arch: acceptance.inventory(accepted, arch) for arch in accepted['arches']})
+
+
 def advance(state, main, url, merged):
     """Hold the next admission until the previous Release has finished."""
     if state['commit'] == main:
@@ -52,12 +65,20 @@ def advance(state, main, url, merged):
     tree = git('rev-parse', main + '^{tree}')
     base = state['commit']
     git('merge-base', '--is-ancestor', base, main)
+    attempts = {}
     if eligible(base, tree):
         confirmed = integration.confirm(state, main, merged)
         pending = confirmed['unpublished']
         if bool(pending) != bool(pin):
             raise ValueError('release does not match the prepared selection')
         source = pending[0]['source'] if pending else None
+        # A rebase changes commit IDs. Preserve the suffix only if publication
+        # kept the exact bytes in the predicted parent, including retained RPMs.
+        if not pending or (pin.get('inventory') and pin['inventory'] == pending[0].get('inventory')):
+            attempts = {n: a.copy() for n, a in state['attempts'].items() if a.get('future')}
+            for attempt in attempts.values():
+                if pending and attempt['generation'] == pending[0]['digest']:
+                    attempt['generation'] = pin['rolling']['manifest']
     else:
         # Infrastructure uses the original queue planner. Bind the queue marker
         # to the exact previous main, including for multi-commit rebases.
@@ -75,7 +96,7 @@ def advance(state, main, url, merged):
         if not refresh.covers(Path.cwd(), base, main):
             raise ValueError('release skipped a package change')
         published = state['published']
-    return dict(state, commit=main, tree=tree, ready={}, attempts={}, published=published,
+    return dict(state, commit=main, tree=tree, ready={}, attempts=attempts, published=published,
                 generation=published['manifest'], parent=state['generation'])
 
 
@@ -94,7 +115,8 @@ def window(pulls, size):
     order = {entry['pullRequest']['number']: i for i, entry in enumerate(entries)}
     candidates = [p for p in pulls if not p['draft']
                   and (p['head']['repo'] or {}).get('full_name') == os.environ['GITHUB_REPOSITORY']]
-    return sorted(candidates, key=lambda p: order.get(p['number'], size))[:size]
+    return [dict(p, position=order.get(p['number']))
+            for p in sorted(candidates, key=lambda p: order.get(p['number'], size))[:size]]
 
 
 if __name__ == '__main__':
@@ -103,5 +125,7 @@ if __name__ == '__main__':
     if os.environ['SKIP'] != 'true':
         rolling = integration.published(Path('site/rolling').resolve().as_uri())
         result = dict(commit=git('rev-parse', 'HEAD'), tree=git('rev-parse', 'HEAD^{tree}'),
-                      source=os.environ['SOURCE_SHA'], rolling=rolling)
+                      source=os.environ['SOURCE_SHA'], rolling=rolling,
+                      inventory=inventory({arch: repository.baseline_packages(Path('site/rolling') / arch)
+                                           for arch in rolling['indexes']}))
     Path('pin.json').write_text(json.dumps(result))

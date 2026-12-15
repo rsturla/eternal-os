@@ -40,6 +40,95 @@ class Integration(unittest.TestCase):
         self.state['ready'][str(number)] = dict(head=head, base=self.state['commit'], tree=self.tree(),
                                                 parent=self.state['generation'], candidate=candidate)
 
+    def queue_head(self, number, path):
+        git('checkout', '-q', '--detach', self.base)
+        head = self.commit(path)
+        git('update-ref', f'refs/pull/{number}/head', head)
+        git('checkout', '-q', 'main')
+        return dict(number=number, head=dict(sha=head))
+
+    def test_three_predicted_trees_survive_rebases_without_another_dispatch(self):
+        git('remote', 'add', 'origin', '.')
+        pulls = [self.queue_head(i, f'docs/{i}.md') for i in (1, 2, 3)]
+        with patch.object(github, 'api', return_value={'statuses': [], 'workflow_runs': [], 'workflow_run_id': 7}) as api:
+            parent = None
+            for pull in pulls:
+                queue.prepare(self.state, pull, parent)
+                attempt = self.state['attempts'][str(pull['number'])]
+                self.assertEqual(git('rev-parse', attempt['source'] + '^2'), pull['head']['sha'])
+                self.assertEqual(git('rev-parse', attempt['source'] + '^1'), parent[0] if parent else self.base)
+                parent = queue.successor(attempt)
+            self.assertEqual(len([c for c in api.call_args_list if c.args[0].endswith('dispatches')]), 3)
+        # Simulate verified CI for all three trees. Only the first can enter.
+        with patch.object(queue, 'evidence', return_value={'candidate': None}):
+            parent = None
+            for pull in pulls:
+                attempt = self.state['attempts'][str(pull['number'])]
+                job = dict(name='Lint / Lint', conclusion='success', head_sha=attempt['source'], head_branch=attempt['ref'])
+                with patch.object(github, 'api', return_value={'jobs': [job]}):
+                    queue.prepare(self.state, pull, parent)
+                parent = queue.successor(attempt)
+        self.assertEqual(list(self.state['ready']), ['1'])
+        with patch.object(production, 'receipt', return_value={}), patch.object(github, 'api') as api:
+            for i, pull in enumerate(pulls, 1):
+                attempt = self.state['attempts'][str(i)]
+                queue.prepare(self.state, pull)
+                integration.admit(self.state, i, pull['head']['sha'], self.state['commit'], attempt['tree'])
+                actual = self.commit(f'docs/{i}.md')
+                self.assertNotEqual(actual, attempt['source'])
+                self.assertEqual(self.tree(), attempt['tree'])
+                self.state = production.advance(self.state, actual, 'url', lambda *_: True)
+            api.assert_not_called()
+
+    def test_reordered_queue_replaces_prediction_and_discards_old_evidence(self):
+        git('remote', 'add', 'origin', '.')
+        one, two = [self.queue_head(i, f'docs/{i}.md') for i in (1, 2)]
+        with patch.object(github, 'api', return_value={'statuses': [], 'workflow_runs': [], 'workflow_run_id': 7}):
+            queue.prepare(self.state, one)
+            queue.prepare(self.state, two, queue.successor(self.state['attempts']['1']))
+            old = self.state['attempts']['2']
+            old['verified'] = dict(candidate=None)
+            queue.prepare(self.state, two)
+            new = self.state['attempts']['2']
+            self.assertNotEqual(old['tree'], new['tree'])
+            self.assertNotIn('verified', new)
+            self.assertNotIn('2', self.state['ready'])
+
+    def test_rpm_prediction_waits_for_sealed_inputs_and_matching_release(self):
+        main = self.commit('packages/app/package.yaml')
+        attempt = dict(source=main, base=self.base, run=1)
+        self.assertIsNone(queue.successor(attempt))
+        candidate = dict(digest='candidate', source=main, inventory='expected', pool='sealed')
+        attempt['verified'] = dict(candidate=candidate)
+        base, snapshot = queue.successor(attempt)
+        self.assertEqual(snapshot['pool'], 'sealed')
+        self.ready(1, 'pr', candidate)
+        ref = 'ci/prepare/2/future/head'
+        self.state['attempts']['2'] = dict(ref=ref, base=base, future=True, generation='candidate', snapshot=snapshot)
+        with patch.dict(os.environ, GITHUB_REF_NAME=ref):
+            parent = integration.preparation_parent(self.state, base)
+            self.assertEqual(parent['unpublished'], [snapshot])
+        with patch.dict(os.environ, GITHUB_REF_NAME=ref + 'x'), self.assertRaisesRegex(ValueError, 'confirmed'):
+            integration.preparation_parent(self.state, base)
+        rolling = dict(commit=main, tree=self.tree(), manifest='published')
+        pin = dict(commit=main, tree=self.tree(), source=main, rolling=rolling, inventory='changed')
+        with patch.object(production, 'receipt', return_value=pin), patch.object(integration, 'published', return_value=rolling):
+            after = production.advance(self.state, main, 'url', lambda *_: True)
+            self.assertEqual(after['attempts'], {})
+            pin['inventory'] = 'expected'
+            after = production.advance(self.state, main, 'url', lambda *_: True)
+            self.assertEqual(after['attempts']['2']['generation'], 'published')
+            self.assertFalse(after['ready'])
+
+    def test_wait_extends_past_ten_minutes_and_stops_at_45(self):
+        with patch.object(integration, 'read', return_value=dict(state=self.state)), \
+                patch.object(github, 'api', return_value=dict(object=dict(sha=self.base))), \
+                patch.object(integration.time, 'monotonic', side_effect=[0, 601, 2699, 2700]), \
+                patch.object(integration.time, 'sleep') as sleep:
+            with self.assertRaisesRegex(ValueError, 'no current preparation'):
+                integration.wait_for_admission(1, 'head', self.base, self.tree())
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [15, 1])
+
     def test_production_pin_accepts_only_covered_main_and_exact_indexes(self):
         docs = self.commit('docs/queue.md')
         pin = dict(main=docs, rolling=self.pin)
@@ -179,7 +268,7 @@ class Integration(unittest.TestCase):
         head = self.commit('.github/workflows/ci.yml')
         git('checkout', '-q', 'main')
         git('merge', '--no-ff', '-qm', 'test merge', head)
-        git('update-ref', 'refs/pull/1/merge', 'HEAD')
+        git('update-ref', 'refs/pull/1/head', head)
         git('remote', 'add', 'origin', '.')
         with patch.object(github, 'api', return_value={'statuses': []}) as api:
             with self.assertRaisesRegex(ValueError, 'only supports'):
@@ -193,7 +282,7 @@ class Integration(unittest.TestCase):
         head = self.commit('packages/app/package.yaml')
         git('checkout', '-q', 'main')
         git('merge', '--no-ff', '-qm', 'test merge', head)
-        git('update-ref', 'refs/pull/1/merge', 'HEAD')
+        git('update-ref', 'refs/pull/1/head', head)
         git('remote', 'add', 'origin', '.')
         pull = dict(number=1, head=dict(sha=head))
         with patch.object(github, 'api', return_value={'statuses': [], 'workflow_run_id': 7, 'workflow_runs': []}) as api, \
