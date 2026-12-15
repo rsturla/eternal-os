@@ -99,12 +99,45 @@ outputs:
         - /usr/share/licenses/binutils/COPYING3
         - /usr/share/licenses/binutils/COPYING3.LIB
     tests:
-      - name: installed
-        packages: [bash-binsh, grep]
+      - name: archive-link
+        packages: [gcc, glibc-devel, coreutils, grep]
         script: |
-          ld --version | grep -q 'GNU ld'
-          as --version | grep -q 'GNU assembler'
-          objdump --version | grep -q 'GNU objdump'
+          echo 'int answer(void) { return 42; }' > library.c
+          echo 'int answer(void); int main(void) { return answer() != 42; }' > main.c
+          gcc -S library.c -o library.s
+          as library.s -o library.o
+          ar rcs libanswer.a library.o
+          ranlib libanswer.a
+          nm libanswer.a > symbols
+          grep ' T answer$' symbols
+          gcc main.c -L. -lanswer -o probe
+          ./probe
+      - name: elf-inspection
+        packages: [gcc, glibc-devel, coreutils, grep]
+        script: |
+          echo 'int main(void) { return 0; }' > main.c
+          gcc main.c -o probe
+          readelf -h probe > elf
+          grep 'ELF64' elf
+          objdump -d probe > disassembly
+          grep '<main>:' disassembly
+      - name: split-debug
+        packages: [gcc, glibc-devel, coreutils, grep]
+        script: |
+          echo 'int main(void) { return 0; }' > main.c
+          gcc -g main.c -o probe
+          objcopy --only-keep-debug probe probe.debug
+          strip --strip-unneeded probe
+          objcopy --add-gnu-debuglink=probe.debug probe
+          readelf --string-dump=.gnu_debuglink probe > debuglink
+          grep -F probe.debug debuglink
+          ./probe
+      - name: invalid-linker-option
+        packages: [bash-binsh, coreutils]
+        script: |
+          export LC_ALL=C
+          if ld --definitely-invalid >out 2>err; then exit 1; fi
+          [[ $(<err) == *'unrecognized option'*'--definitely-invalid'* ]]
 
       - name: deterministic-archives
         packages: [bash-binsh, diffutils]
@@ -137,10 +170,16 @@ outputs:
       run:
         - binutils = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, grep]
+      - name: bfd-headers
+        packages: [gcc, glibc-devel, coreutils, grep]
         script: |
-          test -f /usr/include/bfd.h
+          cat > bfd.c <<'EOF'
+          #define PACKAGE "eternal-bfd-probe"
+          #include <bfd.h>
+          int is_object(bfd *file) { return bfd_check_format(file, bfd_object); }
+          EOF
+          gcc -Wall -Wextra -Werror -c bfd.c -o bfd.o
+          test -s bfd.o
 
   - name: binutils-static
     summary: Binutils static libraries
@@ -155,10 +194,12 @@ outputs:
       run:
         - binutils-devel = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: bfd-archive
         packages: [bash-binsh, grep]
         script: |
-          test -f /usr/lib64/libbfd.a
+          ld -r -u bfd_init /usr/lib64/libbfd.a -o bfd.o
+          nm --defined-only bfd.o > symbols
+          grep ' T bfd_init$' symbols
 
   - name: binutils-doc
     summary: Binutils documentation
