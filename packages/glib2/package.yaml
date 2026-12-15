@@ -23,15 +23,29 @@ package:
     product: glib
 
 sources:
-  - name: glib-2.90.1.tar.xz
-    kind: archive
-    digest: "sha512:d2d76deaad64e307034b09635c64a60537b0d625d1695b314bc33e9e3c9b20284270d2105333474eb1fbe5afcaa814d4c52ded3a1c2a46b4b2652f7b66a211c3"
+  # Upstream tag 2.90.1
+  - name: glib-2.90.1
+    kind: git
+    digest: sha512:f38484e873c703d09f21afe7e1d492f6218ba1d1ffa333b8ab8a5a30ee904a02eadf48df8368e30ad8200060b4e2b803349d317edc45a385f0a48014daa07e16
     locators:
-      - kind: https
-        url: https://download.gnome.org/sources/glib/2.90/glib-2.90.1.tar.xz
+      - kind: git
+        url: https://github.com/GNOME/glib.git
+        commit: e05063ccc6c8f222465a1080927f4c14349f3de6
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
+  # Pin the submodule at the commit recorded by upstream.
+  - name: gvdb
+    kind: git
+    digest: sha512:56198d70df894b7d5080be60d6537ff248cec5a5c43d6bb79783a595752105e240e7f6d611bb4878a1545b45ffa32a00bf25c48bbdcba43e4922a9dc15cf84cc
+    locators:
+      - kind: git
+        url: https://github.com/GNOME/gvdb.git
+        commit: 2b42fc75f09dbe1cd1057580b5782b08f2dcb400
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: subprojects/gvdb
 
 build:
   root:
