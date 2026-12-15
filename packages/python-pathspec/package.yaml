@@ -9,12 +9,14 @@ package:
   license: MPL-2.0
   upstream: https://python-path-specification.readthedocs.io/
 sources:
-- name: pathspec-1.1.1.tar.gz
-  kind: archive
-  digest: sha512:e115d3828085b3fc268a14e3362f067ae38ce8317340b6e32841f05d0480cc41970dfe4ac90b05a524fa408220f40911e430ac0a468c469bd366e8a0e39e7bb6
+# Upstream tag v1.1.1
+- name: pathspec-1.1.1
+  kind: git
+  digest: sha512:9f53df7a1c5cad597c78d3b9e454b300b73eaff20f898e5109ab14bd065ab6c9562f2589df01d9d5455a2ae252a1a328398d5497d261313c0019fd40f7244ab1
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/5a/82/42f767fc1c1143d6fd36efb827202a2d997a375e160a71eb2888a925aac1/pathspec-1.1.1.tar.gz
+  - kind: git
+    url: https://github.com/cpburnz/python-pathspec.git
+    commit: ecf71a99ca739479d450b9830f43416ea0c519c7
   extract:
     format: tar.gz
     strip-components: 1
