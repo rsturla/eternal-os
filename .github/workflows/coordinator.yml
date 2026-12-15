@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       assignment:
-        description: Prepare, launch or inspect the staging fixture, or claim an assignment
+        description: Prepare, launch, supervise or inspect the staging fixture, or claim an assignment
         type: string
         required: true
         default: prepare
@@ -158,7 +158,7 @@ jobs:
           CONFLICT: ${{ inputs.expect_conflict }}
         shell: bash
         run: |
-          [[ "$ASSIGNMENT" == prepare || "$ASSIGNMENT" == launch || "$ASSIGNMENT" == inspect || "$ASSIGNMENT" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$ASSIGNMENT" == supervise || "$ASSIGNMENT" == workflow || "$ASSIGNMENT" == prepare || "$ASSIGNMENT" == launch || "$ASSIGNMENT" == inspect || "$ASSIGNMENT" =~ ^[0-9a-f]{64}$ ]]
           audience="urn:eternal:staging:fixture:$ASSIGNMENT"
           jwt=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -er '.value')
@@ -172,6 +172,15 @@ jobs:
             if [[ "$CONFLICT" == true ]]; then
               [[ "$status" == 409 ]]
               jq -e '.claimed == false and .run == env.GITHUB_RUN_ID' response.json
+            elif [[ "$ASSIGNMENT" == supervise || "$ASSIGNMENT" == workflow ]]; then
+              [[ "$status" == 200 ]]
+              jq '{id, status, state: .output.state, run: .output.run}' response.json
+              jq -e '.id == ("dispatch-fixture-" + env.GITHUB_SHA)' response.json
+              if [[ "$ASSIGNMENT" == workflow ]]; then
+                jq -e '.status == "complete" and .output.state == "verified" and .output.sha == env.GITHUB_SHA' response.json
+              else
+                jq -e '.status == "queued" or .status == "running" or .status == "waiting" or .status == "complete"' response.json
+              fi
             elif [[ "$ASSIGNMENT" == inspect ]]; then
               [[ "$status" == 200 ]]
               jq '{run, state, attempts}' response.json

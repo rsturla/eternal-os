@@ -6,6 +6,7 @@ import type { Bindings } from "./env";
 import { register } from "./github/register";
 import { webhook } from "./github/webhook";
 
+export { StagingTransaction } from "./transactions/workflow";
 export { Deliveries } from "./deliveries";
 
 export default {
