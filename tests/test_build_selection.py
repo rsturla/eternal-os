@@ -92,17 +92,32 @@ class BuildSelectionTest(unittest.TestCase):
 
     def test_checkpoint_changes_are_independent_of_recipe_selection(self):
         policy = self.policy()
-        for path in ['profiles/bootstrap.yaml', 'scripts/package-hash.sh',
+        for path in ['profiles/bootstrap.yaml', 'scripts/package-hash.sh', '.rpmx-revision',
+                     'rpmx-defaults.yaml', 'scripts/eternal_build/evidence/elf.py',
+                     'scripts/eternal_build/evidence/fingerprints.py',
+                     'scripts/eternal_build/evidence/provenance.py',
                      'scripts/eternal_build/adapters/filtering.py', 'scripts/eternal_build/planner/impact.py']:
             with self.subTest(path=path):
                 file = self.root / path
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text('changed')
                 self.run_git('add', path)
-                self.assertEqual(self.selected(), [])
+                self.assertEqual(self.selected(), ['eternal-release'] if path == '.rpmx-revision' else [])
                 diff = self.run_git('diff', '--name-only', 'HEAD', '--', *policy.CHECKPOINT_INPUTS)
                 self.assertEqual(diff.stdout.strip(), path)
                 self.run_git('commit', '-qm', 'change')
+
+    def test_selection_and_publication_edits_preserve_checkpoint(self):
+        policy = self.policy()
+        for path in ('scripts/eternal_build/planner/inputs.py', '.rpmx-canary',
+                     'scripts/eternal_build/evidence/generation.py',
+                     'scripts/eternal_build/services/publication.py', '.github/workflows/ci.yml'):
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with file.open('a') as stream:
+                stream.write('# independent edit\n')
+            self.run_git('add', path)
+        self.assertEqual(self.run_git('diff', '--name-only', 'HEAD', '--', *policy.CHECKPOINT_INPUTS).stdout, '')
 
     def test_move_mode_and_deletion_invalidate_the_owning_recipes(self):
         source = self.root / 'packages/consumer/tool'

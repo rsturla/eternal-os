@@ -11,14 +11,17 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 # A new transaction can use new defaults without rebuilding published RPMs.
-# Never mix incompatible worker inputs or policy within one checkpoint.
+# Keep worker inputs and the formats of stored RPM evidence compatible.
+# Selection is checked against the catalog. Publication runs on the merged tree.
 CHECKPOINT_INPUTS = (
     '.rpmx-revision', 'rpmx-defaults.yaml', 'profiles', 'rebuild-policy.yaml',
     'rebuild-requirements.yaml', 'scripts/package-hash.sh',
-    'scripts/eternal_build/planner/inputs.py', 'scripts/eternal_build/planner/impact.py',
+    'scripts/eternal_build/planner/impact.py',
     'scripts/eternal_build/worker_cli.py', 'scripts/eternal_build/services/artifacts.py',
     'scripts/eternal_build/adapters/rpmx.py', 'scripts/eternal_build/adapters/repository.py',
-    'scripts/eternal_build/adapters/filtering.py', 'scripts/eternal_build/evidence',
+    'scripts/eternal_build/adapters/filtering.py', 'scripts/eternal_build/evidence/elf.py',
+    'scripts/eternal_build/evidence/fingerprints.py', 'scripts/eternal_build/evidence/provenance.py',
+    'scripts/eternal_build/evidence/recovery.py',
 )
 
 

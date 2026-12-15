@@ -212,7 +212,8 @@ def reuse(args: Resume) -> None:
     if set(state['catalog']) - recipes.keys():
         raise ValueError('recipes were removed; start a fresh transaction')
     changed = sorted(name for name in recipes
-                     if build_inputs(old_tree, name) != build_inputs(tree, name))
+                     if recipes[name] != state['catalog'].get(name)
+                     or build_inputs(old_tree, name) != build_inputs(tree, name))
     for arch in architectures(state):
         baseline = args.previous.parent / 'baseline' / arch
         inventory = baseline_packages(baseline)
