@@ -113,6 +113,8 @@ class AcceptanceInputs(unittest.TestCase):
         for group in [index['repository'], index['subjects']['app']]:
             expected.update(objects.Object(**item) for item in group.values())
         self.assertEqual(refs, expected)
+        retained = inputs.inventory(self.store, root)
+        self.assertEqual(retained, expected | {objects.Object(**item) for item in index['subjects']['lib'].values()})
         for arch, names in [('x86_64', ['app']), ('aarch64', []), ('aarch64', ['unknown'])]:
             with self.assertRaises(ValueError):
                 inputs.batch_objects(self.store, root, arch, names)

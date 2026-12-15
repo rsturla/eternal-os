@@ -472,3 +472,33 @@ comparison digests do not authorize skipping builds or tests. The current
 candidate archive lacks full input locks, so keep the source bundles through
 migration. The four x86_64 replays above matched their local audit digests
 using a read-only R2 session and the original source locks.
+
+### Audit private staging storage
+
+Run a read-only audit on a local store. Supply a trusted snapshot outside
+the store. Include every active upload as an `object` until a verified
+manifest covers it. Use `acceptance/v1` for a sealed acceptance index and
+`shadow/v1` for a candidate index. Each entry has `kind`, `sha256` and
+`size`. Increment the revision on every root change, including a rollback.
+
+For example, use the local acceptance index from the restore example.
+
+```bash
+jq -n --argjson index "$index" '{
+  schema: "retention/v1", revision: 1, running: [],
+  checkpoints: [$index + {kind: "acceptance/v1"}],
+  generations: [], archive: [], rollback: []
+}' > roots.json
+./scripts/shadow-retention.py --local "$store" --snapshot roots.json --grace-seconds 86400
+```
+
+The audit verifies reachable bytes, counts shared content once and protects
+all subjects of an acceptance index. It reports recent unreferenced objects
+separately using local modification times. A changed snapshot, missing live
+object or corrupt retained file stops the audit. The example grace period
+is one day. Choose it to cover in-flight writes and recovery.
+
+The report cannot authorize removal. It relies on the caller to supply a
+complete snapshot. A future collector must recheck reachability under the
+same lock as publication and reservation before deleting anything. There
+is no remote sweep or deletion command.
