@@ -218,9 +218,24 @@ def restore(args):
     if not args.run and args.previous_sha and not re.fullmatch('[0-9a-f]{40}', args.previous_sha):
         raise ValueError('invalid previous commit SHA')
     queue = getattr(args, 'queue', False)
+    previous = None
     if preparing():
-        args.previous_sha = os.environ['GITHUB_REF_NAME'].split('/')[-1]
-        args.ref = api(f'pulls/{args.pr_number}')['head']['ref']
+        from eternal_build.services import integration
+        ref = os.environ['GITHUB_REF_NAME']
+        attempt = integration.read()['state']['attempts'].get(str(args.pr_number), {})
+        if attempt.get('ref') != ref or attempt.get('source') != os.environ['GITHUB_SHA']:
+            raise ValueError('preparation was superseded before checkpoint restore')
+        previous = attempt.get('previous')
+        if previous:
+            if (previous['tree'] != integration.git('rev-parse', 'HEAD^{tree}')
+                    or not previous['ref'].startswith(f'ci/prepare/{args.pr_number}/')
+                    or previous['ref'].split('/')[-1] != attempt['head']):
+                raise ValueError('provisional checkpoint is for another tree or PR')
+            args.previous_sha = previous['source']
+            args.ref = previous['ref']
+        else:
+            args.previous_sha = attempt['head']
+            args.ref = api(f'pulls/{args.pr_number}')['head']['ref']
     if queue:
         if not args.pr_number or not args.previous_sha or args.run:
             raise ValueError('queue restore requires the original PR identity')
@@ -231,7 +246,7 @@ def restore(args):
         runs = api(f'actions/runs?head_sha={args.previous_sha}&per_page=100')['workflow_runs']
     else:
         runs = []
-    if not queue and not args.run and getattr(args, 'base', None):
+    if not queue and not preparing() and not args.run and getattr(args, 'base', None):
         base_sha = subprocess.check_output(['git', 'rev-parse', args.base], text=True).strip()
         for pull in api(f'commits/{base_sha}/pulls'):
             sha = pull['head']['sha']
@@ -240,6 +255,10 @@ def restore(args):
         if run['status'] != 'completed' or run.get('path') != '.github/workflows/ci.yml':
             continue
         if run['conclusion'] not in ('success', 'failure', 'cancelled', 'timed_out'):
+            continue
+        if previous and (run['event'] != 'workflow_dispatch' or run['head_branch'] != previous['ref']
+                         or run['head_sha'] != previous['source'] or run['conclusion'] != 'success'
+                         or run['repository']['full_name'] != os.environ['GITHUB_REPOSITORY']):
             continue
         if queue and (run['head_sha'] != args.previous_sha or run['conclusion'] != 'success'
                       or run['repository']['full_name'] != os.environ['GITHUB_REPOSITORY']):
@@ -269,6 +288,8 @@ def restore(args):
                 if args.run:
                     raise
                 continue
+            if previous and state['tree'] != previous['tree']:
+                raise ValueError('provisional checkpoint tree differs from its preparation')
             same_pr = (context['source_ref'].removeprefix('refs/heads/') == args.ref.removeprefix('refs/heads/')
                        and context.get('pr_number') == args.pr_number)
             base = getattr(args, 'base', None)

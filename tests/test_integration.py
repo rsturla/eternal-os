@@ -94,10 +94,67 @@ class Integration(unittest.TestCase):
             self.assertNotIn('verified', new)
             self.assertNotIn('2', self.state['ready'])
 
-    def test_rpm_prediction_waits_for_sealed_inputs_and_matching_release(self):
+    def test_three_rpm_preparations_start_and_replan_on_the_accepted_parent(self):
+        git('remote', 'add', 'origin', '.')
+        pulls = [self.queue_head(i, f'packages/app{i}/patch') for i in (1, 2, 3)]
+        attempts = self.state['attempts']
+        with patch.object(github, 'api', return_value={'statuses': [], 'workflow_runs': [], 'workflow_run_id': 7}) as api:
+            parent = None
+            for pull in pulls:
+                queue.prepare(self.state, pull, parent)
+                parent = queue.successor(attempts[str(pull['number'])])
+            self.assertEqual(len([c for c in api.call_args_list if c.args[0].endswith('dispatches')]), 3)
+            self.assertTrue(all(a['generation'] == 'initial' for a in attempts.values()))
+            self.assertEqual(attempts['3']['base'], attempts['2']['source'])
+            attempts['1']['verified'] = dict(candidate=dict(digest='first', pool='sealed'))
+            parent = queue.successor(attempts['1'])
+            provisional = attempts['2']
+            queue.prepare(self.state, pulls[1], parent)
+            self.assertIs(attempts['2'], provisional)  # Let the running wave finish.
+            provisional['verified'] = dict(candidate=dict(digest='provisional'))
+            queue.prepare(self.state, pulls[1], parent)
+            replacement = attempts['2']
+            self.assertEqual(replacement['generation'], 'first')
+            self.assertEqual(replacement['tree'], provisional['tree'])
+            self.assertNotEqual(replacement['source'], provisional['source'])
+            self.assertEqual(replacement['previous']['source'], provisional['source'])
+            self.assertIn((provisional['ref'], provisional['source']), queue.references(attempts))
+            self.assertNotIn('verified', replacement)
+            self.assertFalse(self.state['ready'])
+            self.assertEqual(queue.successor(replacement)[1]['pool'], 'sealed')
+
+    @patch.dict(os.environ, COMPLETED_PREPARATION='42')
+    def test_completion_notification_waits_for_the_dispatching_run_to_close(self):
+        attempt = dict(source='source', ref='branch', run=42)
+        status = dict(context='RPM transaction', state='success', target_url='runs/42', description='No RPM changes')
+        run = dict(id=42, head_branch='branch', path='.github/workflows/ci.yml', head_sha='source',
+                   event='workflow_dispatch', conclusion=None)
+        responses = [{'statuses': [status]}, run, dict(run, conclusion='success')]
+        with patch.object(github, 'api', side_effect=responses), patch.object(queue.time, 'sleep') as sleep:
+            self.assertEqual(queue.evidence(attempt, self.state), {'candidate': None})
+            sleep.assert_called_once_with(5)
+
+    def test_failed_preparation_blocks_only_the_current_attempt(self):
+        attempt = dict(source='source', ref='branch', run=42, generation='initial', head='head',
+                       base_tree=self.state['tree'], tree='tree', future=False)
+        self.state['attempts']['1'] = attempt
+        for run_id in (41, 42):
+            status = dict(context='RPM transaction', state='failure', target_url=f'runs/{run_id}')
+            run = dict(id=run_id, head_branch='branch', path='.github/workflows/ci.yml', head_sha='source',
+                       event='workflow_dispatch', conclusion='failure')
+            with patch.object(github, 'api', side_effect=[{'statuses': [status]}, run]):
+                self.assertIsNone(queue.evidence(attempt, self.state))
+            self.assertEqual('blocked' in attempt, run_id == 42)
+        with patch.object(integration, 'read', return_value={'state': self.state}), \
+                patch.object(integration.time, 'sleep') as sleep:
+            with self.assertRaisesRegex(ValueError, 'failed in CI run 42'):
+                integration.wait_for_admission(1, 'head', self.base, 'tree')
+            sleep.assert_not_called()
+
+    def test_rpm_prediction_starts_on_rolling_then_requires_matching_release(self):
         main = self.commit('packages/app/package.yaml')
         attempt = dict(source=main, base=self.base, run=1)
-        self.assertIsNone(queue.successor(attempt))
+        self.assertEqual(queue.successor(attempt), (main, None))
         candidate = dict(digest='candidate', source=main, inventory='expected', pool='sealed')
         attempt['verified'] = dict(candidate=candidate)
         base, snapshot = queue.successor(attempt)
@@ -307,6 +364,8 @@ class Integration(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'rerun Prepare queue'):
                     integration.wait_for_admission(1, head, self.base, self.tree())
             with patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch'):
+                with patch.dict(os.environ, COMPLETED_PREPARATION='7'), self.assertRaisesRegex(ValueError, 'retry limit'):
+                    queue.prepare(self.state, pull)
                 queue.prepare(self.state, pull)
             self.assertEqual(attempt['count'], 3)
         job = dict(name='Lint / Lint', conclusion='success', head_sha=attempt['source'], head_branch=attempt['ref'])

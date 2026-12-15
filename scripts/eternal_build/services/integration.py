@@ -199,9 +199,10 @@ def wait_for_admission(number, head, base, tree):
         if state and state['commit'] == base and state['ready'].get(str(number), {}).get('head') == head:
             return admit(state, number, head, base, tree)
         preparation = (state or {}).get('attempts', {}).get(str(number), {})
-        if (preparation.get('ref') == f'ci/prepare/{number}/{base}/{head}'
-                or (preparation.get('head') == head and preparation.get('base_tree') == (state or {}).get('tree')
-                    and (state or {}).get('commit') == base)) and preparation.get('blocked'):
+        if (state and state['commit'] == base and preparation.get('head') == head
+                and preparation.get('base_tree') == state['tree'] and preparation.get('tree') == tree
+                and not preparation.get('future')
+                and preparation.get('generation') == state['generation'] and preparation.get('blocked')):
             raise ValueError(preparation['blocked'])
         remaining = deadline - time.monotonic()
         if remaining <= 0 or github.api('git/ref/heads/main')['object']['sha'] != base:

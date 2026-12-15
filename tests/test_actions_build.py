@@ -288,6 +288,47 @@ class SnapshotReuse(unittest.TestCase):
             ACTIONS.save(destination, {'source_sha': SHA, 'source_ref': 'topic', 'pr_number': 85,
                                        'runs': {'3': 13}})
 
+    def test_provisional_restore_binds_head_and_tree_and_forces_lock_checks(self):
+        from eternal_build.services import integration
+        head = 'b' * 40
+        old_ref = f'ci/prepare/85/base/{SHA}/{head}'
+        ref = f'ci/prepare/85/base/current/{head}'
+        previous = dict(tree='tree', source=SHA, ref=old_ref)
+        attempt = dict(ref=ref, source='current', head=head, previous=previous)
+        run = dict(self.api('actions/runs/13'), head_branch=old_ref, event='workflow_dispatch',
+                   repository={'full_name': 'owner/repo'})
+
+        def api(path):
+            if path.startswith('actions/runs?'):
+                self.assertIn('head_sha=' + SHA, path)
+                return {'workflow_runs': [run]}
+            return self.api(path)
+
+        def download(run, name, destination, indexes):
+            self.download(run, name, destination, indexes)
+            if name.startswith('transaction-w'):
+                _, context = ACTIONS.read(destination)
+                ACTIONS.save(destination, dict(context, source_ref=old_ref))
+
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, GITHUB_REF_NAME=ref, INTEGRATION_URL='test', GITHUB_SHA='current',
+                         GITHUB_REPOSITORY='owner/repo'),
+              patch.object(integration, 'read', return_value=dict(state=dict(attempts={'85': attempt}))),
+              patch.object(integration, 'git', return_value='tree'),
+              patch.object(ACTIONS, 'api', side_effect=api),
+              patch.object(ACTIONS, 'download', side_effect=download),
+              patch.object(ACTIONS.subprocess, 'run'),
+              patch.object(ACTIONS.subprocess, 'check_output', return_value=b''),
+              patch.object(ACTIONS, 'outputs') as outputs):
+            args = self.args(Path(tmp))
+            args.run = None
+            previous['tree'] = 'unrelated'
+            with self.assertRaisesRegex(ValueError, 'another tree'):
+                ACTIONS.restore(args)
+            previous['tree'] = 'tree'
+            ACTIONS.restore(args)
+            outputs.assert_called_once_with({'restored': True, 'revalidate': True})
+
     def test_explicit_snapshot_verifies_pr_identity_and_restores_transport(self):
         with tempfile.TemporaryDirectory() as temporary:
             args = self.args(Path(temporary))
