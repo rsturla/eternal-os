@@ -30,6 +30,97 @@ acceptance against the sealed repository and repeat after promotion with the
 new generation. A successful dependency resolution alone cannot establish
 that the toolchain rebuilds itself.
 
+## Who decides what runs?
+
+**The Python planner decides what to build and why. The coordinator schedules
+that work and tracks the result.** A wave is a set of source packages that
+can build against the same frozen repository. Only the planner can add a
+consumer to the next wave.
+
+### Current release path
+
+GitHub Actions coordinates each transaction. The hosted runners invoke the
+same [planner](../scripts/eternal_build/services/transaction.py) that runs
+locally. Arrows show the data each step passes on.
+
+```mermaid
+flowchart TD
+    PR["GitHub pull request"] -->|"Head, base and changed files"| CI["Actions · start transaction"]
+    CI -->|"Selected recipes and prior checkpoint"| P["eternal-build · plan or advance"]
+    R["Rolling repository"] -->|"Published state and RPM evidence"| P
+    P -->|"Sources, snapshot and locks"| B["Native runners · build with rpmx"]
+    B -->|"SRPMs, binaries and receipts"| E["Actions · collect wave results"]
+    E -->|"Candidate pool and checkpoint"| P
+    P -->|"No more rebuilds"| S["eternal-build · seal repository"]
+    S -->|"Pinned repository per architecture"| A["Native runners · install and test"]
+    A -->|"Accepted RPMs and test results"| C["Actions · pack release candidate"]
+    C -->|"Candidate and checkpoint"| Q["GitHub merge queue · verify combined tree"]
+    Q -->|"Confirmed main tree and matching candidate"| U["Release job · verify, sign and publish"]
+    U -->|"Signed packages and indexes"| R
+```
+
+For example, a new SONAME in library A can put B in the next wave. If B
+then changes its own interface, the planner adds its consumer to a later
+wave. The coordinator never needs a list of consumers. Use
+`./scripts/eternal-build explain NAME --state PATH` to inspect the reasons.
+A PR with no RPM work can finish without a candidate. A failed build or
+acceptance check stops the release path.
+
+### Cloudflare handoff
+
+Solid arrows show the **live staging observer**. Dashed arrows show the
+**planned scheduling loop**. The Worker currently records observations only.
+The [R2 replay](#shadow-a-candidate-in-private-storage) runs separately on a
+trusted machine. Neither path can approve a merge or publish a release.
+
+```mermaid
+flowchart TD
+    G["GitHub App"] -->|"Signed PR event and delivery ID"| W["TypeScript Worker · authenticate and filter"]
+    W -->|"PR number, head, event base and body hash"| D["Durable Object · deduplicate and record"]
+    H["GitHub API"] -->|"Current PR head and live main tip"| D
+    D -.->|"Revision and checkpoint reference"| P["Python planner · select the next wave"]
+    P -.->|"wave/v1 decision and snapshot digest"| C["Coordinator · schedule the wave"]
+    C -.->|"Assignment, attempt and expiry"| J["GitHub Actions · native runners"]
+    J -.->|"Output bytes and receipts"| R["Private R2 staging"]
+    R -.->|"Staged objects"| V["Independent verifier"]
+    C -.->|"Expected assignment and inputs"| V
+    V -.->|"Verified result references"| P
+```
+
+| Owner | What it decides | What it hands on |
+| --- | --- | --- |
+| [Worker](../worker/src/github/webhook.ts) | Is the delivery authentic and eligible? | A validated PR observation. Forks and drafts cannot start work. |
+| [Durable Object](../worker/src/deliveries.ts) | Is this a duplicate, a stale head or a changed base? | A recorded observation or a request to replan. The base in the event can lag behind main. |
+| [Planner](../scripts/eternal_build/planner/handoff.py) | Which sources are ready against this snapshot? | A frozen decision bound to a transaction revision, checkpoint digest and wave number. |
+| Coordinator, planned | Which attempts may run, retry or expire? | A bounded assignment for work the planner selected. A retry gets a new attempt. |
+| Verifier, planned | Do these outputs match the authorized inputs and job? | Verified references for the planner. Uploading bytes grants no authority. |
+| Publisher | Does the accepted candidate match the integrated tree? | A signed generation for fresh container builds. Signing keys stay with the release job. |
+
+### Inspect the next handoff
+
+Run this command with a saved checkpoint and the digest of its
+[transaction revision](#coordinator-identity-format-staging).
+
+```sh
+./scripts/eternal-build handoff --state "$state" --revision "$revision" > wave.json
+```
+
+The [Python exporter](../scripts/eternal_build/planner/handoff.py) emits a
+`wave/v1` record. The [TypeScript reader](../worker/src/wave.ts) checks the
+revision, checkpoint digest and wave number against the expected transaction.
+The revision comes from the caller. A record alone cannot authorize dispatch.
+The [shared fixture](../tests/fixtures/wave.json) exercises this contract offline.
+
+| Decision | Next operation |
+| --- | --- |
+| `build` | Prepare the named sources against the snapshot and build each target. Return the verified outputs to `advance`. |
+| `seal` | Freeze the final candidate repositories before acceptance. |
+| `accept` | Test against the exact repository digest for each architecture. |
+| `empty` | Finish without publishing a candidate. |
+
+A blocked consumer stays in the planner checkpoint. If no source can run
+and blockers remain, the exporter fails instead of reporting an empty wave.
+
 ## What triggers a rebuild?
 
 **A recipe edit builds that recipe. Its output decides whether anything else
