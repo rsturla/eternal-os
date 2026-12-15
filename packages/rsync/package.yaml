@@ -61,16 +61,26 @@ outputs:
         - zlib
         - zstd-libs
     tests:
-      - name: synchronize
+      - name: dry-run
         packages: [bash-binsh, coreutils]
         script: |
-          mkdir src dst
+          mkdir -p src dst
           printf 'old' > dst/data
           printf 'new' > src/data
           test "$(rsync -rcn --out-format='%n' src/ dst/)" = data
           test "$(cat dst/data)" = old
+      - name: compressed-transfer
+        packages: [bash-binsh, coreutils]
+        script: |
+          mkdir -p src dst
+          printf 'old' > dst/data
+          printf 'new' > src/data
           rsync -rcz --checksum-choice=xxh128 --compress-choice=lz4 src/ dst/
           test "$(cat dst/data)" = new
+      - name: filename-encoding
+        packages: [bash-binsh, coreutils]
+        script: |
+          mkdir -p src dst
           # Convert the letter Ł from UTF-8 to ISO-8859-2.
           touch "src/$(printf '\305\201')"
           rsync -r --iconv=UTF-8,ISO-8859-2 src/ dst/
@@ -101,9 +111,11 @@ outputs:
         - bash
         - openssl
     tests:
-      - name: local-path-rejected
+      - name: tls-tool
         script: |
           openssl version
+      - name: local-path-rejected
+        script: |
           if rsync-ssl src dst 2>error; then exit 1; fi
           test "$(cat error)" = "You must use rsync-ssl with a daemon-style hostname."
 
