@@ -31,6 +31,17 @@ def digest(path, algorithm='sha256'):
         return hashlib.file_digest(stream, algorithm).hexdigest()
 
 
+def acceptance_policy() -> str:
+    """Invalidate comparisons on changes to installed-test execution and verification."""
+    scripts = Path(__file__).resolve().parents[2]
+    files = ['accept-rpms.py', 'eternal_build/services/artifacts.py',
+             'eternal_build/evidence/acceptance.py', 'eternal_build/evidence/test_roots.py',
+             'eternal_build/worker_cli.py']
+    policy = {name: digest(scripts / name) for name in files}
+    policy['rpmx'] = (scripts.parent / '.rpmx-revision').read_text().strip()
+    return hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()
+
+
 def run(*args):
     subprocess.run([str(arg) for arg in args], check=True, cwd=ROOT)
 
@@ -222,7 +233,7 @@ def prepare_source(args: Prepare, transaction) -> None:
         'schema': 2, 'package': args.package, 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
         'sources': sources, 'targets': targets, 'acceptance_plans': plans, 'recipe_hash': recipe_hash,
         'dist_tag': profile.get('dist-tag'), 'build_release': build_release,
-        'test_profile': digest(bundle / 'test-profile.yaml'),
+        'test_profile': digest(bundle / 'test-profile.yaml'), 'acceptance_policy': acceptance_policy(),
         'view': transaction['interfaces'] if transaction else {},
         'repository_id': digest(args.transaction) if transaction else None,
         'repository_path': str(repository_path) if transaction else None,
@@ -319,10 +330,28 @@ def rebuild(args: Rebuild) -> None:
     })
 
 
-def accept(args: Accept) -> None:
+def installed_tests(args: Accept, data: dict, evidence: Path) -> None:
     import yaml
 
+    profile = yaml.safe_load((args.bundle / 'test-profile.yaml').read_text())
+    for repository in profile['repositories']:
+        if repository['id'] == 'eternal':
+            repository['baseurl'] = args.repository.resolve().as_uri() + '/$basearch'
+    selected = args.output / 'test-profile.yaml'
+    selected.write_text(yaml.safe_dump(profile, sort_keys=False))
+    command = [ROOT / 'scripts/accept-rpms.py', ROOT / 'packages' / data['package'] / 'package.yaml',
+               '--install-dir', args.repository / args.arch, '--output', evidence,
+               '--arch', args.arch, '--test-profile', selected]
+    if data['build_release']:
+        command += ['--build-release', data['build_release']]
+    subprocess.run(command, check=True, cwd=ROOT,
+                   env=dict(os.environ, RPMX=args.rpmx) if args.rpmx else None)
+
+
+def accept(args: Accept) -> None:
     data = load_bundle(args.bundle)
+    if data.get('acceptance_policy') != acceptance_policy():
+        raise ValueError('acceptance execution policy differs from prepared inputs')
     source = args.binaries / data['package'] / args.arch
     record = json.loads((source / 'source-manifest.json').read_text())
     if record['source_manifest'] != digest(args.bundle / 'manifest.json'):
@@ -336,19 +365,7 @@ def accept(args: Accept) -> None:
         # The subject's bytes in the full candidate pool must be the bytes
         # being accepted, even if a sibling declares the same output name.
         verify_file(args.repository / args.arch / name, expected)
-    profile = yaml.safe_load((args.bundle / 'test-profile.yaml').read_text())
-    for repository in profile['repositories']:
-        if repository['id'] == 'eternal':
-            repository['baseurl'] = args.repository.resolve().as_uri() + '/$basearch'
-    selected = args.output / 'test-profile.yaml'
-    selected.write_text(yaml.safe_dump(profile, sort_keys=False))
-    command = [ROOT / 'scripts/accept-rpms.py', ROOT / 'packages' / data['package'] / 'package.yaml',
-               '--install-dir', args.repository / args.arch, '--output', output / 'acceptance',
-               '--arch', args.arch, '--test-profile', selected]
-    if data['build_release']:
-        command += ['--build-release', data['build_release']]
-    subprocess.run(command, check=True, cwd=ROOT,
-                   env=dict(os.environ, RPMX=args.rpmx) if args.rpmx else None)
+    installed_tests(args, data, output / 'acceptance')
     for name, expected in record['binaries'].items():
         verify_file(output / name, expected)
     expected_plan = data['acceptance_plans'][args.arch]
