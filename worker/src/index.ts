@@ -1,0 +1,20 @@
+import type { Bindings } from "./env";
+import { register } from "./github/register";
+import { webhook } from "./github/webhook";
+
+export { Deliveries } from "./deliveries";
+
+export default {
+  async fetch(request: Request, env: Bindings) {
+    const { pathname } = new URL(request.url);
+    if (request.method === "POST" && pathname === "/github")
+      return webhook(request, env);
+    if (
+      !env.APP_ID &&
+      request.method === "GET" &&
+      ["/register", "/registered"].includes(pathname)
+    )
+      return register(request);
+    return new Response(null, { status: 404 });
+  },
+} satisfies ExportedHandler<Bindings>;

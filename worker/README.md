@@ -1,0 +1,75 @@
+# Eternal OS build coordinator
+
+The staging Worker records eligible GitHub pull requests. It has no binding
+to R2, release keys or the GitHub Actions dispatcher. The Python planner
+still owns dependency decisions. The Worker never checks out PR code.
+
+## Local development
+
+Use Node 24. Run these commands from this directory.
+
+```sh
+npm ci
+npm run check
+npm test
+npm run dev
+```
+
+Use an arbitrary local `WEBHOOK_SECRET` in the ignored `.dev.vars` file for
+manual requests. Tests provide their own credentials. Vitest runs on the
+local Workers runtime, including the SQLite Durable Object. Tests replace
+outbound GitHub calls. The identity tests share the Python fixture in
+`tests/fixtures/identity.json` at the repository root.
+
+Run `npm run types` after editing `wrangler.jsonc` or changing the Worker
+exports. Commit the generated `worker-configuration.d.ts` with those changes.
+The CI workflow checks that generated types match the configuration.
+
+## Request handling
+
+1. `src/index.ts` routes requests. `github/webhook.ts` checks the HMAC over
+   the exact bytes before parsing JSON. GitHub signs the body only.
+2. `github/pull-request.ts` validates GitHub responses and deliveries. It
+   requires an open, non-draft PR from the same repository targeting main.
+3. `deliveries.ts` checks the delivery ID and body hash, then asks GitHub
+   for the current head and base. A unique insert in SQLite handles deliveries
+   that race during that read. A failed read leaves the delivery eligible
+   for retry. Redeliver failed events from GitHub during staging.
+4. `identity.ts` defines the execution records for future assignments. An
+   observation does not authorize a build or satisfy a required check.
+
+## Staging access
+
+| Binding | Purpose |
+| --- | --- |
+| `REPOSITORY`, `REPOSITORY_ID` | Pin the repository name and numeric ID in Wrangler |
+| `DELIVERIES` | Store delivery IDs, body digests, PR numbers, commit IDs and times |
+| `WEBHOOK_SECRET` | Verify GitHub webhook signatures |
+| `APP_ID`, `APP_PRIVATE_KEY`, `INSTALLATION_ID` | Sign a short-lived App JWT and request pull request read access for this repository only |
+
+Use Cloudflare secrets for the webhook secret and App configuration. The
+private key must be PKCS#8 PEM. Never add the Cloudflare deployment token to
+Worker bindings. A deployment without App configuration uses public GitHub
+reads for smoke tests and can hit shared rate limits. An incomplete or
+revoked configuration fails closed.
+
+## Deployment and rollback
+
+Run `npm run deploy:staging -- --dry-run` to inspect the bundle. Use
+`npm run deploy:staging` from a trusted checkout after tests pass. Only
+staging is configured. Do not reuse its Durable Object namespace in production.
+
+Before App setup, open `/register` on the staging Worker to review the private
+GitHub App manifest. Install only on `rsturla/eternal-os`. Exchange the
+one-time callback code through a trusted administrator session. Configure
+all four secret bindings together. Registration routes close when the App
+ID is present. Verify an authentic delivery and a redelivery before relying
+on the integration.
+
+For key rotation, configure a second GitHub App key, deploy and check a
+signed delivery before revoking the old key. If an installation is revoked,
+retain its history and fix authorization before redelivery. To roll back,
+use `npx wrangler deployments list` and `npx wrangler rollback VERSION_ID`
+with a compatible SQLite schema and secret configuration. Do not delete
+the namespace. If bindings or migrations are incompatible, redeploy the
+last compatible source with the current bindings.
