@@ -74,7 +74,9 @@ binaries need a mandatory hardening fix, declare the repair explicitly.
 
 **A fresh transaction does not imply a full rebuild.** Changes to shared
 profiles, defaults, the builder pin, worker inputs or repair rules can make
-a saved checkpoint incompatible. CI then plans again from published RPMs.
+a saved checkpoint incompatible. PR builds then plan again from published RPMs.
+Selection, publication and CI orchestration edits alone preserve the checkpoint.
+The planner still compares the selected recipes and validates the saved evidence.
 Explicit resume rejects the incompatible checkpoint.
 
 Use `./scripts/affected.sh --base origin/main` to preview the recipes selected
@@ -85,14 +87,19 @@ a consumer was selected after a wave, run
 ## Merge freshness
 
 An unrelated change on main can leave a PR's RPMs valid. The merge queue
-checks the exact combined tree before GitHub merges it.
+checks the exact combined tree before GitHub merges it. **Package builds
+run on the PR branch only.** If the group needs a build, CI fails the required
+`RPM transaction` status and GitHub removes the PR from the queue. Rebase
+onto main, let PR CI finish and enqueue again. If only the artifacts expired,
+rerun PR CI for the current head. There is no automatic re-entry.
 
 | Change since the PR build | Queue action |
 | --- | --- |
 | Both branches changed the same recipe, even in different files | Stop and ask the author to rebase. A package's top-level README does not count. |
 | Only unrelated documentation changed | Reuse verified RPMs if the transaction still matches. |
 | Another package was published | Resolve the original builds again on each architecture. Reuse the set only if the locked inputs still match. |
-| An input lock, worker input, recipe plan or requested set changed, or the checkpoint expired | Plan fresh work for this PR and its affected consumers. |
+| An input lock, worker input, recipe plan or requested set changed, or the checkpoint expired | Reject the group. Refresh the build on the PR branch. |
+| A new consumer repair or provider switch needs a build | Reject the group and rebuild on the PR branch. |
 | A candidate checksum or manifest disagrees with its checkpoint | Stop and investigate the inconsistent evidence. |
 
 The queue accepts one open, same-repository PR targeting main. CI fetches
