@@ -32,7 +32,7 @@ export class IntegrationLedger {
 
   constructor(
     private storage: DurableObjectStorage,
-    private repository: string,
+    readonly repository: string,
   ) {
     this.sql = storage.sql;
     this.journal = new Journal(storage);

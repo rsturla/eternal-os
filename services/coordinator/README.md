@@ -428,3 +428,9 @@ For package changes the accepted manifest digest identifies the generation.
 A retry after a lost acknowledgement can replay the same confirmation.
 An unexpected parent or tree stops advancement. This ledger does not
 authorize publication or update the public repository.
+
+[Reconciliation](src/github/integration.ts) validates a merged PR and a
+comparison from the integrated commit through a pinned main tip. It checks
+the entire linear chain, then advances through the first PR only. Later
+commits require their own admissions. A truncated comparison, a merge
+commit or an unmatched rebased tip cannot confirm a generation.
