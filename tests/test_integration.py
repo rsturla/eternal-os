@@ -287,6 +287,27 @@ class Integration(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'cover'):
                 production.initial(dict(pin, main=changed), 'url', changed)
 
+    def test_queue_rebase_requires_exact_merge_commit_refs_and_marker(self):
+        admission = dict(head='original', tree=self.tree())
+        pull = dict(merged=True, mergeCommit={'oid': self.base}, baseRefName='main', headRefOid='original')
+        with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/project'),
+              patch.object(queue_rebuild, 'graphql') as query,
+              patch.object(github, 'queued_source', return_value='group') as marker):
+            query.return_value = {'repository': {'pullRequest': pull}}
+            self.assertTrue(queue.merged('212', admission, self.base))
+            self.assertEqual(query.call_args.kwargs, dict(owner='owner', repo='project', number=212))
+            marker.assert_called_once_with(admission['tree'])
+            marker.reset_mock()
+            for change in [dict(merged=False), dict(mergeCommit=None), dict(mergeCommit={'oid': 'other'}),
+                           dict(baseRefName='other'), dict(headRefOid='other')]:
+                with self.subTest(change=change):
+                    query.return_value = {'repository': {'pullRequest': dict(pull, **change)}}
+                    self.assertFalse(queue.merged('212', admission, self.base))
+            marker.assert_not_called()
+            query.return_value = {'repository': {'pullRequest': pull}}
+            marker.return_value = None
+            self.assertFalse(queue.merged('212', admission, self.base))
+
     def test_production_waits_for_verified_release_and_both_indexes(self):
         main = self.commit('packages/app/package.yaml')
         self.ready(1, 'head', dict(source='accepted', digest='candidate'))

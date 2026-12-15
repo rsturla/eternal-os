@@ -15,9 +15,18 @@ from eternal_build.services.integration import git
 
 
 def merged(number, admission, commit):
-    pull = github.api(f'pulls/{number}')
-    return (pull['merged'] and pull['merge_commit_sha'] == commit and pull['base']['ref'] == 'main'
-            and pull['head']['sha'] == admission['head'] and bool(github.queued_source(admission['tree'])))
+    # REST can omit merge_commit_sha after a queue rebase. Read the merge
+    # commit and both refs together so confirmation still requires an exact SHA.
+    owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
+    result = queue_rebuild.graphql('''query($owner:String!, $repo:String!, $number:Int!) {
+      repository(owner:$owner, name:$repo) {
+        pullRequest(number:$number) { merged mergeCommit { oid } baseRefName headRefOid }
+      }
+    }''', owner=owner, repo=repo, number=int(number))
+    pull = result['repository']['pullRequest']
+    return bool(pull and pull['merged'] and pull['mergeCommit'] and pull['mergeCommit']['oid'] == commit
+                and pull['baseRefName'] == 'main' and pull['headRefOid'] == admission['head']
+                and github.queued_source(admission['tree']))
 
 
 def outcome(attempt):
