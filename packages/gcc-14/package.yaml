@@ -300,18 +300,23 @@ outputs:
         files: tests
         script: bash "$TEST_FILES/charset.sh" gcc-14
       - name: c-runtime
-        packages:
-          - bash
-          - coreutils
-          - grep
+        packages: [bash, coreutils]
         files: tests
         script: |
           for optimization in -O0 -O2 -O3 -Os; do
             gcc-14 -std=c11 "$optimization" -Wall -Wextra -Werror -pthread "$TEST_FILES/runtime.c" -o runtime
             ./runtime
           done
+      - name: openmp
+        packages: [bash, coreutils]
+        files: tests
+        script: |
           gcc-14 -fopenmp -O2 "$TEST_FILES/openmp.c" -o openmp
           ./openmp
+      - name: coverage
+        packages: [bash, coreutils, grep]
+        files: tests
+        script: |
           cp "$TEST_FILES/runtime.c" coverage.c
           gcc-14 --coverage -pthread coverage.c -o coverage
           ./coverage
@@ -319,10 +324,8 @@ outputs:
           grep -E '^[[:space:]]*1:[[:space:]]*[0-9]+:.*puts\("c-runtime-ok"\)' coverage.c.gcov
         artifacts:
           - coverage.c.gcov
-      - name: linker-lto-and-diagnostics
-        packages:
-          - bash
-          - coreutils
+      - name: lto-archive
+        packages: [bash, coreutils]
         files: tests
         script: |
           gcc-14 -O2 -flto -c "$TEST_FILES/library.c" -o library.o
@@ -330,9 +333,17 @@ outputs:
           gcc-ranlib-14 libprobe.a
           gcc-14 -flto "$TEST_FILES/main.c" libprobe.a -o linked
           ./linked
+      - name: dynamic-linking
+        packages: [bash, coreutils]
+        files: tests
+        script: |
           gcc-14 -fPIC -shared "$TEST_FILES/library.c" -o libprobe.so
           gcc-14 "$TEST_FILES/main.c" -L. -lprobe -Wl,-rpath,'$ORIGIN' -o dynamic
           ./dynamic
+      - name: missing-identifier
+        packages: [bash, coreutils]
+        files: tests
+        script: |
           if gcc-14 -Werror -c "$TEST_FILES/invalid.c" -o invalid.o >invalid.stdout 2>invalid.stderr; then
             echo 'invalid C unexpectedly compiled'; exit 1
           fi
@@ -340,11 +351,15 @@ outputs:
             *missing_identifier*) ;;
             *) echo 'compiler did not diagnose missing_identifier' >&2; exit 1 ;;
           esac
-          gcc-14 -E "$TEST_FILES/main.c" > preprocessed.c
-          gcc-14 preprocessed.c libprobe.a -o preprocessed
-          ./preprocessed
         artifacts:
           - invalid.stderr
+      - name: preprocessing
+        packages: [bash, coreutils]
+        files: tests
+        script: |
+          gcc-14 -E "$TEST_FILES/main.c" > preprocessed.c
+          gcc-14 preprocessed.c "$TEST_FILES/library.c" -o preprocessed
+          ./preprocessed
       - name: compiler-default-hardening
         packages: [bash, binutils, coreutils, grep]
         files: tests
