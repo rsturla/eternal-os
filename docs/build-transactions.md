@@ -264,7 +264,9 @@ trusted run. Never use a PR job with storage credentials.
 For staging, install `boto3` (tested with 1.44.4). Use a private R2 bucket
 such as `eternal-build-staging`. Set `R2_STAGING_ACCESS_KEY_ID` and
 `R2_STAGING_SECRET_ACCESS_KEY` from a [bucket-scoped R2 token](https://developers.cloudflare.com/r2/api/tokens/)
-with Object Read & Write. Keep release credentials separate.
+with Object Read & Write. For [temporary credentials](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/),
+also set `R2_STAGING_SESSION_TOKEN`. The replay needs only GetObject and
+PutObject under `shadow/v1/`. Keep release credentials separate.
 
 ```sh
 ./scripts/shadow-candidate.py "$candidate" --tree "$tree" --commit "$commit" \
@@ -282,3 +284,22 @@ duplicate transfers. Staging retains objects for recovery tests.
 This comparison uses one conditional PUT per file. It does not support
 multipart uploads or cleanup. It does not grant permission to publish, replace
 GitHub artifacts or establish the identity of an untrusted producer.
+
+#### First private R2 replay
+
+On 2026-12-15 two concurrent writers mirrored each x86_64 ABI fixture.
+Each writer obtained the same manifest as the local store. Each full restore
+passed candidate verification and reproduced the original inventory byte for
+byte. A separate read fetched only the manifest and the abi-a target RPMs.
+The session permitted GetObject and PutObject for 15 minutes under
+`shadow/v1/`. No signing or publication step ran.
+
+| Fixture | Candidate files | Manifest SHA-256 |
+| --- | ---: | --- |
+| Baseline | 24 | `d28ef3d3d5ade4185868839241f774450087932c0590047073fe9ca49002392d` |
+| SONAME cascade | 19 | `d5e521b7bf76eff65a29df560b881dbec0abf81d45d5d36209980b2e56d17d42` |
+| Export only | 9 | `3d3eb63b5ee9d2d7f112188410b53153e1e7f851b14995bd294815fa376bf067` |
+| Stable ABI | 14 | `059a5674ad4ca7697d1a2b233d7893d31b6b43b24b5e385f1802b25a1b384494` |
+
+These digests identify this run. New builds can produce different RPM bytes.
+This exercise does not establish multi-architecture readiness.

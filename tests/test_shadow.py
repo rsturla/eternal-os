@@ -100,11 +100,15 @@ class Shadow(unittest.TestCase):
 
     def test_r2_conditional_write(self):
         try:
+            import boto3
             from botocore.stub import ANY, Stubber
         except ImportError:
             self.skipTest('requires optional staging SDK')
-        with patch.dict(os.environ, R2_STAGING_ACCESS_KEY_ID='test', R2_STAGING_SECRET_ACCESS_KEY='test'):
-            store = objects.R2('a' * 32, 'test-staging')
+        with patch.dict(os.environ, R2_STAGING_ACCESS_KEY_ID='test', R2_STAGING_SECRET_ACCESS_KEY='test',
+                        R2_STAGING_SESSION_TOKEN='temporary'):
+            with patch.object(boto3, 'client', wraps=boto3.client) as client:
+                store = objects.R2('a' * 32, 'test-staging')
+        self.assertEqual(client.call_args.kwargs['aws_session_token'], 'temporary')
         path = self.root / 'file'
         path.write_bytes(b'payload')
         ref = objects.Object(sha256(path.read_bytes()).hexdigest(), 7)
