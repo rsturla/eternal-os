@@ -62,10 +62,13 @@ outputs:
       run:
         - oniguruma = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
-        packages: [bash-binsh, coreutils, gcc, pkgconf]
+      - name: config-version
+        packages: [bash-binsh]
         script: |
-          onig-config --version
+          test "$(onig-config --version)" = "${package.version}"
+      - name: posix-match
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
           cat > test.c <<'EOF'
           #include <onigposix.h>
           int main(void) {
@@ -78,6 +81,35 @@ outputs:
           EOF
           gcc test.c $(pkg-config --cflags --libs oniguruma) -o test
           ./test
+      - name: posix-no-match
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <onigposix.h>
+          int main(void) {
+              regex_t re;
+              if (regcomp(&re, "^a+$", REG_EXTENDED)) return 1;
+              int result = regexec(&re, "aab", 0, 0, 0);
+              regfree(&re);
+              return result != REG_NOMATCH;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs oniguruma) -o probe
+          ./probe
+      - name: invalid-expression
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <onigposix.h>
+          int main(void) {
+              regex_t re;
+              if (regcomp(&re, "[", REG_EXTENDED)) return 0;
+              regfree(&re);
+              return 1;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs oniguruma) -o probe
+          ./probe
 
   - name: oniguruma-static
     files:
