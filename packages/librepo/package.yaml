@@ -72,13 +72,20 @@ outputs:
         - rpm-libs
         - zchunk-libs
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["librepo.so.[0-9]*"]
+      - name: load-librepo
+        packages: [bash-binsh, python3]
         script: |
-          for lib in /usr/lib64/librepo.so.* /usr/lib/librepo.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I - <<'PY'
+          import ctypes, glob, os
+          paths = glob.glob('/usr/lib*/librepo.so.*')
+          assert paths, 'librepo'
+          ctypes.CDLL(paths[0], mode=os.RTLD_NOW)
+          PY
 
   - name: librepo-devel
     summary: Development files for librepo
@@ -92,9 +99,22 @@ outputs:
       run:
         - librepo = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc, pkgconf]
+      - name: missing-url
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
         script: |
-          printf '#include <librepo/librepo.h>\nint main(void){return 0;}\n' > /tmp/librepo.c
-          gcc /tmp/librepo.c $(pkg-config --cflags --libs librepo) -o /tmp/librepo-test
-          /tmp/librepo-test
+          gcc -Wall -Wextra -Werror "$TEST_FILES/no-url.c" $(pkg-config --cflags --libs librepo) -o probe
+          ./probe
+      - name: local-metadata
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs librepo) -o probe
+          ./probe "$TEST_FILES/repository"
+      - name: reject-bad-checksum
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          cp -R "$TEST_FILES/repository" repository
+          gcc -Wall -Wextra -Werror "$TEST_FILES/checksum.c" $(pkg-config --cflags --libs librepo) -o probe
+          ./probe "$PWD/repository"
