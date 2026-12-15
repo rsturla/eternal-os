@@ -80,8 +80,23 @@ outputs:
     - python-${matrix.python.version}-hatchling
     - python-${matrix.python.version}-setuptools-scm
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - from hatch_vcs.version_source import VCSVersionSource; assert VCSVersionSource.PLUGIN_NAME == "vcs"
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("hatch-vcs") == "${package.version}"
+      PY
+  - name: fallback
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" VersionTests.test_fallback
+  - name: wheel-version
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" VersionTests.test_wheel_version
+  - name: missing-metadata
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" VersionTests.test_missing_metadata
