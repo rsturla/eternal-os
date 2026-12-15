@@ -1,7 +1,8 @@
-"""Recheck a settled PR build against a freshly planned merge group."""
+"""Recheck a settled PR build against a fresh PR or merge group baseline."""
 
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import time
@@ -59,8 +60,16 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
         print('Checkpoint inputs changed:', changed.decode().strip(), file=sys.stderr)
         return False
     artifacts = args.artifacts
+    locks = []
     for name, build in old['builds'].items():
         for arch, target in build['targets'].items():
+            if not args.queue_base:
+                path = readiness_lock(build['wave'], name, arch)
+                if not (previous.parent / path).is_file():
+                    print(f'Missing checkpoint lock for {name}/{arch}', file=sys.stderr)
+                    return False
+                if previous.parent != args.state.parent:
+                    locks.append(path)
             record = repository.checked_binaries(
                 repository.binary_directory(artifacts, name, arch, build['wave']), name, arch)
             if (record['binaries'] != {r['file']: r['sha256'] for r in target['rpms']}
@@ -116,6 +125,12 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
                 if result is not None:
                     print(f'Checkpoint inputs changed for {name}/{arch}: {result}', file=sys.stderr)
                     return False
+    # A refreshed PR may face another base change at queue admission.
+    # Preserve the original readiness locks for that next comparison.
+    for path in locks:
+        destination = args.state.parent / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(previous.parent / path, destination)
     trial['reused_from'] = {'commit': old['commit'], 'tree': old['tree'], 'packages': sorted(old['builds'])}
     current.update(trial)
     return True

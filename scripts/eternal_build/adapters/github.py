@@ -194,7 +194,7 @@ def restore(args):
         snapshots = [(int(name.removeprefix('transaction-w')), name) for name in names
                      if re.fullmatch(r'transaction-w[0-9]+', name)]
         # A settled resume skips build workers and uploads its pool with acceptance.
-        bundled = queue and 'candidate-pool' not in names and 'acceptance-inputs' in names
+        bundled = 'candidate-pool' not in names and 'acceptance-inputs' in names
         if not snapshots or ('candidate-pool' not in names and not bundled):
             continue
         wave, name = max(snapshots)
@@ -212,7 +212,9 @@ def restore(args):
             base = getattr(args, 'base', None)
             merged_base = base and state.get('tree') == subprocess.check_output(
                 ['git', 'rev-parse', f'{base}^{{tree}}'], text=True).strip()
-            if queue and (not same_pr or state['pending'] or not state['builds']):
+            settled = (run['conclusion'] == 'success' and state['wave'] == wave
+                       and bool(state['builds']) and not state['pending'])
+            if (queue or bundled) and not (same_pr and settled):
                 continue
             if (state['commit'] != run['head_sha'] or context['source_sha'] != state['commit']
                     or not (same_pr or merged_base)):
@@ -231,14 +233,20 @@ def restore(args):
                     if args.run:
                         raise ValueError('incomplete or foreign wave checkpoint')
                     continue
+            revalidate = False
             if not queue and getattr(args, 'published', None):
                 from eternal_build.evidence.generation import authenticate
                 from eternal_build.adapters.repository import read_remote
                 current = read_remote(args.published.rstrip('/') + '/build-state.json', json.load)
                 authenticate(args.published, current)
                 if current != state.get('published'):
-                    print('Published generation moved, planning from the new baseline')
-                    continue
+                    # A resume inherits the old baseline. Only a complete build from
+                    # this PR can be checked against a freshly planned baseline.
+                    if not (base and same_pr and settled and args.pr_number
+                            and (args.run or run['head_sha'] == args.previous_sha)):
+                        continue
+                    revalidate = True
+                    print('Rolling advanced. Rechecking the completed PR build against the new baseline.')
             subprocess.run(['git', 'fetch', '--no-tags', 'origin', state['commit']], check=True)
             if not args.run and (changed := subprocess.check_output(
                     ['git', 'diff', '--name-only', state['commit'], 'HEAD', '--', *CHECKPOINT_INPUTS])):
@@ -255,7 +263,7 @@ def restore(args):
             else:
                 download(run['id'], 'candidate-pool', args.artifacts, indexes)
             shutil.copytree(source, args.output)
-        outputs({'restored': True})
+        outputs({'restored': True, 'revalidate': True} if revalidate else {'restored': True})
         return
     if args.run:
         raise ValueError('requested run has no complete candidate snapshot')
