@@ -124,6 +124,20 @@ def published_parent(state, url):
     return dict(state, published=pin, unpublished=pending[1:])
 
 
+def stage_publication(state):
+    """Remember the dispatch so scheduled reconciliation only retries failed runs."""
+    if not state['unpublished']:
+        return
+    target = state['unpublished'][-1]['digest']
+    last = state.get('staging')
+    if last and last['target'] == target:
+        run = github.api(f"actions/runs/{last['run']}")
+        if run['status'] != 'completed' or run['conclusion'] == 'success':
+            return
+    run = github.api('actions/workflows/publish-staging.yml/dispatches', {'ref': 'build-infrastructure'})
+    state['staging'] = dict(target=target, run=run['workflow_run_id'])
+
+
 def reconcile():
     record = integration.read()
     main = git('rev-parse', 'origin/main')
@@ -142,6 +156,12 @@ def reconcile():
             state = published_parent(state, os.environ['ROLLING_URL'])
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(f'::warning::Keeping sealed snapshot: {error}')
+    retry = os.getenv('GITHUB_EVENT_NAME') in ('schedule', 'workflow_dispatch')
+    if os.getenv('STAGE_PUBLICATION') == 'true' and (confirmed or retry):
+        try:
+            stage_publication(state)
+        except subprocess.CalledProcessError as error:
+            print(f'::warning::Staging dispatch will retry on the next reconciliation: {error}')
     pulls: list[dict] = []
     while True:
         page = github.api(f'pulls?state=open&base=main&per_page=100&page={len(pulls) // 100 + 1}')
@@ -162,11 +182,6 @@ def reconcile():
         return
     if state != record['state']:
         integration.save(record, state)
-    if state['unpublished'] and os.environ.get('STAGE_PUBLICATION') == 'true':
-        # A scheduled reconciliation retries dispatch even if the previous run
-        # died immediately after committing the integration record.
-        if os.getenv('GITHUB_EVENT_NAME') in ('push', 'schedule', 'workflow_dispatch') or confirmed:
-            github.api('actions/workflows/publish-staging.yml/dispatches', {'ref': 'build-infrastructure'})
     for number, old in previous.items():
         if old['ref'] != state['attempts'].get(number, {}).get('ref'):
             # Only delete our original scratch SHA, even if someone moved the ref.
