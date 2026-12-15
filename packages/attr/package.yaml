@@ -19,12 +19,14 @@ package:
     product: attr
 
 sources:
-  - name: attr-2.6.0.tar.gz
-    kind: archive
-    digest: "sha512:ad1f8a11bc7e9f119b213e62c35beb0d2f0a114c9fad9833158bd3ccafe223277f9e69502e72a9e20b10ef04fd1b74153ae75e2979bcb452981ae567fff6795b"
+  # Upstream tag v2.6.0
+  - name: attr-2.6.0
+    kind: git
+    digest: sha512:b8f2583d2c956adcf542eb8e4f415e9e44f68f4bfc7439a35e3ee5147330ba1cf3b2379186c7f6b58ae720298390b4bcc2ea47a9a0ac879c8c5cf2d548f51d61
     locators:
-      - kind: https
-        url: https://download.savannah.nongnu.org/releases/attr/attr-2.6.0.tar.gz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/attr.git
+        commit: c440855d6b33446edf4b5eb1a2d892281f15a99b
     extract:
       format: tar.gz
       strip-components: 1
@@ -32,8 +34,9 @@ sources:
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, gettext, libtool]
+  packages: [gcc, make, bash, coreutils, gettext, libtool, autoconf, automake]
   pipeline:
+    - runs: ./autogen.sh
     - uses: autotools/configure
       with:
         args:
