@@ -20,12 +20,14 @@ package:
     product: bzip2
 
 sources:
-  - name: bzip2-1.0.8.tar.gz
-    kind: archive
-    digest: "sha512:083f5e675d73f3233c7930ebe20425a533feedeaaa9d8cc86831312a6581cefbe6ed0d08d2fa89be81082f2a5abdabca8b3c080bf97218a1bd59dc118a30b9f3"
+  # Upstream tag bzip2-1.0.8
+  - name: bzip2-1.0.8
+    kind: git
+    digest: sha512:f7b276a73db1695c5fe232b71c4d4a998f145194e92ebc0843d78b651106cf61b9f6d54ebf1b1b405588a6d89ce3ff15e37c03c1c6f38875d4cb578464277b4f
     locators:
-      - kind: https
-        url: https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+      - kind: git
+        url: https://sourceware.org/git/bzip2.git
+        commit: 6a8690fc8d26c815e798c588f796eabe9d684cf0
     extract:
       format: tar.gz
       strip-components: 1
