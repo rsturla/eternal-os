@@ -54,13 +54,58 @@ outputs:
       license:
         - /usr/share/licenses/grep/COPYING
     tests:
-      - name: installed
+      - name: line-numbers
         packages: [bash-binsh, coreutils]
         script: |
-          printf 'alpha\nbeta\n' > file
-          test "$(grep beta file)" = beta
-          test "$(grep -c . file)" = 2
-          printf 'abc123\n' | grep -P '\d+' > /dev/null
+          printf 'alpha 12\nbeta 34\nalpha 56\n' > input
+          [[ $(grep -n '^alpha' input) == $'1:alpha 12\n3:alpha 56' ]]
+      - name: extended-regex
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'alpha 12\nbeta 34\nalpha 56\n' > input
+          [[ $(grep -Eo '[0-9]+' input) == $'12\n34\n56' ]]
+      - name: literal-match
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'a.b\naxb\n' > literals
+          [[ $(grep -Fx a.b literals) == a.b ]]
+      - name: invert-match
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'alpha 12\nbeta 34\nalpha 56\n' > input
+          [[ $(grep -v alpha input) == 'beta 34' ]]
+      - name: count
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'alpha 12\nbeta 34\nalpha 56\n' > input
+          [[ $(grep -c alpha input) == 2 ]]
+      - name: context
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'alpha 12\nbeta 34\nalpha 56\n' > input
+          [[ $(grep -A1 '^beta' input) == $'beta 34\nalpha 56' ]]
+      - name: nul-records
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'left\000right\000' > nul
+          [[ $(grep -az right nul | tr '\000' '\n') == right ]]
+      - name: perl-regex
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'alpha 12\nbeta 34\nalpha 56\n' > input
+          [[ $(grep -Po '\d+' input) == $'12\n34\n56' ]]
+      - name: no-match
+        packages: [bash-binsh, coreutils]
+        script: |
+          status=0
+          grep missing /dev/null > out 2> err || status=$?
+          [[ $status == 1 && ! -s out && ! -s err ]]
+      - name: invalid-expression
+        packages: [bash-binsh, coreutils]
+        script: |
+          status=0
+          grep -E '[' /dev/null > out 2> err || status=$?
+          [[ $status == 2 && ! -s out && -s err ]]
 
   - name: grep-doc
     summary: GNU grep pattern matcher documentation
