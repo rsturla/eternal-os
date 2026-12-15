@@ -3,14 +3,14 @@ on:
   push:
     branches: [build-infrastructure, main]
     paths: &inputs
-      - worker/**
+      - services/coordinator/**
       - tests/fixtures/identity.json
       - tests/fixtures/wave.json
       - scripts/eternal_build/planner/handoff.py
       - tests/test_handoff.py
       - scripts/eternal_build/domain/identity.py
       - tests/test_identity.py
-      - .github/workflows/test-worker.yml
+      - .github/workflows/test-coordinator.yml
   pull_request:
     paths: *inputs
 
@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-26.04
     defaults:
       run:
-        working-directory: worker
+        working-directory: services/coordinator
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +31,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: worker/package-lock.json
+          cache-dependency-path: services/coordinator/package-lock.json
       - run: npm ci
       - run: npm run types && git diff --exit-code -- worker-configuration.d.ts
       - run: npm run check

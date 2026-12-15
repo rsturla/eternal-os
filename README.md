@@ -14,6 +14,7 @@ Document why a release archive is necessary if the Git source cannot build.
 
 - [Check commits and pull request titles](docs/git-workflow.md)
 - [See who plans, builds, verifies and publishes RPMs](docs/build-transactions.md#who-decides-what-runs)
+- [Develop the build coordinator](services/coordinator/README.md)
 - [Run a native transaction or recover a release](docs/build-transactions.md)
 - [Bootstrap from RHEL](bootstrap/README.md)
 - [Sign a repository and rotate keys](docs/signing.md)

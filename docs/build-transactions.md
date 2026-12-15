@@ -71,7 +71,7 @@ acceptance check stops the release path.
 Solid arrows show the **live staging observer**. Dashed arrows show the
 **planned scheduling loop**. The Worker currently records observations only.
 The [full R2 replay](#shadow-a-candidate-in-private-storage) runs separately on a
-trusted machine. An optional [hosted smoke test](../worker/README.md#one-time-hosted-read)
+trusted machine. An optional [hosted smoke test](../services/coordinator/README.md#one-time-hosted-read)
 reads one manifest through the Worker. Neither can approve a merge or publish a release.
 
 ```mermaid
@@ -90,8 +90,8 @@ flowchart TD
 
 | Owner | What it decides | What it hands on |
 | --- | --- | --- |
-| [Worker](../worker/src/github/webhook.ts) | Is the delivery authentic and eligible? | A validated PR observation. Forks and drafts cannot start work. |
-| [Durable Object](../worker/src/deliveries.ts) | Is this a duplicate, a stale head or a changed base? | A recorded observation or a request to replan. The base in the event can lag behind main. |
+| [Worker](../services/coordinator/src/github/webhook.ts) | Is the delivery authentic and eligible? | A validated PR observation. Forks and drafts cannot start work. |
+| [Durable Object](../services/coordinator/src/deliveries.ts) | Is this a duplicate, a stale head or a changed base? | A recorded observation or a request to replan. The base in the event can lag behind main. |
 | [Planner](../scripts/eternal_build/planner/handoff.py) | Which sources are ready against this snapshot? | A frozen decision bound to a transaction revision, checkpoint digest and wave number. |
 | Coordinator, planned | Which attempts may run, retry or expire? | A bounded assignment for work the planner selected. A retry gets a new attempt. |
 | Verifier, planned | Do these outputs match the authorized inputs and job? | Verified references for the planner. Uploading bytes grants no authority. |
@@ -107,7 +107,7 @@ Run this command with a saved checkpoint and the digest of its
 ```
 
 The [Python exporter](../scripts/eternal_build/planner/handoff.py) emits a
-`wave/v1` record. The [TypeScript reader](../worker/src/wave.ts) checks the
+`wave/v1` record. The [TypeScript reader](../services/coordinator/src/wave.ts) checks the
 revision, checkpoint digest and wave number against the expected transaction.
 The revision comes from the caller. A record alone cannot authorize dispatch.
 The [shared fixture](../tests/fixtures/wave.json) exercises this contract offline.
@@ -287,7 +287,7 @@ when #99 is no longer supported for new transactions or rollback.
 
 Python and Cloudflare Worker tests share `tests/fixtures/identity.json`.
 Run `python3 -m unittest discover -s tests -p test_identity.py` at the repository
-root. Then run `npm ci && npm test` in [worker](../worker/README.md) with Node 24.
+root. Then run `npm ci && npm test` in [services/coordinator](../services/coordinator/README.md) with Node 24.
 The current Actions coordinator still uses the existing checkpoints.
 
 Each record is one ASCII JSON object with keys in ascending byte order, no

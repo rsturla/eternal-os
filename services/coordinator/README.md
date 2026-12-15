@@ -4,7 +4,7 @@ The staging Worker records eligible GitHub pull requests. It has no binding
 to R2, release keys or the GitHub Actions dispatcher. The Python planner
 still owns dependency decisions. The Worker never checks out PR code.
 
-See the [build and release diagrams](../docs/build-transactions.md#who-decides-what-runs) for the current path and planned handoffs.
+See the [build and release diagrams](../../docs/build-transactions.md#who-decides-what-runs) for the current path and planned handoffs.
 
 ## Local development
 
@@ -81,7 +81,7 @@ last compatible source with the current bindings.
 
 ## One-time hosted read
 
-The [staging workflow](../.github/workflows/staging-replay.yml) runs only
+The [staging workflow](../../.github/workflows/staging-replay.yml) runs only
 for an explicitly selected integration commit. It has no checkout and only
 requests an OIDC token. It cannot dispatch a build or satisfy a merge gate.
 
