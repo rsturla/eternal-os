@@ -1,0 +1,64 @@
+"""Cross-runtime contract for immutable execution identities."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
+    from eternal_build.domain import identity
+
+VECTORS = json.loads((ROOT / 'tests/fixtures/identity.json').read_text())
+
+
+def invalid():
+    for vector in VECTORS:
+        text = vector['text']
+        yield text + '\n'
+        yield '{"schema":"unknown",' + text[1:]
+        yield text.replace('/v1', '/v2')
+        record = json.loads(text)
+        yield json.dumps(dict(record, extra='1'), sort_keys=True, separators=(',', ':'))
+        for key in record:
+            for value in [None, 1, [], '0', 'é', record[key] + '\n']:
+                yield json.dumps({**record, key: value}, sort_keys=True, separators=(',', ':'))
+            yield json.dumps({k: v for k, v in record.items() if k != key}, separators=(',', ':'))
+
+
+class ExecutionIdentity(unittest.TestCase):
+    def test_vectors(self):
+        for vector in VECTORS:
+            record = identity.read(vector['text'].encode())
+            self.assertEqual(identity.digest(dict(reversed(record.items()))), vector['digest'])
+        for text in invalid():
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                identity.read(text.encode())
+
+    def test_revision_binds_each_field(self):
+        record = json.loads(VECTORS[0]['text'])
+        for key in record.keys() - {'schema'}:
+            changed = {**record, key: '2' + record[key][1:]}
+            self.assertNotEqual(identity.digest(changed), VECTORS[0]['digest'])
+
+    def test_fence_attempt_and_expiry(self):
+        args = (VECTORS[0]['digest'], 'e' * 64, 100)
+        first = identity.assign(*args, now=99)
+        retry = identity.assign(*args, now=99)
+        current = identity.digest(retry)
+        identity.verify_assignment(retry, current, now=99)
+        with self.assertRaises(ValueError):
+            identity.verify_assignment(first, current, now=99)
+        with self.assertRaises(ValueError):
+            identity.verify_assignment(retry, current, now=100)
+        with self.assertRaises(ValueError):
+            identity.assign(*args, now=100)
+
+    @unittest.skipUnless(os.getenv('GITHUB_ACTIONS') or shutil.which('node'), 'requires Node')
+    def test_worker(self):
+        subprocess.run(['node', '--experimental-global-webcrypto', 'tests/identity.mjs'],
+                       input=json.dumps(list(invalid())), text=True, check=True, cwd=ROOT)

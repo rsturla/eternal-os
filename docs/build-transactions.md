@@ -190,3 +190,36 @@ The [independent audit](../tests/fixtures/planner/README.md#receipt-recovery)
 established that this release had no separate test roots or external inputs.
 Schema 1 receipts alone cannot establish either fact. Retire the recovery pins
 when #99 is no longer supported for new transactions or rollback.
+
+## Coordinator identity format (staging)
+
+The Python planner and Worker use the vectors in `tests/fixtures/identity.json`.
+Run `python3 -m unittest discover -s tests -p test_identity.py` with Node 20 or
+later to check both implementations. The current Actions coordinator still uses
+the existing checkpoints.
+
+Each record is one ASCII JSON object with keys in ascending byte order, no
+whitespace, no escapes and no trailing newline. Its ID is the lowercase SHA-256
+hex digest of those bytes. All values are strings. Positive decimal IDs have no
+leading zeroes. Preserve the original digits when reading GitHub IDs, including
+ones that exceed the JavaScript safe integer range. Reject extra fields,
+duplicate keys and unknown schemas.
+
+- `revision/v1` binds the GitHub repository ID and PR number, the PR head and
+  proposed Git tree (40 lowercase hex digits each), and SHA-256 references to
+  the verified baseline generation and policy. A new head changes the revision
+  even when a build can reuse identical inputs.
+- `assignment/v1` binds a revision ID, the digest of the exact work request,
+  a random 128-bit attempt ID and an exclusive expiry in Unix seconds.
+  Persist the assignment digest before dispatch. Redelivery uses the same
+  assignment. A retry replaces it with a new attempt. Compare results against
+  the active digest from trusted state and the coordinator clock. Consume the
+  assignment once in the same transaction that accepts the result.
+
+Neither ID proves that the caller is authorized or that the output is reusable.
+Schema 1 RPM receipts identify the source RPM, output, architecture, build and
+sysroot providers, checksums and capability coverage. They omit test roots and
+repository origins. The historical recovery path in `evidence/recovery.py`
+checks one audited generation. Keep that exception narrow. A new build needs
+independent verified locks and output digests, and test reuse needs separate
+evidence of the test environment.
