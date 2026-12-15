@@ -7,7 +7,9 @@ continue to use GitHub directly. See the [handoff diagram](../../docs/build-tran
 The Worker verifies the calling job's GitHub OIDC token and uses the GitHub App
 to dispatch the next CI run. One Durable Object per root run stores the last
 request and child run ID. An identical request returns the recorded ID.
-If a dispatch cannot be confirmed, check the branch's Actions history and
+An installation grant error occurs before GitHub receives a workflow request.
+After restoring App access, start a fresh transaction. For an unconfirmed
+workflow dispatch, check the branch's Actions history and
 start a fresh transaction once the old runs are idle. Re-running an individual
 job cannot take over a transaction.
 

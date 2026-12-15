@@ -92,8 +92,10 @@ def prepare(state, pull):
                ':(exclude)packages/**', ':(exclude)docs/**/*.md', ':(exclude)README.md'):
             raise ValueError('automatic preparation only supports packages and documentation')
         target = 'refs/heads/' + ref
-        if git('ls-remote', 'origin', target).split() != [source, target]:
-            git('push', f'--force-with-lease={target}:', 'origin', f'{source}:{target}')
+        remote = git('ls-remote', 'origin', target).split()
+        if remote != [source, target]:
+            observed = remote[0] if remote else ''
+            git('push', f'--force-with-lease={target}:{observed}', 'origin', f'{source}:{target}')
         attempt = dict(ref=ref, source=source, tree=tree, count=0, sent=0)
         state['attempts'][number] = attempt
     attempt.pop('blocked', None)
@@ -106,6 +108,11 @@ def prepare(state, pull):
                                       parent=state['generation'], **result)
         return
     if time.time() - attempt['sent'] < 3600:
+        return
+    # A start job may have finished while a build or acceptance wave is
+    # still running. Check the whole preparation, including orphaned runs.
+    runs = github.api(f"actions/workflows/ci.yml/runs?head_sha={attempt['source']}&per_page=100")['workflow_runs']
+    if any(run['head_branch'] == ref and run['status'] != 'completed' for run in runs):
         return
     if attempt['count'] >= 2 and os.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch':
         attempt['blocked'] = 'preparation retry limit reached; rerun Prepare queue'
@@ -168,6 +175,8 @@ def reconcile():
     if os.getenv('STAGE_PUBLICATION') == 'true' and (confirmed or retry):
         try:
             stage_publication(state)
+            if state != record['state']:
+                record = integration.save(record, state)
         except subprocess.CalledProcessError as error:
             print(f'::warning::Staging dispatch will retry on the next reconciliation: {error}')
     pulls: list[dict] = []
@@ -182,12 +191,14 @@ def reconcile():
     for pull in pulls:
         if pull['draft'] or (pull['head']['repo'] or {}).get('full_name') != os.environ['GITHUB_REPOSITORY']:
             continue
+        number = str(pull['number'])
+        before = state['attempts'].get(number, {}).get('run')
         try:
             prepare(state, pull)
         except (ValueError, subprocess.CalledProcessError) as error:
-            print(f"::warning::PR #{pull['number']} cannot be prepared: {error}")
-    if main != github.api('git/ref/heads/main')['object']['sha']:
-        return
+            print(f"::warning::PR #{number} cannot be prepared: {error}")
+        if state['attempts'].get(number, {}).get('run') != before:
+            record = integration.save(record, state)
     if state != record['state']:
         integration.save(record, state)
     for number, old in previous.items():

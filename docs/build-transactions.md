@@ -146,7 +146,7 @@ covers the recipes, build policy, tests and tooling. An obsolete preparation
 cannot authorize a different head or base. The required lint job can reuse
 a successful preparation lint run for the same tree and base. Otherwise it
 runs the usual checks. The controller retries dispatch
-once after an hour. A manual Prepare queue run can retry exhausted attempts
+once after an hour, provided no wave is active on that preparation ref. A manual Prepare queue run can retry exhausted attempts
 after the same cooldown. The queue itself never dispatches builds. A missing
 preparation can wait up to ten minutes in the existing entry. GitHub can
 cancel that entry at any point. After removal or timeout there is no bot
@@ -159,7 +159,10 @@ generations may be outstanding. Documentation merges advance the confirmed
 commit without consuming this budget. Each matching signed publication
 removes the oldest pending generation. New preparations use the newest
 pending snapshot. An expired parent snapshot or unknown main tree stops
-progress.
+progress. While integration is enabled, require the queue for all main
+changes, including administrator changes. After an out-of-band push, disable
+integration, verify the new main tree against the published baseline and
+reseed from a verified matching generation before re-enabling it.
 Reconciliation walks first parents after a missed push and checks the
 merged PR and queue marker before advancing.
 

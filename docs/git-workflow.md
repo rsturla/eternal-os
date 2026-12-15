@@ -49,8 +49,7 @@ changes. CI also runs pre-commit and mypy for every change.
 
 - Markdown under `docs/`, the root README and package READMEs need only
   static checks. Files inside a package's build context still count as inputs.
-- Production recipe changes run package policy, profile and naming checks
-  across the catalog, then `rpmx lint` on the affected recipes.
+- Production recipe changes run the full unit suite and naming checks, then `rpmx lint` on the affected recipes.
 - Shared inputs, bootstrap changes, missing recipes and unknown bases use
   the full suite. Run `./scripts/lint-all.sh` without a base to force it.
 
