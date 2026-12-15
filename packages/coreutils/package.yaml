@@ -66,6 +66,98 @@ outputs:
       provides:
         - coreutils-full
         - coreutils-single
+    tests:
+      - name: copy-tree
+        packages: [bash-binsh]
+        script: |
+          mkdir -p tree/sub copy
+          printf 'beta\nalpha\nalpha\n' > tree/sub/input
+          cp -a tree/. copy/
+          [[ $(cat copy/sub/input) == $'beta\nalpha\nalpha' ]]
+      - name: move-file
+        packages: [bash-binsh]
+        script: |
+          mkdir -p tree/sub copy
+          printf 'beta\nalpha\nalpha\n' > tree/sub/input
+          cp -a tree/. copy/
+          mv copy/sub/input copy/sub/moved
+          [[ -f copy/sub/moved && ! -e copy/sub/input ]]
+      - name: hard-link
+        packages: [bash-binsh]
+        script: |
+          mkdir -p tree/sub copy
+          printf 'beta\nalpha\nalpha\n' > tree/sub/input
+          ln tree/sub/input hard
+          [[ $(stat -c %i hard) == $(stat -c %i tree/sub/input) ]]
+          chmod 640 hard
+          [[ $(stat -c %a hard) == 640 ]]
+      - name: symbolic-link
+        packages: [bash-binsh]
+        script: |
+          mkdir -p tree/sub copy
+          printf 'beta\nalpha\nalpha\n' > tree/sub/input
+          ln -s tree/sub/input soft
+          [[ $(readlink soft) == tree/sub/input ]]
+          [[ $(realpath soft) == "$PWD/tree/sub/input" ]]
+      - name: sort-counts
+        packages: [bash-binsh]
+        script: |
+          export LC_ALL=C
+          mkdir -p tree/sub copy
+          printf 'beta\nalpha\nalpha\n' > tree/sub/input
+          [[ $(sort tree/sub/input | uniq -c) == $'      2 alpha\n      1 beta' ]]
+      - name: cut-and-paste
+        packages: [bash-binsh]
+        script: |
+          mkdir -p tree/sub copy
+          printf 'beta\nalpha\nalpha\n' > tree/sub/input
+          [[ $(cut -c1 tree/sub/input | paste -sd, -) == b,a,a ]]
+      - name: line-count
+        packages: [bash-binsh]
+        script: |
+          mkdir -p tree/sub copy
+          printf 'beta\nalpha\nalpha\n' > tree/sub/input
+          [[ $(wc -l < tree/sub/input) == 3 ]]
+      - name: lowercase
+        packages: [bash-binsh]
+        script: |
+          export LC_ALL=C
+          [[ $(printf 'ABC' | tr A-Z a-z) == abc ]]
+      - name: sha256
+        packages: [bash-binsh]
+        script: |
+          printf 'abc' > bytes
+          [[ $(sha256sum bytes) == 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  bytes' ]]
+          sha256sum bytes > hashes
+          sha256sum -c hashes
+          printf 'corrupt' >> bytes
+          if sha256sum -c hashes; then exit 1; fi
+      - name: base64
+        packages: [bash-binsh]
+        script: |
+          printf 'binary\000data\377' > binary
+          base64 binary > encoded
+          base64 -d encoded > decoded
+          [[ $(sha256sum < binary) == $(sha256sum < decoded) ]]
+      - name: sequence
+        packages: [bash-binsh]
+        script: |
+          [[ $(seq -s, 2 2 6) == 2,4,6 ]]
+      - name: arithmetic
+        packages: [bash-binsh]
+        script: |
+          [[ $(expr 7 + 5) == 12 ]]
+      - name: epoch
+        packages: [bash-binsh]
+        script: |
+          [[ $(date -u -d @0 +%FT%TZ) == 1970-01-01T00:00:00Z ]]
+      - name: install-mode
+        packages: [bash-binsh]
+        script: |
+          mkdir -p tree/sub copy
+          printf 'beta\nalpha\nalpha\n' > tree/sub/input
+          install -Dm600 tree/sub/input installed/file
+          [[ $(stat -c %a installed/file) == 600 ]]
 
   - name: coreutils-doc
     summary: GNU core utilities documentation
