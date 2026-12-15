@@ -7,7 +7,11 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
         compatibilityFlags: ["nodejs_compat"],
-        bindings: { SHADOW_CHECKS: false, WEBHOOK_SECRET: "local-test-only" },
+        bindings: {
+          DISPATCH_PROBE_SHA: "f".repeat(40),
+          SHADOW_CHECKS: false,
+          WEBHOOK_SECRET: "local-test-only",
+        },
       },
     }),
   ],

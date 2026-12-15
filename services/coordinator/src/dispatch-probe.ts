@@ -1,3 +1,4 @@
+import { instanceId } from "./transactions/workflow";
 import type { Bindings } from "./env";
 import { bearerToken, verifyRunner } from "./github/oidc";
 
@@ -9,7 +10,10 @@ export async function dispatchProbe(
   if (!sha || !/^[a-f0-9]{40}$/.test(sha))
     return new Response(null, { status: 404 });
   const dispatch = request.headers.get("x-assignment");
-  if (!dispatch || !/^(inspect|launch|prepare|[a-f0-9]{64})$/.test(dispatch))
+  if (
+    !dispatch ||
+    !/^(supervise|workflow|inspect|launch|prepare|[a-f0-9]{64})$/.test(dispatch)
+  )
     return new Response(null, { status: 400 });
   const jwt = bearerToken(request);
   if (!jwt) return new Response(null, { status: 401 });
@@ -18,6 +22,27 @@ export async function dispatchProbe(
     run = await verifyRunner(jwt, env, sha, { dispatch });
   } catch {
     return new Response(null, { status: 403 });
+  }
+  if (dispatch === "supervise" || dispatch === "workflow") {
+    const id = instanceId(sha);
+    const workflows = env.STAGING_TRANSACTIONS;
+    try {
+      if (dispatch === "supervise") {
+        // Batch creation reports a duplicate per item. Acknowledge only
+        // after reading back the deterministic ID, including on redelivery.
+        await workflows.createBatch({ instances: [{ id, params: { sha } }] });
+      }
+      const status = await (await workflows.get(id)).status();
+      if (status.status === "unknown")
+        return new Response(null, { status: 503 });
+      return Response.json({
+        id,
+        status: status.status,
+        output: status.output,
+      });
+    } catch {
+      return new Response(null, { status: 503 });
+    }
   }
   // Use a separate SQLite database per fixture deployment, never the PR observer's object.
   const ledger = env.DELIVERIES.getByName("dispatch-fixture:" + sha);
