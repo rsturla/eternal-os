@@ -54,6 +54,12 @@ outputs:
     dependencies:
       run:
         - glibc-iconv
+        - libacl
+        - lz4-libs
+        - popt
+        - xxhash-libs
+        - zlib
+        - zstd-libs
     tests:
       - name: synchronize
         packages: [bash-binsh, coreutils]
