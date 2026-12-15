@@ -12,13 +12,15 @@ import platform
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 import yaml
 
 if __package__:
-    from . import wave_fixture
+    from . import abi_replay, wave_fixture
 else:
+    import abi_replay
     import wave_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,7 +119,7 @@ class BuildWavesIntegration(unittest.TestCase):
         planner.advance(planner.Advance(state=state, artifacts=artifacts, cache=cls.cache, rpmx=cls.rpmx))
 
     @classmethod
-    def project(cls, name):
+    def project(cls, name, *, chain=True):
         project = cls.root / name
         project.mkdir()
         shutil.copytree(ROOT / 'scripts', project / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
@@ -133,7 +135,7 @@ class BuildWavesIntegration(unittest.TestCase):
         (project / 'profiles').mkdir()
         for filename in ('bootstrap.profile.yaml', 'eternal.profile.yaml'):
             (project / 'profiles' / filename).write_text(yaml.safe_dump(profile, sort_keys=False))
-        for index, package in enumerate(PACKAGES):
+        for index, package in enumerate(PACKAGES if chain else []):
             letter = package[-1]
             parent = project / 'packages' / package
             (parent / 'files').mkdir(parents=True)
@@ -180,6 +182,47 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         command(project, 'scripts/eternal-build', 'init', '--arch', cls.arch,
                 '--state', '.work/transaction/state.json', '--cache', cls.cache, '--base-url', published.as_uri(),
                 '--packages', json.dumps(selected), '--build-release', release)
+
+    def test_clean_abi_transition(self):
+        project = self.project('abi', chain=False)
+        wave_fixture.abi_recipes(project, FIXTURE)
+        baseline = project / '.work/g0'
+        planner = load(project, 'build-transaction')
+        scenarios = {'g0': '1 BASELINE 0', 'cascade': '2 BASELINE 0',
+                     'stable': '1 BASELINE 1', 'export': '1 ADD_EXPORT 0'}
+        results = {}
+        for scenario, variant in scenarios.items():
+            start = time.monotonic()
+            work = project / '.work' / scenario
+            (project / 'packages/abi-a/files/variant').write_text(variant + '\n')
+            command(project, 'git', 'add', 'packages')
+            command(project, 'git', '-c', 'user.name=RPM wave test', '-c', 'user.email=wave-test@example.invalid',
+                    '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'tests: ' + scenario)
+            state = work / 'transaction/state.json'
+            published = [] if scenario == 'g0' else ['--published', (baseline / 'rolling').as_uri()]
+            command(project, 'scripts/eternal-build', 'init', '--arch', self.arch, '--state', state,
+                    '--cache', self.cache, '--base-url', (self.empty if not published else baseline).as_uri(),
+                    '--build-release', 100 if not published else 200, *published)
+            if published:
+                self.assertEqual(json.loads(state.read_text())['requested'], ['abi-a'])
+            command(project, 'scripts/eternal-build', 'execute', '--state', state, '--artifacts', work / 'artifacts',
+                    '--output', work / 'candidate', '--cache', self.cache, '--rpmx', self.rpmx)
+            (work / 'artifacts/acceptance-repository').rename(work / 'rolling')
+            shutil.copy2(work / 'candidate/packages/build-state.json', work / 'rolling')
+            result = wave_fixture.abi_result(work, self.arch, planner)
+            if published:
+                command(project, *wave_fixture.client_command(FIXTURE, self.arch, self.tools, work,
+                                                              1 if scenario == 'export' else 2))
+                result['clean_install'] = 'passed'
+            result['elapsed_s'] = round(time.monotonic() - start, 3)
+            results[scenario] = result
+            print(scenario, result, flush=True)
+
+        abi_replay.verify_results(self.arch, results)
+        report = {'event': 'complete', 'base': os.getenv('GITHUB_SHA', 'local'), 'arch': self.arch,
+                  'attempt': int(os.getenv('GITHUB_RUN_ATTEMPT', '1')), 'results': results,
+                  'expected': abi_replay.EXPECTED}
+        (project / 'abi-report.json').write_text(json.dumps(report, indent=2) + '\n')
 
     def test_generic_consumer_follows_new_stream_while_pinned_consumer_stays(self):
         project = self.project('provider-switch')

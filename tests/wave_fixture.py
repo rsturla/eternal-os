@@ -118,3 +118,92 @@ def save(directory, work, key):
             shutil.copytree(item, output / 'artifacts' / item.name)
     manifest = {'inputs': key, 'files': inventory(output)}
     (directory / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True))
+
+
+def abi_recipes(project, fixture):
+    """Create two shared libraries, a client and an unrelated data package."""
+    import yaml
+
+    packages = project / 'packages'
+    for name, source, requires in [('abi-a', 'a.c', []), ('abi-b', 'b.c', ['abi-a', 'abi-a-devel']),
+                                   ('abi-app', 'app.c', ['abi-b']), ('abi-unrelated', None, [])]:
+        files = packages / name / 'files'
+        files.mkdir(parents=True)
+        if source:
+            shutil.copy2(fixture / 'abi' / source, files)
+        shutil.copy2(fixture / 'abi/build.sh', files)
+        shutil.copy2(fixture.parents[2] / 'LICENSE', files)
+        pipeline = f'sh build.sh {name}\ninstall -Dm644 LICENSE "$STAGE/usr/share/licenses/{name}/LICENSE"'
+        template = {
+            'schema': 2,
+            'package': {'name': name, 'version': '1', 'release': 1,
+                        'summary': 'Dependency wave fixture', 'license': 'MIT'},
+            'context': 'files',
+            'build': {'root': {'profile': '../../profiles/bootstrap.profile.yaml'},
+                      'packages': ['gcc-16-default', *requires], 'pipeline': [{'runs': pipeline}]},
+        }
+        output = {'name': name, 'files': {'license': [f'/usr/share/licenses/{name}/LICENSE']}}
+        if name == 'abi-app':
+            output['tests'] = [{'name': 'installed-client', 'packages': ['diffutils'],
+                                'script': 'abi-app > result && abi-app | cmp - result'}]
+        template['outputs'] = [output]
+        if name == 'abi-a':
+            license_path = '/usr/share/licenses/abi-a-devel/LICENSE'
+            template['outputs'].append({'name': 'abi-a-devel', 'summary': 'A development header',
+                                        'files': {'include': ['/usr/include/fixture-a.h', license_path],
+                                                  'license': [license_path]}})
+        (files.parent / 'package.yaml').write_text(yaml.safe_dump(template, sort_keys=False))
+
+
+def client_command(fixture, arch, tools, work, expected):
+    """Use the same pinned DNF5 image as the native resolver, offline."""
+    import yaml
+
+    image = yaml.safe_load((fixture / 'profile.yaml').read_text())['builder']['image']
+    candidate = work / 'rolling' / arch
+    shutil.copy2(fixture / "abi/install.sh", work / "install.sh")
+    # SELinux z shares repository labels across workers. Z isolates the private script copy.
+    return ('podman', 'run', '--rm', '--network=none',
+            '-v', f'{Path(tools) / arch}:/tools:ro,z',
+            '-v', f'{candidate}:/candidate:ro,z',
+            '-v', f'{work}/install.sh:/install.sh:ro,Z',
+            image, 'sh', '/install.sh', expected, 2 if work.name == 'cascade' else 1)
+
+
+def abi_result(work, arch, planner):
+    """Check the actual sealed RPM bytes, including those retained from G0."""
+    state = json.loads((work / 'transaction/state.json').read_text())
+    check_linkage(state, arch, 2 if work.name == 'cascade' else 1)
+    repository = work / 'rolling' / arch
+    packages = {}
+    for record in planner.baseline_packages(repository):
+        algorithm, checksum = record['checksum'].split(':')
+        if digest(repository / record['url'], algorithm) != checksum or record['name'] in packages:
+            raise ValueError(f"invalid sealed RPM: {record['name']}")
+        packages[record['name']] = record['checksum']
+    archives = list((work / 'artifacts').glob('prepared-*/inputs/*.tar.gz'))
+    input_bytes = sum(path.stat().st_size for path in archives)
+    # Keep locks and receipts. The compiler archives alone exceed 1 GB per run.
+    for path in archives:
+        path.unlink()
+    return {'waves': {name: build['wave'] for name, build in state['builds'].items()},
+            'inventory': packages, 'build_count': len(state['builds']),
+            'worker_input_bytes': input_bytes}
+
+
+def check_linkage(state, arch, major):
+    """Verify the SONAME edges recorded from the real ELF files."""
+    objects = {path: obj for build in state['builds'].values()
+               for rpm in build['targets'][arch]['rpms'] for path, obj in rpm['objects'].items()}
+    for letter in ('a', 'b'):
+        if 'abi-' + letter not in state['builds']:
+            continue
+        name = f'libfixture-{letter}.so.{major}'
+        path = '/usr/lib64/' + name
+        if path not in objects or objects[path]['soname'] != name:
+            raise ValueError(f'incorrect SONAME for {path}')
+    if 'abi-app' in state['builds'] and '/usr/bin/abi-app' not in objects:
+        raise ValueError('missing client ELF evidence')
+    for consumer, provider in [(f'/usr/lib64/libfixture-b.so.{major}', 'a'), ('/usr/bin/abi-app', 'b')]:
+        if consumer in objects and f'libfixture-{provider}.so.{major}' not in objects[consumer]['needed']:
+            raise ValueError(f'missing library dependency for {consumer}')
