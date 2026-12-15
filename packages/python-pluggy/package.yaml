@@ -77,9 +77,39 @@ outputs:
     license:
     - /usr/share/licenses/python-${matrix.python.version}-pluggy/**
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - import pluggy; pm = pluggy.PluginManager("demo"); assert pm.register(object(), "plugin") == "plugin";
-      assert pm.has_plugin("plugin")
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("pluggy") == "${package.version}"
+      PY
+  - name: ordered-hooks-and-unregister
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" PluginTests.test_ordered_hooks_and_unregister
+  - name: wrapper-changes-collected-results
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" PluginTests.test_wrapper_changes_collected_results
+  - name: first-result-ignores-none
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" PluginTests.test_first_result_ignores_none
+  - name: historic-call-is-replayed
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" PluginTests.test_historic_call_is_replayed
+  - name: duplicate-registration-and-blocking
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" PluginTests.test_duplicate_registration_and_blocking
+  - name: invalid-hook-signature-is-rejected
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" PluginTests.test_invalid_hook_signature_is_rejected
+  - name: hook-exceptions-propagate
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" PluginTests.test_hook_exceptions_propagate
