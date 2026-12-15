@@ -22,12 +22,14 @@ package:
     product: dnf5
 
 sources:
-  - name: dnf5-5.4.7.0.tar.gz
-    kind: archive
-    digest: "sha512:6b06c9a0de52c9781ce20aaccc44ff46fe06203634f957400aeada60525f5eadba6b296db1e8d6ea8272835e9abdcc3a62f12380a36e0c4f6e2787237ffe8b75"
+  # Upstream tag 5.4.7.0
+  - name: dnf5-5.4.7.0
+    kind: git
+    digest: sha512:9744c5e112f494e118f5777ad326623a7a00205420b42d77b83376bc9381fffb81ea270bc2690ed706826f3016270a8ef043c058174d088fa24c42347bdeacb9
     locators:
-      - kind: https
-        url: https://github.com/rpm-software-management/dnf5/archive/refs/tags/5.4.7.0.tar.gz
+      - kind: git
+        url: https://github.com/rpm-software-management/dnf5.git
+        commit: a42787112973edb4e5ba237d4fca6f878ac5f4c1
     extract:
       format: tar.gz
       strip-components: 1
