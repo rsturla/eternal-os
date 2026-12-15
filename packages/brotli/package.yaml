@@ -58,6 +58,23 @@ outputs:
         script: |
           printf 'compress me' | brotli -c > /tmp/test.br
           test "$(brotli -dc /tmp/test.br)" = 'compress me'
+      - name: binary-round-trip
+        packages: [bash-binsh, diffutils]
+        script: |
+          printf 'prefix\000\377suffix' > original
+          brotli -c original > compressed.br
+          brotli -dc compressed.br > decoded
+          cmp original decoded
+      - name: truncated-stream
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'compress me' | brotli -c > complete.br
+          brotli -t complete.br
+          head -c 2 complete.br > truncated.br
+          status=0
+          brotli -t truncated.br || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
 
   - name: brotli-libs
     files:
