@@ -9,7 +9,7 @@ export async function dispatchProbe(
   if (!sha || !/^[a-f0-9]{40}$/.test(sha))
     return new Response(null, { status: 404 });
   const dispatch = request.headers.get("x-assignment");
-  if (!dispatch || !/^(prepare|[a-f0-9]{64})$/.test(dispatch))
+  if (!dispatch || !/^(launch|prepare|[a-f0-9]{64})$/.test(dispatch))
     return new Response(null, { status: 400 });
   const jwt = bearerToken(request);
   if (!jwt) return new Response(null, { status: 401 });
@@ -21,6 +21,10 @@ export async function dispatchProbe(
   }
   // Use a separate SQLite database per fixture deployment, never the PR observer's object.
   const ledger = env.DELIVERIES.getByName("dispatch-fixture:" + sha);
+  if (dispatch === "launch") {
+    const result = await ledger.launchFixture();
+    return Response.json(result, { status: result.run ? 200 : 202 });
+  }
   if (dispatch === "prepare")
     return Response.json({ assignment: await ledger.prepareFixture() });
   const claimed = await ledger.claimFixture(dispatch, run);

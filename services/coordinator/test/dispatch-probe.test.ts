@@ -1,3 +1,5 @@
+import { dispatchFixture } from "../src/github/dispatch";
+vi.mock("../src/github/dispatch", () => ({ dispatchFixture: vi.fn() }));
 import { env } from "cloudflare:workers";
 import { abortAllDurableObjects, reset } from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
@@ -46,4 +48,36 @@ it("rejects disabled and unauthenticated probes before touching the journal", as
   expect(verifyRunner).not.toHaveBeenCalled();
   vi.mocked(verifyRunner).mockRejectedValueOnce(new Error("invalid"));
   expect((await send("prepare")).status).toBe(403);
+});
+
+it("deduplicates dispatch across a restart and binds the returned run", async () => {
+  vi.mocked(verifyRunner).mockResolvedValue("11");
+  vi.mocked(dispatchFixture).mockResolvedValue("72");
+  const result = await (
+    await send("launch")
+  ).json<{ assignment: string; run: string }>();
+  expect(result.run).toBe("72");
+  await abortAllDurableObjects();
+  expect(await (await send("launch")).json()).toEqual(result);
+  expect(dispatchFixture).toHaveBeenCalledTimes(1);
+  expect((await send(result.assignment)).status).toBe(409);
+  vi.mocked(verifyRunner).mockResolvedValue("72");
+  expect((await send(result.assignment)).status).toBe(200);
+});
+
+it("handles an ambiguous dispatch without submitting another run", async () => {
+  vi.mocked(verifyRunner).mockResolvedValue("11");
+  vi.mocked(dispatchFixture).mockRejectedValueOnce(new Error("response lost"));
+  expect((await send("launch")).status).toBe(202);
+  await abortAllDurableObjects();
+  const pending = await send("launch");
+  expect(pending.status).toBe(202);
+  const { assignment } = await pending.json<{ assignment: string }>();
+  vi.mocked(verifyRunner).mockResolvedValue("94");
+  expect((await send(assignment)).status).toBe(200);
+  expect(await (await send("launch")).json()).toEqual({
+    assignment,
+    run: "94",
+  });
+  expect(dispatchFixture).toHaveBeenCalledTimes(1);
 });

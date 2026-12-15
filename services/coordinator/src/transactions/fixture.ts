@@ -2,6 +2,8 @@
 import fixture from "../../../../tests/fixtures/wave.json";
 import { sha256Hex } from "../sha256";
 import { AssignmentConflict } from "./attempts";
+import type { Bindings } from "../env";
+import { dispatchFixture } from "../github/dispatch";
 import { Journal } from "./journal";
 
 const { revision, checkpoint, wave } = fixture;
@@ -15,13 +17,12 @@ export async function prepareFixture(sql: SqlStorage) {
   const current = journal.start({ revision, checkpoint, wave });
   if (current.phase === "planning")
     await journal.plan(revision, current.version, text, plan);
-  const intent = await journal.dispatch(
+  return journal.dispatch(
     revision,
     2,
     Math.floor(Date.now() / 1000) + 900,
     reservation,
   );
-  return intent.assignment;
 }
 
 export function claimFixture(sql: SqlStorage, assignment: string, run: string) {
@@ -33,4 +34,30 @@ export function claimFixture(sql: SqlStorage, assignment: string, run: string) {
     if (error instanceof AssignmentConflict) return false;
     throw error;
   }
+}
+
+// Insert before sending. If the POST succeeds but its response is lost, only
+// the authenticated runner can fill the missing run ID until this lease expires.
+export async function launchFixture(sql: SqlStorage, env: Bindings) {
+  const { assignment, run } = await prepareFixture(sql);
+  if (run) return { assignment, run };
+  sql.exec("CREATE TABLE IF NOT EXISTS launches(assignment TEXT PRIMARY KEY)");
+  const inserted = sql
+    .exec(
+      "INSERT INTO launches(assignment) VALUES(?) ON CONFLICT DO NOTHING RETURNING assignment",
+      assignment,
+    )
+    .toArray();
+  if (!inserted.length) return { assignment, run: null };
+  let dispatched: string;
+  try {
+    dispatched = await dispatchFixture(env, assignment);
+  } catch {
+    // The runner may still arrive. Do not expose upstream errors or mint a second run.
+    console.warn("Unconfirmed staging dispatch", assignment);
+    return { assignment, run: null };
+  }
+  if (!claimFixture(sql, assignment, dispatched))
+    throw new AssignmentConflict("Unexpected dispatched run");
+  return { assignment, run: dispatched };
 }
