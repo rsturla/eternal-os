@@ -59,13 +59,11 @@ outputs:
       license:
         - /usr/share/licenses/isl/LICENSE
     tests:
-      - name: installed
-        packages: [bash-binsh]
-        script: |
-          for lib in /usr/lib64/libisl.so.* /usr/lib/libisl.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-linkage
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libisl.so.*"]
 
   - name: isl-devel
     summary: ISL development files
@@ -79,6 +77,56 @@ outputs:
       run:
         - isl = ${package.version}-${package.release}
         - gmp-devel
+    tests:
+      - name: intersection-size
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <isl/ctx.h>
+          #include <isl/set.h>
+          #include <isl/val.h>
+          int main(void) {
+              isl_ctx *c = isl_ctx_alloc();
+              assert(c);
+              isl_set *a = isl_set_read_from_str(c, "{ [i] : 0 <= i <= 9 }");
+              assert(a);
+              isl_set *b = isl_set_read_from_str(c, "{ [i] : 5 <= i <= 14 }");
+              assert(b);
+              isl_set *intersection = isl_set_intersect(a, b);
+              assert(intersection);
+              isl_val *n = isl_set_count_val(intersection);
+              assert(n && isl_val_get_num_si(n) == 5);
+              isl_val_free(n);
+              isl_set_free(intersection);
+              isl_ctx_free(c);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lisl -o probe
+          ./probe
+      - name: empty-set
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <isl/ctx.h>
+          #include <isl/set.h>
+          #include <isl/val.h>
+          int main(void) {
+              isl_ctx *c = isl_ctx_alloc();
+              assert(c);
+              isl_set *empty = isl_set_read_from_str(c, "{ [i] : i < 0 and i > 0 }");
+              assert(empty && isl_set_is_empty(empty) == isl_bool_true);
+              isl_set_free(empty);
+              isl_ctx_free(c);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lisl -o probe
+          ./probe
 
 tests:
   - name: link
