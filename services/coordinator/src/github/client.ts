@@ -7,7 +7,11 @@ export const headers = {
   Accept: "application/vnd.github+json",
 };
 
-const grants = { pull_requests: "read", checks: "write" } as const;
+const grants = {
+  pull_requests: "read",
+  checks: "write",
+  actions: "write",
+} as const;
 type Scope = keyof typeof grants;
 
 function installation(scope: Scope) {

@@ -203,3 +203,20 @@ cannot authorize a claim on its own.
    Both requests must return HTTP 409. Finish within the 15-minute lease.
 5. Delete the variable and deploy again. POST `/staging/dispatch` must return
    HTTP 404. Re-enabling the test on a new commit creates a fresh database.
+
+### Worker-initiated dispatch
+
+For a separate deployment of the hosted test, use `assignment=launch` once
+the installation has **Actions: Read and write**. This permission applies
+to the repository. Keep access to the integration branch and deployment
+environment restricted to trusted maintainers. The adapter requests a
+separate Actions-only installation token and accepts no workflow or branch
+parameters. It checks the integration branch tip before dispatch. The
+runner must prove the deployment SHA again when it claims work.
+
+The Worker saves its intent before the GitHub request. A confirmed response
+binds the returned run ID. HTTP 202 means the dispatch is unconfirmed.
+A participating runner can still claim its assignment. Redelivering the
+launch request consults the stored intent and cannot create a second run
+under that lease. A bound run ID alone proves nothing about its outcome.
+Inspect the child run before disabling the fixture as above.

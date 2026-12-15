@@ -1,4 +1,8 @@
-import { prepareFixture, claimFixture } from "./transactions/fixture";
+import {
+  prepareFixture,
+  claimFixture,
+  launchFixture,
+} from "./transactions/fixture";
 import { DurableObject } from "cloudflare:workers";
 import type { Bindings } from "./env";
 import { checkRevision } from "./github/pull-request";
@@ -37,8 +41,12 @@ export class Deliveries extends DurableObject<Bindings> {
     }
   }
 
-  prepareFixture() {
-    return prepareFixture(this.ctx.storage.sql);
+  async prepareFixture() {
+    return (await prepareFixture(this.ctx.storage.sql)).assignment;
+  }
+
+  launchFixture() {
+    return launchFixture(this.ctx.storage.sql, this.env);
   }
   claimFixture(assignment: string, run: string) {
     return claimFixture(this.ctx.storage.sql, assignment, run);
