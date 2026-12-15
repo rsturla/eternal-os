@@ -50,12 +50,33 @@ outputs:
     license:
     - /usr/share/licenses/scdoc/**
   tests:
-  - name: render
-    packages:
-      - grep
+  - name: rendering
+    packages: [bash-binsh, coreutils]
     script: |
-      printf 'SMOKE(1)\n\n# NAME\nsmoke - test\n' | scdoc > /tmp/smoke.1
-      grep -q '^.TH' /tmp/smoke.1
+      export LC_ALL=C
+      scdoc > manual.1 <<'EOF'
+      ETERNAL(1)
+
+      # NAME
+      eternal - a test manual
+
+      # OPTIONS
+      *--verbose*
+
+      # EXAMPLE
+      ```
+      eternal --verbose
+      ```
+      EOF
+      text=$(cat manual.1)
+      [[ $text == *'.TH "ETERNAL" "1"'* ]]
+      [[ $text == *'.SH NAME'*'eternal'*'a test manual'*'.SH OPTIONS'* ]]
+      [[ $text == *'.SH OPTIONS'* && $text == *'\fB\-\-verbose\fR'* ]]
+  - name: invalid-header
+    packages: [bash-binsh]
+    script: |
+      printf 'this is not a manual header\n' > invalid.scd
+      if scdoc < invalid.scd > invalid.1; then exit 1; fi
 - name: scdoc-doc
   files:
     license:
