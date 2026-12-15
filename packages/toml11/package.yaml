@@ -52,15 +52,21 @@ outputs:
     - /usr/share/licenses/toml11-devel/**
   arch: noarch
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc-c++
-      - glibc-devel
+  - name: typed-values
+    packages: [bash-binsh, glibc-devel, gcc-c++]
+    files: tests
     script: |
-      cat > /tmp/test.cc <<'EOF'
-      #include <toml.hpp>
-      #include <sstream>
-      int main(void) { std::istringstream s("answer = 42\n"); auto v = toml::parse(s, "test.toml"); return toml::find<int>(v, "answer") != 42; }
-      EOF
-      g++ /tmp/test.cc -std=c++11 -o /tmp/test
-      /tmp/test
+      g++ -std=c++17 -Wall -Wextra "$TEST_FILES/behavior.cc" -o probe
+      ./probe typed-values
+  - name: invalid-array
+    packages: [bash-binsh, glibc-devel, gcc-c++]
+    files: tests
+    script: |
+      g++ -std=c++17 -Wall -Wextra "$TEST_FILES/behavior.cc" -o probe
+      ./probe invalid-array
+  - name: cxx11-consumer
+    packages: [bash-binsh, glibc-devel, gcc-c++]
+    files: tests
+    script: |
+      g++ -std=c++11 -Wall -Wextra "$TEST_FILES/behavior.cc" -o probe
+      ./probe typed-values
