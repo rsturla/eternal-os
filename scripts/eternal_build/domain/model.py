@@ -102,6 +102,7 @@ class Build(TypedDict):
     built_recipe: NotRequired[str]
     wave: int
     view: Interfaces
+    candidate_inputs: list[str]
     targets: dict[str, BuildTarget]
 
 

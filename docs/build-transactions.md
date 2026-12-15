@@ -101,6 +101,13 @@ Selection, publication and CI orchestration edits alone preserve the checkpoint.
 The planner still compares the selected recipes and validates the saved evidence.
 Explicit resume rejects the incompatible checkpoint.
 
+Before resolving a new wave, the planner removes changed or retried builds
+from the candidate repository. It also removes builds that used those RPMs
+directly or indirectly on either architecture. Each wave records those inputs
+before a later wave can replace a provider. A recipe that needs its own tool
+must obtain it from a configured baseline repository or an explicit bootstrap
+stage. An earlier revision of that recipe cannot supply the tool.
+
 When rolling advances between PR updates, CI checks a completed build from
 the previous head of the same PR against the new baseline. It compares
 the selection, recipe plans, policy, RPM evidence and resolved inputs on

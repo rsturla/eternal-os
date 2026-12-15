@@ -12,6 +12,7 @@ from eternal_build.adapters.storage import load_state, readiness_lock
 from eternal_build.domain.model import Published, Transaction
 from eternal_build.evidence import generation
 from eternal_build.domain.requests import Initialise
+from eternal_build.planner.checkpoint import invalidate
 from eternal_build.planner.inputs import CHECKPOINT_INPUTS, entries, git, owner, tests_only
 from eternal_build.planner.readiness import resolve_targets
 
@@ -76,7 +77,7 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
                     print(f'Missing checkpoint lock for {name}/{arch}', file=sys.stderr)
                     return False
                 if previous.parent != args.state.parent:
-                    locks.append(path)
+                    locks.append((name, path))
             record = repository.checked_binaries(
                 repository.binary_directory(artifacts, name, arch, build['wave']), name, arch)
             if (record['binaries'] != {r['file']: r['sha256'] for r in target['rpms']}
@@ -134,18 +135,18 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
                     if args.queue_base or not github.preparing():
                         return False
                     invalidated.add(name)
-            if invalidated == set(old['builds']):
-                return False
             if invalidated:
-                # The existing wave planner replaces these providers and
-                # propagates any changes to their consumers before sealing.
-                trial['invalidated'] = sorted(invalidated)
+                invalidate(trial, invalidated)
+                if not trial['builds']:
+                    return False
     # A refreshed PR may face another base change at queue admission.
     # Preserve the original readiness locks for that next comparison.
-    for path in locks:
+    for name, path in locks:
+        if name not in trial['builds']:
+            continue
         destination = args.state.parent / path
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(previous.parent / path, destination)
-    trial['reused_from'] = {'commit': old['commit'], 'tree': old['tree'], 'packages': sorted(set(old['builds']) - invalidated)}
+    trial['reused_from'] = {'commit': old['commit'], 'tree': old['tree'], 'packages': sorted(trial['builds'])}
     current.update(trial)
     return True

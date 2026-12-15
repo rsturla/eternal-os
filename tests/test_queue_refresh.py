@@ -1,6 +1,7 @@
 """Queue checkpoints retain only a verified closure on the new baseline."""
 
 import copy
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -94,8 +95,20 @@ class QueueRefresh(unittest.TestCase):
             self.assertTrue(self.run_refresh())
         self.assertEqual(self.resolve.call_count, 4)
         self.assertEqual(self.now['invalidated'], ['app'])
+        self.assertEqual(set(self.now['builds']), {'other'})
+        self.assertEqual(set(self.now['interfaces']), {'other'})
+        self.assertFalse((self.args.state.parent / 'readiness/wave-0/app').exists())
         self.assertEqual(self.now['reused_from']['packages'], ['other'])
         self.assertEqual(set(transaction.next_packages(self.now)), {'app'})
+
+    def test_queue_rejects_legacy_checkpoint_even_on_unchanged_baseline(self):
+        self.args = replace(self.args, queue_base='base')
+        self.now['published'] = self.old['published']
+        self.old['schema'] = 2
+        with self.assertRaisesRegex(ValueError, 'incompatible transaction schema'):
+            self.run_refresh()
+        self.record.assert_not_called()
+        self.assertFalse(self.now['builds'])
 
     def test_docs_only_skips_resolution(self):
         self.now['published'] = self.old['published']
