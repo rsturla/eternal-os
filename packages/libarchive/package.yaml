@@ -85,6 +85,15 @@ outputs:
       rm /tmp/archive-test/payload
       bsdtar -xf /tmp/test.tar -C /tmp/archive-test
       test "$(cat /tmp/archive-test/payload)" = payload
+  - name: reject-invalid-tar
+    packages: [bash-binsh]
+    script: |
+      printf broken > broken.tar
+      status=0
+      bsdtar -tf broken.tar > out 2> err || status=$?
+      test "$status" -gt 0
+      test "$status" -lt 126
+      test -s err
 - name: libarchive-libs
   files:
     license:
@@ -117,18 +126,77 @@ outputs:
     run:
     - libarchive-libs = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc
-      - glibc-devel
-      - pkgconf
+  - name: memory-archive
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
     script: |
-      cat > /tmp/test.c <<'EOF'
+      cat > probe.c <<'EOF'
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+      #include <unistd.h>
+      #include <assert.h>
       #include <archive.h>
-      int main(void) { struct archive *a = archive_read_new(); return !a || archive_read_free(a); }
+      #include <archive_entry.h>
+      int main(void) {
+        char buffer[8192], payload[32];
+        size_t used = 0;
+        struct archive *a = archive_write_new();
+        assert(a);
+        assert(archive_write_set_format_pax_restricted(a) == ARCHIVE_OK);
+        assert(archive_write_open_memory(a, buffer, sizeof buffer, &used) ==
+              ARCHIVE_OK);
+        struct archive_entry *e = archive_entry_new();
+        assert(e);
+        archive_entry_set_pathname(e, "payload.txt");
+        archive_entry_set_filetype(e, AE_IFREG);
+        archive_entry_set_perm(e, 0644);
+        archive_entry_set_size(e, 7);
+        assert(archive_write_header(a, e) == ARCHIVE_OK);
+        assert(archive_write_data(a, "payload", 7) == 7);
+        archive_entry_free(e);
+        assert(archive_write_close(a) == ARCHIVE_OK);
+        assert(archive_write_free(a) == ARCHIVE_OK);
+        a = archive_read_new();
+        assert(a);
+        assert(archive_read_support_format_all(a) == ARCHIVE_OK);
+        assert(archive_read_open_memory(a, buffer, used) == ARCHIVE_OK);
+        assert(archive_read_next_header(a, &e) == ARCHIVE_OK);
+        assert(!strcmp(archive_entry_pathname(e), "payload.txt"));
+        assert(archive_entry_size(e) == 7);
+        assert(archive_read_data(a, payload, sizeof payload) == 7);
+        assert(!memcmp(payload, "payload", 7));
+        assert(archive_read_next_header(a, &e) == ARCHIVE_EOF);
+        assert(archive_read_free(a) == ARCHIVE_OK);
+        return 0;
+      }
       EOF
-      gcc /tmp/test.c $(pkg-config --cflags --libs libarchive) -o /tmp/test
-      /tmp/test
+      gcc -Wall -Wextra -Werror probe.c $(pkg-config --cflags --libs libarchive) -o probe
+      ./probe
+  - name: invalid-archive
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <stdio.h>
+      #include <stdlib.h>
+      #include <string.h>
+      #include <unistd.h>
+      #include <assert.h>
+      #include <archive.h>
+      #include <archive_entry.h>
+      int main(void) {
+        struct archive *a = archive_read_new();
+        assert(a);
+        assert(archive_read_support_format_all(a) == ARCHIVE_OK);
+        int status = archive_read_open_memory(a, "not an archive", 14);
+        struct archive_entry *entry = NULL;
+        if (status == ARCHIVE_OK) status = archive_read_next_header(a, &entry);
+        assert(status < ARCHIVE_OK);
+        archive_read_free(a);
+        return 0;
+      }
+      EOF
+      gcc -Wall -Wextra -Werror probe.c $(pkg-config --cflags --libs libarchive) -o probe
+      ./probe
 - name: libarchive-doc
   files:
     license:
