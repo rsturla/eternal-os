@@ -8,17 +8,19 @@ export const headers = {
 };
 
 const grants = {
-  pull_requests: "read",
-  checks: "write",
-  actions: "write",
+  pull_requests: ["pull_requests", "read"],
+  checks: ["checks", "write"],
+  actions: ["actions", "write"],
+  inspect: ["actions", "read"],
 } as const;
 type Scope = keyof typeof grants;
 
 function installation(scope: Scope) {
+  const [name, level] = grants[scope];
   return z.object({
     token: z.string().min(1),
     permissions: z.strictObject({
-      [scope]: z.literal(grants[scope]),
+      [name]: z.literal(level),
       metadata: z.literal("read").optional(),
     }),
   });
@@ -46,6 +48,7 @@ export async function installationToken(
     .setIssuedAt(now - 60)
     .setExpirationTime(now + 300)
     .sign(key);
+  const [name, level] = grants[scope];
   const response = await fetch(
     `https://api.github.com/app/installations/${env.INSTALLATION_ID}/access_tokens`,
     {
@@ -59,7 +62,7 @@ export async function installationToken(
       },
       body: JSON.stringify({
         repository_ids: [Number(env.REPOSITORY_ID)],
-        permissions: { [scope]: grants[scope] },
+        permissions: { [name]: level },
       }),
     },
   );

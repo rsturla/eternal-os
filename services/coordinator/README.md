@@ -225,3 +225,13 @@ If installation authentication or branch verification fails before sending
 the dispatch request, the Worker returns HTTP 503 with the failed stage.
 The next request can retry with the saved assignment. Once the dispatch
 request has been sent, a missing response requires reconciliation instead.
+
+After launch, a Durable Object alarm checks the run and first attempt's
+jobs with a separate Actions read token. It verifies the App actor, repo,
+workflow, branch, deployment commit and assignment-specific job name.
+A skipped job, rerun or mismatched identity cannot verify. The alarm
+stores the result independently of the requesting runner and retries
+pending or unavailable reads up to seven times in total. A new attempt
+fences late responses. Dispatch with `assignment=inspect` to read the
+saved result. This verifies the fixture claim only. It provides no RPM
+evidence and cannot advance a real build.
