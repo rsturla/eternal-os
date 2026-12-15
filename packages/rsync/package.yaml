@@ -44,7 +44,7 @@ build:
     - uses: license/copy
       with:
         files: [COPYING]
-        outputs: [rsync, rsync-doc]
+        outputs: [rsync, rrsync, rsync-ssl, rsync-doc]
     - uses: strip
 
 outputs:
@@ -56,9 +56,8 @@ outputs:
         - glibc-iconv
     tests:
       - name: synchronize
-        packages: [bash-binsh, coreutils, python3]
+        packages: [bash-binsh, coreutils]
         script: |
-          rrsync -help
           mkdir src dst
           printf 'old' > dst/data
           printf 'new' > src/data
@@ -70,6 +69,37 @@ outputs:
           touch "src/$(printf '\305\201')"
           rsync -r --iconv=UTF-8,ISO-8859-2 src/ dst/
           test -f "dst/$(printf '\243')"
+
+  - name: rrsync
+    summary: Restrict rsync operations to a directory
+    files:
+      include: [/usr/bin/rrsync, /usr/share/licenses/rrsync/**]
+      license: [/usr/share/licenses/rrsync/**]
+    dependencies:
+      run:
+        - rsync = ${package.version}-${package.release}
+        - python3
+    tests:
+      - name: usage
+        script: |
+          rrsync -help
+
+  - name: rsync-ssl
+    summary: Connect to an rsync daemon over TLS
+    files:
+      include: [/usr/bin/rsync-ssl, /usr/share/licenses/rsync-ssl/**]
+      license: [/usr/share/licenses/rsync-ssl/**]
+    dependencies:
+      run:
+        - rsync = ${package.version}-${package.release}
+        - bash
+        - openssl
+    tests:
+      - name: local-path-rejected
+        script: |
+          openssl version
+          if rsync-ssl src dst 2>error; then exit 1; fi
+          test "$(cat error)" = "You must use rsync-ssl with a daemon-style hostname."
 
   - name: rsync-doc
     files:
