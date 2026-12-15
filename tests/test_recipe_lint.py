@@ -44,15 +44,15 @@ case "$2" in */bad/package.yaml) exit 2 ;; esac
         self.assertNotIn('Traceback', result.stderr)
 
     def test_order_and_errors_across_both_trees(self):
-        paths = ['packages/bad', 'packages/good', 'bootstrap/recipes/bad']
+        paths = ['packages/bad', 'packages/good-extra', 'packages/good', 'bootstrap/recipes/bad']
         for directory in reversed(paths):
             path = self.root / directory / 'package.yaml'
             path.parent.mkdir(parents=True)
             path.touch()
         result = self.lint('--strict')
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, ''.join(
             f'==> lint {directory}/package.yaml\nlint --strict\n' for directory in paths))
-        for directory in (paths[0], paths[2]):
+        for directory in (paths[0], paths[-1]):
             shutil.rmtree(self.root / directory)
         self.assertEqual(self.lint().returncode, 0)
