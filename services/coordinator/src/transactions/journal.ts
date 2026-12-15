@@ -1,5 +1,5 @@
 import { sha256Hex } from "../sha256";
-import { Attempts, AssignmentConflict } from "./attempts";
+import { Attempts, AssignmentConflict, RetryExhausted } from "./attempts";
 import { z } from "zod";
 import { readWave, type Wave } from "../wave";
 
@@ -82,20 +82,25 @@ export class Journal {
     });
     const current = this.latest(first.revision);
     if (!current) return this.append(first);
-    const original = entry.parse(
-      this.sql
-        .exec(
-          "SELECT * FROM transitions WHERE revision=? AND version=1",
-          first.revision,
-        )
-        .one(),
-    );
+    const original = this.at(first.revision, 1);
     if (
       original.checkpoint !== first.checkpoint ||
       original.wave !== first.wave
     )
       throw new Error("Revision already bound to another checkpoint");
     return current;
+  }
+
+  private at(revision: string, version: number): Entry {
+    return entry.parse(
+      this.sql
+        .exec(
+          "SELECT * FROM transitions WHERE revision=? AND version=?",
+          revision,
+          version,
+        )
+        .one(),
+    );
   }
 
   private current(revision: string, version: number): Entry {
@@ -120,15 +125,7 @@ export class Journal {
       throw new Error("No planner decision expected");
     const { decision } = readWave(JSON.parse(text), current);
     if (version > 1) {
-      const previous = entry.parse(
-        this.sql
-          .exec(
-            "SELECT * FROM transitions WHERE revision=? AND version=?",
-            revision,
-            version - 1,
-          )
-          .one(),
-      );
+      const previous = this.at(revision, version - 1);
       if (
         previous.phase === "sealing"
           ? decision.action !== "accept"
@@ -154,11 +151,14 @@ export class Journal {
     if (current.phase === "planning")
       throw new Error("Missing planner decision");
     const prepared = await this.attempts.prepare(current, expires);
-    return this.attempts.issue(
-      this.current(revision, version),
-      prepared,
-      reservation,
-    );
+    const cursor = this.current(revision, version);
+    try {
+      return this.attempts.issue(cursor, prepared, reservation);
+    } catch (error) {
+      if (error instanceof RetryExhausted)
+        this.stop(revision, version, "blocked", error.assignment);
+      throw error;
+    }
   }
 
   claim(revision: string, version: number, assignment: string, run: string) {
@@ -179,6 +179,19 @@ export class Journal {
     evidence: string,
     proof: { assignment: string; run: string },
   ): Entry {
+    // A crash can lose the reply after the transition commits. Return only the
+    // immediate successor for an identical proof. Never replay across supersession.
+    const latest = this.latest(revision);
+    if (
+      latest &&
+      latest.version === version + 1 &&
+      version > 0 &&
+      (latest.phase === "planning" || latest.phase === "ready") &&
+      latest.checkpoint === checkpoint &&
+      latest.reference === evidence &&
+      this.attempts.matches(this.at(revision, version), proof)
+    )
+      return latest;
     const current = this.current(revision, version);
     if (current.phase === "planning")
       throw new Error("Missing planner decision");

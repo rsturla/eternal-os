@@ -89,7 +89,11 @@ it("resumes the Python build, seal and acceptance sequence after eviction", asyn
       version: 7,
       phase: "ready",
     });
-    expect(() => j.verified(revision, 6, sealed, evidence, proof)).toThrow(
+    expect(j.verified(revision, 6, sealed, evidence, proof)).toMatchObject({
+      version: 7,
+      phase: "ready",
+    });
+    expect(() => j.verified(revision, 6, sealed, built, proof)).toThrow(
       "Stale",
     );
   });
@@ -180,7 +184,7 @@ it("persists an intent before dispatch, binds one run and keeps reservations acr
   });
 });
 
-it("limits retries and never resurrects a cancelled lease", async () => {
+it("blocks on exhausted retries and records the final assignment", async () => {
   await runInDurableObject(
     env.DELIVERIES.getByName(env.REPOSITORY_ID),
     async (_, ctx) => {
@@ -189,15 +193,21 @@ it("limits retries and never resurrects a cancelled lease", async () => {
       j.start(start);
       await plan(j, 1, fixture);
       await expect(j.dispatch(revision, 2, now + 1, null)).rejects.toThrow();
+      let last;
       for (let i = 1; i <= 3; i++) {
         const lease = await j.dispatch(revision, 2, now + 1, sealed);
+        last = lease.assignment;
         expect(lease.sequence).toBe(i);
         now++;
       }
       await expect(j.dispatch(revision, 2, now + 1, sealed)).rejects.toThrow(
         "exhausted",
       );
-      j.stop(revision, 2, "cancelled", evidence);
+      expect(new Journal(ctx.storage.sql).latest(revision)).toMatchObject({
+        phase: "blocked",
+        version: 3,
+        reference: last,
+      });
       await expect(j.dispatch(revision, 3, now + 1, sealed)).rejects.toThrow(
         "terminal",
       );
@@ -217,4 +227,38 @@ it("needs no native worker for an empty initial decision", async () => {
       "terminal",
     );
   });
+});
+
+it("acknowledges an identical durable result after eviction and fences stale receipts", async () => {
+  const proof = await withJournal(async (j) => {
+    j.start(start);
+    await plan(j, 1, fixture);
+    const proof = await claim(j, 2);
+    j.verified(revision, 2, built, evidence, proof);
+    return proof;
+  });
+  await abortAllDurableObjects();
+  await runInDurableObject(
+    env.DELIVERIES.getByName(env.REPOSITORY_ID),
+    (_, ctx) => {
+      const journal = new Journal(ctx.storage.sql, () => 9_999_999_999);
+      const replay = journal.verified(revision, 2, built, evidence, proof);
+      expect(replay.version).toBe(3);
+      expect(replay).toEqual(journal.latest(revision));
+      for (const mismatch of [
+        { ...proof, run: "900" },
+        { ...proof, assignment: sealed },
+      ])
+        expect(() =>
+          journal.verified(revision, 2, built, evidence, mismatch),
+        ).toThrow("Stale");
+      expect(() =>
+        journal.verified(revision, 2, sealed, evidence, proof),
+      ).toThrow("Stale");
+      journal.stop(revision, 3, "cancelled", evidence);
+      expect(() =>
+        journal.verified(revision, 2, built, evidence, proof),
+      ).toThrow("Stale");
+    },
+  );
 });

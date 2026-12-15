@@ -1,7 +1,8 @@
 # Eternal OS build coordinator
 
-The staging Worker records eligible GitHub pull requests. It has no binding
-to R2, release keys or the GitHub Actions dispatcher. The Python planner
+The staging Worker records eligible GitHub pull requests. It has no R2
+binding or release keys. The optional dispatch test uses the GitHub App.
+The optional acceptance test relays temporary read links. The Python planner
 still owns dependency decisions. The Worker never checks out PR code.
 
 See the [build and release diagrams](../../docs/build-transactions.md#who-decides-what-runs) for the current path and planned handoffs.
@@ -160,6 +161,61 @@ requests an OIDC token. It cannot dispatch a build or satisfy a merge gate.
    returns 404. A lost response requires a new assignment and commit.
    This test grants no package upload or publication rights.
 
+## Hosted native acceptance
+
+The [staging workflow](../../.github/workflows/acceptance-storage.yml) tests
+one ABI cascade per dispatch. Python chooses the batch. The Worker checks
+who can offer and claim its temporary links. GitHub schedules all three jobs.
+
+```mermaid
+sequenceDiagram
+    participant B as Native fixture job
+    participant S as Storage job
+    participant R as Private R2
+    participant W as Worker and Durable Object
+    participant A as Native acceptance job
+    B->>S: Sealed objects, index digest and size
+    B->>A: Expected index, receipt digest and fixture tools
+    S->>R: Verified objects, then the complete index
+    S->>W: Environment OIDC token, assignment and selected GET links
+    S->>A: Assignment ID, account and bucket
+    A->>W: Runner OIDC token and assignment ID
+    W->>A: Temporary links once
+    A->>R: Fetch the native repository and abi-app inputs
+    A->>A: Verify bytes, run installed tests and compare receipts
+```
+
+Only the storage job receives the bucket credential. It reads files by
+digest and never executes the uploaded package code. The coordinator checks
+the two [GitHub OIDC identities](https://docs.github.com/en/actions/reference/security/oidc)
+against the same repository, integration commit, workflow, run and first
+attempt. The offer requires the `acceptance-staging` environment. The
+claim requires the branch subject without an environment. The audiences
+include the operation and assignment digest.
+
+The Durable Object stores the grant for at most 15 minutes. A successful
+claim removes the links in the same transaction. An alarm removes unclaimed
+links. A marker prevents replacement within the run. Issued GET links
+remain usable until their own expiry. Never log them or save them as
+Actions artifacts. If delivery fails, start a fresh workflow run.
+
+1. Set the repository variable `STAGING_ACCEPTANCE` to `enabled`. Deploy a
+   reviewed integration commit via the coordinator workflow. This pins
+   `ACCEPTANCE_SHA` to that commit. Keep the branch at that SHA for both runs.
+2. Dispatch `acceptance-storage.yml` on `build-infrastructure` once with
+   `arch=x86_64` and once with `arch=aarch64`. Check that all three native
+   replay jobs ran, that the second claim received HTTP 409 and that each
+   installed test produced the original receipt.
+3. Remove `STAGING_ACCEPTANCE` and deploy again. Confirm POST requests to
+   `/staging/acceptance/offer` and `/staging/acceptance/claim` return HTTP 404.
+
+The fixture runs trusted integration code. It uses the workflow commit and
+run ID to identify its revision and the native index digest as its work ID.
+The original receipt is a comparison target from the same workflow. This
+does not independently authenticate PR outputs or authorize release. Keep
+the test off for forks and restrict integration branch writes to trusted
+maintainers.
+
 ## Transaction recovery in local tests
 
 The [journal](src/transactions/journal.ts) is under test in the Workers
@@ -178,7 +234,14 @@ intent per frozen wave operation before a network request. A build requires
 the digest of its release reservation manifest. The current test policy
 allows three attempts. A retry keeps the same reservation and gets a new
 attempt ID. A live lease can bind one GitHub run. An expired lease or a
-superseded revision cannot advance the journal.
+superseded revision cannot advance the journal. A dispatch request after
+the third expired lease records a blocked transition with the final
+assignment digest. The fixture returns HTTP 409 on further launches.
+
+If the acknowledgement of a verified result is lost, a retry can read back
+the immediate successor with the same assignment, run, checkpoint and
+evidence digest. This works after eviction and expiry. A later transition
+or a different proof invalidates that replay.
 
 The caller must verify the planner source, reservation contents, GitHub run
 and evidence independently. The journal enforces ordering and identity.
