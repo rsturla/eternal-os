@@ -74,7 +74,11 @@ class ExecutionIdentity(unittest.TestCase):
         with self.assertRaises(ValueError):
             identity.assign(*args, now=100)
 
-    @unittest.skipUnless(os.getenv('GITHUB_ACTIONS') or shutil.which('node'), 'requires Node')
     def test_worker(self):
-        subprocess.run(['node', 'tests/identity.mjs'],
+        node = shutil.which('node')
+        if not node:
+            if os.getenv('GITHUB_ACTIONS'):
+                self.fail('CI requires Node 20 or later to validate the Worker identity contract')
+            self.skipTest('requires Node 20 or later')
+        subprocess.run([node, 'tests/identity.mjs'],
                        input=json.dumps(list(invalid())), text=True, check=True, cwd=ROOT)

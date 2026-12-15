@@ -210,7 +210,8 @@ Worker reads and writes the same ASCII data as a string.
 - `revision/v1` binds the GitHub repository ID and PR number, the PR head and
   proposed Git tree (40 lowercase hex digits each), and SHA-256 references to
   the verified baseline generation and policy. A new head changes the revision
-  even when a build can reuse identical inputs.
+  even when a build can reuse identical inputs. The freshness check must
+  still verify that the proposed tree matches the current base before merge.
 - `assignment/v1` binds a revision ID, the digest of the exact work request,
   a random 128-bit attempt ID and an exclusive expiry in Unix seconds.
   Persist the assignment digest before dispatch. Redelivery uses the same
