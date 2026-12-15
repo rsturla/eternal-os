@@ -5,7 +5,10 @@ import { reconcile } from "../src/reconcile";
 import { verifyRunner } from "../src/github/oidc";
 import { checkRevision } from "../src/github/pull-request";
 
-vi.mock("../src/github/oidc", () => ({ verifyRunner: vi.fn() }));
+vi.mock(import("../src/github/oidc"), async (original) => ({
+  ...(await original()),
+  verifyRunner: vi.fn(),
+}));
 vi.mock("../src/github/pull-request", () => ({ checkRevision: vi.fn() }));
 
 const sha = "a".repeat(40);

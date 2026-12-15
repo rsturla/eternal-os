@@ -183,3 +183,23 @@ superseded revision cannot advance the journal.
 The caller must verify the planner source, reservation contents, GitHub run
 and evidence independently. The journal enforces ordering and identity.
 It does not issue GitHub requests, grant access to R2 or authorize a release.
+
+### Hosted assignment test
+
+The optional `dispatch-fixture` job uses the [shared planner fixture](../../tests/fixtures/wave.json)
+and a synthetic release reservation. It runs without checkout or package
+access. The Worker isolates each deployment in a separate Durable Object.
+Only an OIDC token from the pinned workflow commit on `build-infrastructure`
+can prepare or claim that fixture. The assignment digest is public. It
+cannot authorize a claim on its own.
+
+1. Set the repository variable `STAGING_DISPATCH_PROBE` to `enabled` before
+   deploying the fixture through Actions.
+2. Dispatch `coordinator.yml` on the integration branch with `assignment=prepare`.
+   The job repeats the request and prints the stable assignment digest.
+3. Dispatch the same workflow with `assignment` set to the printed digest.
+   The two requests must bind the same run ID.
+4. Dispatch once more with the same digest and `expect_conflict=true`.
+   Both requests must return HTTP 409. Finish within the 15-minute lease.
+5. Delete the variable and deploy again. POST `/staging/dispatch` must return
+   HTTP 404. Re-enabling the test on a new commit creates a fresh database.

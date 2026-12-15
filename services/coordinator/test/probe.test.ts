@@ -6,7 +6,10 @@ import { canonical } from "../src/identity";
 import { sha256Hex } from "../src/sha256";
 import { verifyRunner } from "../src/github/oidc";
 
-vi.mock("../src/github/oidc", () => ({ verifyRunner: vi.fn() }));
+vi.mock(import("../src/github/oidc"), async (original) => ({
+  ...(await original()),
+  verifyRunner: vi.fn(),
+}));
 afterEach(async () => {
   vi.unstubAllGlobals();
   vi.resetAllMocks();

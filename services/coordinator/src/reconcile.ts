@@ -1,5 +1,5 @@
 import type { Bindings } from "./env";
-import { verifyRunner } from "./github/oidc";
+import { bearerToken, verifyRunner } from "./github/oidc";
 import { observationResponse } from "./github/webhook";
 import { sha256Hex } from "./sha256";
 
@@ -13,9 +13,7 @@ export async function reconcile(
   const number = Number(target?.[2]);
   if (!sha || env.SHADOW_CHECKS !== true)
     return new Response(null, { status: 404 });
-  const jwt = request.headers
-    .get("authorization")
-    ?.match(/^Bearer ([\w.-]+)$/)?.[1];
+  const jwt = bearerToken(request);
   if (!jwt) return new Response(null, { status: 401 });
   let run: string;
   try {
