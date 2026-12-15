@@ -9,12 +9,14 @@ package:
   license: MIT
   upstream: https://github.com/pypa/installer
 sources:
-- name: installer-1.1.0.tar.gz
-  kind: archive
-  digest: sha512:0dab0a9d01c1bf7e001b1a41b8380a56ec6df22db6916e919bcb3063adfe3fdbbabae7fc4000915b93c704d5251d976beecdf2cc026eb9d18b6e798d9bbe0979
+# Upstream tag 1.1.0
+- name: installer-1.1.0
+  kind: git
+  digest: sha512:f60212d4c4f719091d108b8967415347ee1b265077c88752b6f4e9ff4f78fafba96b54252d4d3b1bd410079cb049b1b9d48ea3ef731759abb672872044eae047
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/56/d3/2fab33d15004d41ae8e7b5d3e310510f7f34a7e1dd032a3e60d8b38d8fba/installer-1.1.0.tar.gz
+  - kind: git
+    url: https://github.com/pypa/installer.git
+    commit: 509a9b7160decebe9aa0aff429c12837346c86ef
   extract:
     format: tar.gz
     strip-components: 1

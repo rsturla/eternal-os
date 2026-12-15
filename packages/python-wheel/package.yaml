@@ -9,12 +9,14 @@ package:
   license: MIT
   upstream: https://wheel.readthedocs.io/
 sources:
-- name: wheel-0.48.0.tar.gz
-  kind: archive
-  digest: sha512:5890947bc1c4dd02e73f85afddf19122c712d3e5ae67dec96562246e6ac9df7a3380a57c2bb0dde21f103622e8d71e02c36d8ba7bc2fd23c8fdab362a059f653
+# Upstream tag 0.48.0
+- name: wheel-0.48.0
+  kind: git
+  digest: sha512:d807a169edbd8f26482c5d6e553e0cc31b57e47978bf5704fad75ee8768aa3b8b00c32642e9fe2faf86e6403f12089a53147c0fbca09e6627eebea200c854fc4
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/d0/20/50ed6bdf27dec98b568a8ae25dc599f35baa3d9709f9e83fd1edb56b9a90/wheel-0.48.0.tar.gz
+  - kind: git
+    url: https://github.com/pypa/wheel.git
+    commit: 21c4da4c54c3b354cc22dc7f6f6374ffcd560e84
   extract:
     format: tar.gz
     strip-components: 1
