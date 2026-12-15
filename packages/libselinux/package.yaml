@@ -20,12 +20,14 @@ package:
     product: libselinux
 
 sources:
-  - name: libselinux-3.11.tar.gz
-    kind: archive
-    digest: "sha512:49eb0b180b77b4b61505117ecd98ab9fdd79a36801b6d2216813ea370a02ba4f58a0f87a18e92a2d4eeffc11d9df67e4692d2d8f5d3ee77a2abd3f606196aaad"
+  # Upstream tag 3.11
+  - name: libselinux-3.11
+    kind: git
+    digest: sha512:83154a761f82405ff72fa8b69fd999dcbf135f6441d191a572afddd3b1679b53d20680d85d74ed3ec8424c3f132fb3449e9e3ce84e68d84577b6777f4f051f6d
     locators:
-      - kind: https
-        url: https://github.com/SELinuxProject/selinux/releases/download/3.11/libselinux-3.11.tar.gz
+      - kind: git
+        url: https://github.com/SELinuxProject/selinux.git
+        commit: 2233a23a4d4f1bf29054037babec13f30d038e65
     extract:
       format: tar.gz
       strip-components: 1
@@ -36,16 +38,19 @@ build:
   packages: [gcc, make, bash, coreutils, pkgconf, python3]
   sysroot: [libsepol-devel, pcre2-devel]
   pipeline:
-    - runs: |
+    - cwd: ${source.dir}/libselinux
+      runs: |
         make -j"$(nproc)" \
           PREFIX=/usr LIBDIR=/usr/lib64 SHLIBDIR=/usr/lib64 \
           SBINDIR=/usr/bin USE_PCRE2=y
-    - runs: |
+    - cwd: ${source.dir}/libselinux
+      runs: |
         make \
           PREFIX=/usr LIBDIR=/usr/lib64 SHLIBDIR=/usr/lib64 \
           SBINDIR=/usr/bin USE_PCRE2=y \
           DESTDIR="$STAGE" install
     - uses: license/copy
+      cwd: ${source.dir}/libselinux
       with:
         files: [LICENSE]
         outputs: [libselinux, libselinux-utils, libselinux-devel, libselinux-static, libselinux-doc]
