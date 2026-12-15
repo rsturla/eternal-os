@@ -29,7 +29,7 @@ it("binds GitHub's signature to the workflow, runner, repository and assignment"
     run_id: "123",
     run_attempt: "1",
   };
-  const verify = async (change: Record<string, unknown>) => {
+  const verify = async (change: Record<string, unknown>, dispatch = false) => {
     const jwt = await new SignJWT({ ...claims, ...change })
       .setProtectedHeader({ alg: "RS256" })
       .sign(privateKey);
@@ -37,11 +37,19 @@ it("binds GitHub's signature to the workflow, runner, repository and assignment"
       jwt,
       { ...env, WEBHOOK_SECRET: "test" },
       sha,
-      assignment,
+      dispatch ? { dispatch: assignment } : assignment,
       async () => publicKey,
     );
   };
   expect(await verify({})).toBe("123");
+  const aud = "urn:eternal:staging:fixture:" + assignment;
+  expect(await verify({ aud, event_name: "workflow_dispatch" }, true)).toBe(
+    "123",
+  );
+  await expect(verify({ aud }, true)).rejects.toThrow();
+  await expect(
+    verify({ event_name: "workflow_dispatch" }, true),
+  ).rejects.toThrow();
   for (const field of Object.keys(claims)) {
     await expect(verify({ [field]: undefined })).rejects.toThrow();
   }

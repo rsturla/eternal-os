@@ -1,3 +1,4 @@
+import { prepareFixture, claimFixture } from "./transactions/fixture";
 import { DurableObject } from "cloudflare:workers";
 import type { Bindings } from "./env";
 import { checkRevision } from "./github/pull-request";
@@ -34,6 +35,13 @@ export class Deliveries extends DurableObject<Bindings> {
     if (!columns.some((column) => column.name === "tip")) {
       ctx.storage.sql.exec("ALTER TABLE observations ADD COLUMN tip TEXT");
     }
+  }
+
+  prepareFixture() {
+    return prepareFixture(this.ctx.storage.sql);
+  }
+  claimFixture(assignment: string, run: string) {
+    return claimFixture(this.ctx.storage.sql, assignment, run);
   }
 
   consumed(assignment: string): boolean {

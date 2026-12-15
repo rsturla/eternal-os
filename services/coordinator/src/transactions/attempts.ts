@@ -2,6 +2,8 @@ import { z } from "zod";
 import { canonical, digest, type Identity } from "../identity";
 import type { Entry } from "./journal";
 
+export class AssignmentConflict extends Error {}
+
 const hex = z.string().regex(/^[0-9a-f]{64}$/);
 const runId = z.string().regex(/^[1-9][0-9]{0,19}$/);
 const attempt = z.strictObject({
@@ -107,9 +109,10 @@ export class Attempts {
     runId.parse(run);
     const row = this.latest(cursor);
     if (!row || row.assignment !== assignment || row.expires <= this.now())
-      throw new Error("Inactive assignment");
+      throw new AssignmentConflict("Inactive assignment");
     if (row.run === run) return;
-    if (mode === "verify" || row.run) throw new Error("Run mismatch");
+    if (mode === "verify" || row.run)
+      throw new AssignmentConflict("Run mismatch");
     this.sql.exec(
       "UPDATE attempts SET run=? WHERE assignment=? AND run IS NULL",
       run,

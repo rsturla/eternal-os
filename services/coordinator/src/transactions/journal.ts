@@ -1,5 +1,5 @@
 import { sha256Hex } from "../sha256";
-import { Attempts } from "./attempts";
+import { Attempts, AssignmentConflict } from "./attempts";
 import { z } from "zod";
 import { readWave, type Wave } from "../wave";
 
@@ -101,7 +101,7 @@ export class Journal {
   private current(revision: string, version: number): Entry {
     const row = this.latest(revision);
     if (!row || row.version !== version || !active.has(row.phase))
-      throw new Error("Stale or terminal transaction");
+      throw new AssignmentConflict("Stale or terminal transaction");
     return row;
   }
 
