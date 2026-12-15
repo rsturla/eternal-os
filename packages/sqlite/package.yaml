@@ -72,10 +72,20 @@ outputs:
       run:
         - sqlite-libs = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: persist-row
+        packages: [bash-binsh, coreutils]
         script: |
-          sqlite3 /tmp/sqlite-test.db 'create table t(v text); insert into t values (char(111,107)); select v from t;' | grep -Fx ok
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          sqlite3 records.db 'CREATE TABLE t(v TEXT); INSERT INTO t VALUES(char(111,107));'
+          test "$(sqlite3 records.db 'SELECT v FROM t;')" = ok
+      - name: invalid-statement
+        packages: [bash-binsh]
+        script: |
+          status=0
+          sqlite3 :memory: 'SELECT * FROM missing_table;' > out 2> err || status=$?
+          [[ $status == 1 && ! -s out && $(<err) == *'no such table: missing_table'* ]]
 
   - name: sqlite-libs
     summary: Shared libraries for SQLite
@@ -86,13 +96,11 @@ outputs:
       license:
         - /usr/share/licenses/sqlite-libs/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
-        script: |
-          for lib in /usr/lib64/libsqlite3.so.* /usr/lib/libsqlite3.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libsqlite3.so.[0-9]*"]
 
   - name: sqlite-devel
     summary: Development files for SQLite
@@ -106,18 +114,34 @@ outputs:
       run:
         - sqlite-libs = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: rollback
+        packages: [bash-binsh, glibc-devel, gcc, pkgconf]
+        files: tests
         script: |
-          cat > /tmp/sqlite-test.c <<'EOF'
-          #include <sqlite3.h>
-          int main(void) {
-              sqlite3 *db = 0;
-              return sqlite3_open(":memory:", &db) == SQLITE_OK ? 0 : 1;
-          }
-          EOF
-          gcc /tmp/sqlite-test.c $(pkg-config --cflags --libs sqlite3) -o /tmp/sqlite-test
-          /tmp/sqlite-test
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs sqlite3) -o probe
+          ./probe rollback
+      - name: bound-text
+        packages: [bash-binsh, coreutils, glibc-devel, gcc, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs sqlite3) -o probe
+          probe="$PWD/probe"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          "$probe" bound-text
+      - name: duplicate-key
+        packages: [bash-binsh, glibc-devel, gcc, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs sqlite3) -o probe
+          ./probe duplicate-key
+      - name: full-text-search
+        packages: [bash-binsh, glibc-devel, gcc, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs sqlite3) -o probe
+          ./probe full-text-search
 
   - name: sqlite-doc
     summary: Documentation for SQLite
