@@ -13,12 +13,14 @@ package:
     vendor: ninja-build
     product: ninja
 sources:
-- name: ninja-1.13.2.tar.gz
-  kind: archive
-  digest: sha512:c0b401b4db91a2eea01a474ee979b2c6f1daa97b4c8d1f856871ce5f6d567c4b26d6246bc57e2a5f914329302abcd9c00ab0d4394a25f2ad502b6b00a07903d2
+# Upstream tag v1.13.2
+- name: ninja-1.13.2
+  kind: git
+  digest: sha512:1ea59d3fe4f82f1af36003e3ac54c3256c8a1c5dedf7c4bdc070a8fe46cd63dac23310baa3feaeff970a2eb6c2f5618d571bf734a2b8010a835f336a198a9fc4
   locators:
-  - kind: https
-    url: https://github.com/ninja-build/ninja/archive/refs/tags/v1.13.2.tar.gz
+  - kind: git
+    url: https://github.com/ninja-build/ninja.git
+    commit: 3441b633c2fe2c494e958780ba0f4227b1327634
   extract:
     format: tar.gz
     strip-components: 1
