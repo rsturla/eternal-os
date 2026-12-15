@@ -349,14 +349,21 @@ sequenceDiagram
 The deployment workflow omits the Workflows binding by default. Set
 `STAGING_WORKFLOWS=enabled` and enable the dispatch fixture before deploying
 to exercise this path. Local tests use the full Wrangler configuration.
-An enabled deployment must pass Wrangler's ownership check for
-`eternal-build-staging-transactions`. Keep edit access limited to the
-staging Worker. The first provisioning attempt with **Individual Workers Editor**
-failed the ownership lookup. Adding **Workers Metadata Read-Only** allowed
-the lookup and the Worker upload. Cloudflare then refused to create the
-Workflow with code `10105`. A failed trigger update can leave the uploaded
-Worker live. Disable both flags and deploy again to restore the alarm-only
-configuration. Keep the dispatch test disabled outside a supervised run.
+The staging Workflow belongs to the existing Worker. Keep the deployment
+token limited to **Individual Workers Editor** on `eternal-build-staging`.
+Never give the service an account-wide edit credential.
+
+For this account, the single-Worker role could not look up a Workflow that
+did not exist. Account-wide metadata access permitted the lookup but
+creation still failed with Cloudflare code `10105`. The [one-time provisioning
+job](https://github.com/rsturla/eternal-os/actions/runs/49536922322) checked
+that the name was unused, created `eternal-build-staging-transactions` with
+class `StagingTransaction` and verified the owner. The temporary Workers
+Editor token was revoked and its GitHub secret and job were removed. Do
+not repeat this step for routine deployments.
+
+A failed trigger update can leave the uploaded Worker live. Disable both
+flags and deploy again to restore the alarm-only configuration.
 
 Dispatch `coordinator.yml` with `assignment=supervise`. The launcher submits
 twice and exits. The Workflow reads verification state on a bounded schedule for up to 65 minutes

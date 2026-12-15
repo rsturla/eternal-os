@@ -93,7 +93,20 @@ jobs:
           jq 'if env.ENABLE_WORKFLOWS == "true" then . else del(.workflows) end' wrangler.jsonc > "$deployment"
           [[ -z "$RECONCILE_PR" || "$RECONCILE_PR" =~ ^[1-9][0-9]{0,9}$ ]]
           jq -n '{ACCEPTANCE_SHA: env.ACCEPTANCE_SHA, STAGING_PROBE: env.STAGING_PROBE, DISPATCH_PROBE_SHA: env.PROBE_SHA, RECONCILE: (env.GITHUB_SHA + ":" + env.RECONCILE_PR)}' > "$config"
-          ./node_modules/.bin/wrangler deploy --config "$deployment" --no-autoconfig --name eternal-build-staging --secrets-file "$config"
+          wrangler=./node_modules/.bin/wrangler
+          if [[ "$ENABLE_WORKFLOWS" == true ]]; then
+            # Provisioning is separate. Roll out only the version built by this job.
+            output="$RUNNER_TEMP/coordinator-version.jsonl"
+            : > "$output"
+            WRANGLER_OUTPUT_FILE_PATH="$output" "$wrangler" versions upload \
+              --config "$deployment" --name eternal-build-staging --secrets-file "$config"
+            version=$(jq -ser '[.[] | select(.type == "version-upload" and .worker_name == "eternal-build-staging")] |
+              select(length == 1) | .[0].version_id' "$output")
+            [[ "$version" =~ ^[0-9a-f-]{36}$ ]]
+            "$wrangler" versions deploy "$version@100" --config "$deployment" --name eternal-build-staging --yes
+          else
+            "$wrangler" deploy --config "$deployment" --no-autoconfig --name eternal-build-staging --secrets-file "$config"
+          fi
 
   replay:
     needs: deploy
