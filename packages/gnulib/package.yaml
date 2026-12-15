@@ -1,0 +1,59 @@
+# Reference: https://github.com/wolfi-dev/os/blob/9ab52e8a8964b8331f6fdd38193d4547949a536c/gnulib.yaml
+schema: 2
+
+package:
+  name: gnulib
+  version: "20261214"
+  release: 1
+  summary: GNU portability modules and import tool
+  license: GPL-3.0-or-later AND LGPL-2.1-or-later
+  upstream: https://www.gnu.org/software/gnulib/
+
+sources:
+  # Upstream Git snapshot.
+  - name: gnulib
+    kind: git
+    digest: sha512:d15af9078bcd093e6727a91c5832b99b1bb546839f1ff712bb39aa2e59c024c201ba512c073011b49e52c1b7f9a053b038645854a429d0b260af43fe5916f7f3
+    locators:
+      - kind: git
+        url: https://git.savannah.gnu.org/git/gnulib.git
+        commit: 97f07f576bd18ea9f0d84617f184146d0fc3e835
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: gnulib
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [bash, coreutils]
+  pipeline:
+    - runs: |
+        install -d "$STAGE/usr/share/gnulib" "$STAGE/usr/bin"
+        cp -a gnulib/. "$STAGE/usr/share/gnulib/"
+        ln -s ../share/gnulib/gnulib-tool "$STAGE/usr/bin/gnulib-tool"
+    - uses: license/copy
+      with:
+        files: [gnulib/COPYING]
+        outputs: [gnulib]
+
+outputs:
+  - name: gnulib
+    arch: noarch
+    files:
+      include: [/usr/bin/gnulib-tool, /usr/share/gnulib/**, /usr/share/licenses/gnulib/**]
+      license: [/usr/share/licenses/gnulib/**]
+    dependencies:
+      run: [bash, coreutils, python3, sed, grep]
+    tests:
+      - name: modules
+        script: |
+          gnulib-tool --extract-filelist getopt-posix | grep -Fx lib/getopt.c
+      - name: import
+        packages: [autoconf, automake, m4, perl]
+        script: |
+          printf 'AC_INIT([sample], [1])\nAC_CONFIG_AUX_DIR([build-aux])\n' > configure.ac
+          gnulib-tool --import --source-base=lib --m4-base=m4 getopt-gnu
+          test -s lib/getopt.c
+          test -s m4/gnulib-comp.m4
+          grep -q getopt-gnu m4/gnulib-cache.m4
