@@ -66,6 +66,9 @@ outputs:
           };
           EOF
           cxpm /tmp/test.xpm
+      - name: viewer-installed
+        packages: [bash-binsh]
+        script: |
           test -x /usr/bin/sxpm
 
   - name: libxpm-libs
@@ -88,7 +91,7 @@ outputs:
       run:
         - libxpm-libs = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
+      - name: decode-pixels
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.xpm <<'EOF'
@@ -103,7 +106,6 @@ outputs:
           cat > /tmp/test.c <<'EOF'
           #include <X11/xpm.h>
           int main(void) {
-              if (XpmLibraryVersion() != XpmIncludeVersion) return 1;
               XpmImage image = {0};
               if (XpmReadFileToXpmImage("/tmp/test.xpm", &image, NULL) != XpmSuccess)
                   return 2;
@@ -115,6 +117,30 @@ outputs:
           EOF
           gcc /tmp/test.c $(pkg-config --cflags --libs xpm) -o /tmp/test
           /tmp/test
+      - name: header-version
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <X11/xpm.h>
+          int main(void) {
+              return XpmLibraryVersion() != XpmIncludeVersion;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs xpm) -o probe
+          ./probe
+      - name: reject-undefined-pixel-symbol
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <X11/xpm.h>
+          int main(void) {
+              char *data[] = {"1 1 1 1", "a c red", "b", NULL};
+              XpmImage image = {0};
+              return XpmCreateXpmImageFromData(data, &image, NULL) != XpmFileInvalid;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs xpm) -o probe
+          ./probe
 
   - name: libxpm-doc
     summary: X Pixmap library documentation
