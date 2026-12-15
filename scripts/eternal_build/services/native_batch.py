@@ -13,7 +13,7 @@ import time
 from eternal_build.adapters.events import event, operation
 from eternal_build.adapters.storage import read_json, unique_fields, write
 from eternal_build.domain import identity
-from eternal_build.domain.requests import NativeBatch, Rebuild
+from eternal_build.domain.requests import NativeBatch, NativeRequest, Rebuild
 from eternal_build.planner.handoff import encode
 from eternal_build.services import artifacts, native_inputs
 
@@ -30,7 +30,7 @@ class Batch:
         identity.verify_assignment(self.assignment, self.expected, now=int(time.time()))
 
 
-def read_batch(args: NativeBatch) -> Batch:
+def read_batch(args: NativeRequest) -> Batch:
     raw = args.batch.read_bytes()
     if hashlib.sha256(raw).hexdigest() != args.expected:
         raise ValueError('unexpected native batch digest')
@@ -59,6 +59,20 @@ def read_batch(args: NativeBatch) -> Batch:
     return Batch(assignment, data['assignment'], wave['checkpoint'], data['arch'], sources)
 
 
+def checked_source(batch: Batch, name: str, bundle: Path, state: dict) -> dict:
+    if name not in batch.sources:
+        raise ValueError('unassigned source')
+    manifest = bundle / 'manifest.json'
+    artifacts.verify_file(manifest, batch.sources[name])
+    data = read_json(manifest)
+    if (data.get('package') != name or data.get('repository_id') != batch.checkpoint
+            or data.get('build_release') != str(state['build_release'] + state['wave'])
+            or data.get('recipe_hash') != state['catalog'][name]['hash']
+            or data.get('view') != state['interfaces'] or batch.arch not in data.get('targets', {})):
+        raise ValueError(f'wrong source or checkpoint for {name}')
+    return data
+
+
 def run(args: NativeBatch) -> None:
     batch = read_batch(args)
     arch = batch.arch
@@ -68,14 +82,7 @@ def run(args: NativeBatch) -> None:
         batch.check_lease()
         directory = args.inputs / name
         bundle = directory / 'bundle'
-        manifest = bundle / 'manifest.json'
-        artifacts.verify_file(manifest, source)
-        data = read_json(manifest)
-        if (data.get('package') != name or data.get('repository_id') != batch.checkpoint
-                or data.get('build_release') != str(state['build_release'] + state['wave'])
-                or data.get('recipe_hash') != state['catalog'][name]['hash']
-                or data.get('view') != state['interfaces'] or arch not in data.get('targets', {})):
-            raise ValueError(f'wrong source or checkpoint for {name}')
+        data = checked_source(batch, name, bundle, state)
         archive = None if args.payload_store else directory / 'inputs'
         if args.payload_store:
             keys = native_inputs.locked(bundle / 'inputs' / f'{arch}.json', data['targets'][arch]['inputs'])

@@ -578,6 +578,10 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         receipt = json.loads((output / 'target.json').read_bytes())
         self.assertEqual(receipt['source'], source)
         self.assertEqual(receipt['manifest'], worker.artifacts.digest(output / 'source-manifest.json'))
+        command(project, 'scripts/eternal-build', 'worker', 'verify-native', '--package', 'wave-b',
+                '--batch', batch, '--expected', worker.artifacts.digest(batch), '--assignment', wire,
+                '--inputs', prepared.parent, '--state', checkpoint,
+                '--output', project / '.work/offline-output', '--rpmx', self.rpmx)
         rpm, = output.glob('*.rpm')
         self.assertTrue(rpm.is_file())
         record = json.loads((output / 'source-manifest.json').read_text())
