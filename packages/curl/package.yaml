@@ -14,21 +14,26 @@ package:
     vendor: haxx
     product: curl
 sources:
-- name: curl-8.23.0.tar.xz
-  kind: archive
-  digest: sha512:69cf0feafdc79fbad007cf2fc977b777ce6ccb05d01afd17b5a42f8bedbfcc342fc3a48193faa7f3eafe6800cd7d07948916e8733db1b9de60287ed06219b840
+# Upstream tag curl-8_23_0
+- name: curl-8.23.0
+  kind: git
+  digest: sha512:39b14d02036aba862ccdb52b26e395c06138bf9bf52fcee93dac2c324a06cb20c0ee8ac3678355a6f2f5ca1db1e154340e0c4ed4c017b714b8af7a2c33083d01
   locators:
-  - kind: https
-    url: https://curl.se/download/curl-8.23.0.tar.xz
-  - kind: https
-    url: https://github.com/curl/curl/releases/download/curl-8_23_0/curl-8.23.0.tar.xz
+  - kind: git
+    url: https://github.com/curl/curl.git
+    commit: 3163ec065643ba20709f190111f42c3e1fe95273
   extract:
-    format: tar.xz
+    format: tar.gz
     strip-components: 1
 build:
   root:
     profile: ../../profiles/native.profile.yaml
   packages:
+  - autoconf
+  - automake
+  - libtool
+  - perl
+  - sed
   - gcc
   - make
   - bash
@@ -42,6 +47,9 @@ build:
   - libidn2-devel
   - libnghttp2-devel
   pipeline:
+  - runs: |
+      sed -i '/^#define LIBCURL_VERSION /s/-DEV//' include/curl/curlver.h
+      autoreconf -fi
   - uses: autotools/configure
     with:
       args:
