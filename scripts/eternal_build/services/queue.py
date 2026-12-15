@@ -36,7 +36,8 @@ def evidence(attempt, state):
             raise ValueError('empty selection must come from the dispatched start run')
         return {'candidate': None}
     if len(state['unpublished']) >= int(os.environ.get('MAX_UNPUBLISHED', '2')):
-        raise ValueError('publication lag budget exhausted')
+        attempt['blocked'] = 'publication lag budget exhausted'
+        raise ValueError(attempt['blocked'])
     items = github.api(f"actions/runs/{run['id']}/artifacts?name=release-candidate")['artifacts']
     if len(items) != 1 or items[0]['expired']:
         raise ValueError('missing accepted candidate')
@@ -85,12 +86,18 @@ def prepare(state, pull):
         tree = git('merge-tree', '--write-tree', base, head)
         if tree != git('rev-parse', source + '^{tree}'):
             raise ValueError('unexpected test merge tree')
+        # Dispatch executes the workflow at the new ref. Only prepare data
+        # changes automatically, including both sides of any rename.
+        if git('diff', '--no-renames', '--name-only', '-z', base, tree, '--',
+               ':(exclude)packages/**', ':(exclude)docs/**/*.md', ':(exclude)README.md'):
+            raise ValueError('automatic preparation only supports packages and documentation')
         target = 'refs/heads/' + ref
         if git('ls-remote', 'origin', target).split() != [source, target]:
             git('push', f'--force-with-lease={target}:', 'origin', f'{source}:{target}')
         attempt = dict(ref=ref, source=source, tree=tree, count=0, sent=0)
         state['attempts'][number] = attempt
-    elif attempt.get('run') and (result := evidence(attempt, state)):
+    attempt.pop('blocked', None)
+    if attempt.get('run') and (result := evidence(attempt, state)):
         jobs = github.api(f"actions/runs/{attempt['run']}/jobs")['jobs']
         if not any(job['name'] == 'Lint / Lint' and job['conclusion'] == 'success'
                    and job['head_sha'] == attempt['source'] and job['head_branch'] == ref for job in jobs):
@@ -100,8 +107,9 @@ def prepare(state, pull):
         return
     if time.time() - attempt['sent'] < 3600:
         return
-    if attempt['count'] >= 2:
-        raise ValueError('preparation retry limit reached')
+    if attempt['count'] >= 2 and os.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch':
+        attempt['blocked'] = 'preparation retry limit reached; rerun Prepare queue'
+        raise ValueError(attempt['blocked'])
     dispatched = github.api('actions/workflows/ci.yml/dispatches', {
         'ref': ref, 'inputs': {'phase': 'start', 'pr_number': number}})
     attempt.update(run=dispatched['workflow_run_id'], sent=int(time.time()), count=attempt['count'] + 1)
