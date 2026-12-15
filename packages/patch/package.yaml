@@ -53,13 +53,34 @@ outputs:
       license:
         - /usr/share/licenses/patch/COPYING
     tests:
-      - name: installed
+      - name: apply-and-reverse
+        packages: [bash-binsh, coreutils, diffutils]
+        script: |
+          printf 'alpha\nbeta\n' > original
+          cp original working
+          cat > change.patch <<'EOF'
+          --- working
+          +++ working
+          @@ -1,2 +1,2 @@
+           alpha
+          -beta
+          +gamma
+          EOF
+          patch --batch --dry-run -p0 < change.patch
+          cmp original working
+          patch --batch -p0 < change.patch
+          [[ $(cat working) == $'alpha\ngamma' ]]
+          patch --batch -R -p0 < change.patch
+          cmp original working
+      - name: rejected-hunk
         packages: [bash-binsh, coreutils]
         script: |
-          printf 'old\n' > file
-          printf '%s\n' '--- file' '+++ file' '@@ -1 +1 @@' '-old' '+new' > change.diff
-          patch file < change.diff
-          test "$(cat file)" = new
+          printf unrelated > working
+          printf '%s\n' '--- working' '+++ working' '@@ -1 +1 @@' '-beta' '+gamma' > change.patch
+          status=0
+          patch --batch --forward -p0 < change.patch || status=$?
+          [[ $status == 1 && -s working.rej ]]
+          [[ $(cat working) == unrelated ]]
 
   - name: patch-doc
     summary: GNU patch documentation
