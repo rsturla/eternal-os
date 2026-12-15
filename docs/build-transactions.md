@@ -74,7 +74,10 @@ Solid arrows show the **live staging observer**. Dashed arrows show the
 A `replan` report identifies a changed base. It does not start a build.
 The [full R2 replay](#shadow-a-candidate-in-private-storage) runs separately on a
 trusted machine. An optional [hosted smoke test](../services/coordinator/README.md#one-time-hosted-read)
-reads one manifest through the Worker. Neither can approve a merge or publish a release.
+reads one manifest through the Worker. The separate
+[hosted acceptance test](../services/coordinator/README.md#hosted-native-acceptance)
+uses three isolated jobs to compare a restored ABI batch with the original
+receipt. These tests cannot approve a merge or publish a release.
 
 ```mermaid
 flowchart TD

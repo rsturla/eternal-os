@@ -1,7 +1,7 @@
 // Hosted smoke test only. The caller cannot provide a plan, checkpoint or evidence.
 import fixture from "../../../../tests/fixtures/wave.json";
 import { sha256Hex } from "../sha256";
-import { AssignmentConflict } from "./attempts";
+import { AssignmentConflict, RetryExhausted } from "./attempts";
 import type { Bindings } from "../env";
 import { dispatchFixture, DispatchPreflightError } from "../github/dispatch";
 import { Journal } from "./journal";
@@ -18,12 +18,18 @@ export async function prepareFixture(sql: SqlStorage) {
   const current = journal.start({ revision, checkpoint, wave });
   if (current.phase === "planning")
     await journal.plan(revision, current.version, text, plan);
-  return journal.dispatch(
-    revision,
-    2,
-    Math.floor(Date.now() / 1000) + 900,
-    reservation,
-  );
+  if (current.phase === "blocked") return null;
+  try {
+    return await journal.dispatch(
+      revision,
+      2,
+      Math.floor(Date.now() / 1000) + 900,
+      reservation,
+    );
+  } catch (error) {
+    if (error instanceof RetryExhausted) return null;
+    throw error;
+  }
 }
 
 export function claimFixture(sql: SqlStorage, assignment: string, run: string) {
@@ -40,7 +46,9 @@ export function claimFixture(sql: SqlStorage, assignment: string, run: string) {
 // Insert before sending. If the POST succeeds but its response is lost, only
 // the authenticated runner can fill the missing run ID until this lease expires.
 export async function launchFixture(sql: SqlStorage, env: Bindings) {
-  const { assignment, run } = await prepareFixture(sql);
+  const attempt = await prepareFixture(sql);
+  if (!attempt) return null;
+  const { assignment, run } = attempt;
   if (run) return { assignment, run };
   const inserted = sql
     .exec(

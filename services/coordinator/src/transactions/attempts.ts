@@ -4,6 +4,12 @@ import type { Entry } from "./journal";
 
 export class AssignmentConflict extends Error {}
 
+export class RetryExhausted extends AssignmentConflict {
+  constructor(readonly assignment: string) {
+    super("Retry budget exhausted");
+  }
+}
+
 const hex = z.string().regex(/^[0-9a-f]{64}$/);
 const runId = z.string().regex(/^[1-9][0-9]{0,19}$/);
 const attempt = z.strictObject({
@@ -78,8 +84,9 @@ export class Attempts {
       if (previous.expires > now) return previous;
     }
     const sequence = (previous?.sequence ?? 0) + 1;
-    if (sequence > 3 || prepared.expires <= now)
-      throw new Error("Lease or retry budget exhausted");
+    if (previous && sequence > 3) throw new RetryExhausted(previous.assignment);
+    if (prepared.expires <= now)
+      throw new Error("Lease expired before dispatch");
     const row = attempt.parse({
       ...prepared,
       sequence,
@@ -98,6 +105,17 @@ export class Attempts {
       row.expires,
     );
     return row;
+  }
+
+  // Only a previously committed result can be acknowledged after lease expiry.
+  matches(cursor: Entry, proof: { assignment: string; run: string }): boolean {
+    const row = this.latest(cursor);
+    return (
+      !!row &&
+      row.run !== null &&
+      row.assignment === proof.assignment &&
+      row.run === proof.run
+    );
   }
 
   bind(

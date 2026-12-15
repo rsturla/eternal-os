@@ -25,14 +25,18 @@ export async function dispatchProbe(
     const review = await ledger.fixtureReview();
     return Response.json(review, { status: review ? 200 : 404 });
   }
+  const blocked = () => Response.json({ state: "blocked" }, { status: 409 });
   if (dispatch === "launch") {
     const result = await ledger.launchFixture();
+    if (!result) return blocked();
     if (result.preflight)
       return Response.json({ preflight: result.preflight }, { status: 503 });
     return Response.json(result, { status: result.run ? 200 : 202 });
   }
-  if (dispatch === "prepare")
-    return Response.json({ assignment: await ledger.prepareFixture() });
+  if (dispatch === "prepare") {
+    const assignment = await ledger.prepareFixture();
+    return assignment ? Response.json({ assignment }) : blocked();
+  }
   const claimed = await ledger.claimFixture(dispatch, run);
   return Response.json({ claimed, run }, { status: claimed ? 200 : 409 });
 }

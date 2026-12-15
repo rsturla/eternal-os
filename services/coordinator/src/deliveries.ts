@@ -49,12 +49,12 @@ export class Deliveries extends DurableObject<Bindings> {
   }
 
   async prepareFixture() {
-    return (await prepareFixture(this.ctx.storage.sql)).assignment;
+    return (await prepareFixture(this.ctx.storage.sql))?.assignment ?? null;
   }
 
   async launchFixture() {
     const result = await launchFixture(this.ctx.storage.sql, this.env);
-    if (result.run && this.env.DISPATCH_PROBE_SHA)
+    if (result?.run && this.env.DISPATCH_PROBE_SHA)
       await scheduleReview(
         this.ctx.storage,
         result.assignment,

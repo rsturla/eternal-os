@@ -7,7 +7,11 @@ vi.mock(import("../src/github/dispatch"), async (original) => ({
   dispatchFixture: vi.fn(),
 }));
 import { env } from "cloudflare:workers";
-import { abortAllDurableObjects, reset } from "cloudflare:test";
+import {
+  abortAllDurableObjects,
+  reset,
+  runInDurableObject,
+} from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
 import { dispatchProbe } from "../src/dispatch-probe";
 import { verifyRunner } from "../src/github/oidc";
@@ -100,4 +104,27 @@ it("retries a failed preflight with the original reservation and assignment", as
   await abortAllDurableObjects();
   expect((await send("launch")).status).toBe(200);
   expect(dispatch.mock.calls[0]?.[1]).toBe(dispatch.mock.calls[1]?.[1]);
+});
+
+it("keeps an exhausted fixture blocked after eviction without another dispatch", async () => {
+  vi.mocked(verifyRunner).mockResolvedValue("11");
+  for (let sequence = 1; sequence <= 3; sequence++) {
+    expect((await send("prepare")).status).toBe(200);
+    await runInDurableObject(
+      env.DELIVERIES.getByName("dispatch-fixture:" + sha),
+      (_, ctx) => {
+        ctx.storage.sql.exec(
+          "UPDATE attempts SET expires=1 WHERE sequence=?",
+          sequence,
+        );
+      },
+    );
+  }
+  const exhausted = await send("launch");
+  expect(exhausted.status).toBe(409);
+  expect(await exhausted.json()).toEqual({ state: "blocked" });
+  await abortAllDurableObjects();
+  expect((await send("prepare")).status).toBe(409);
+  expect((await send("launch")).status).toBe(409);
+  expect(dispatchFixture).not.toHaveBeenCalled();
 });
