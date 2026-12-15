@@ -58,11 +58,18 @@ outputs:
     license:
     - /usr/share/licenses/jsoncpp/**
   tests:
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libjsoncpp.so.[0-9]*"]
   - name: load
-    packages:
-    - python3
+    packages: [bash-binsh, python3]
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libjsoncpp.so.27")'
+      python3 -I - <<'PY'
+      import ctypes
+      ctypes.CDLL("libjsoncpp.so.27")
+      PY
 - name: jsoncpp-devel
   files:
     include:
@@ -74,18 +81,30 @@ outputs:
     run:
     - jsoncpp = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-    - gcc-c++
-    - glibc-devel
-    - pkgconf
+  - name: object-assignment
+    packages: [bash-binsh, glibc-devel, gcc-c++, pkgconf]
+    files: tests
     script: |
-      cat > /tmp/test.cc <<'EOF'
-      #include <json/json.h>
-      int main(void) { Json::Value v; v["answer"] = 42; return v["answer"].asInt() != 42; }
-      EOF
-      g++ /tmp/test.cc $(pkg-config --cflags --libs jsoncpp) -o /tmp/test
-      /tmp/test
+      g++ -std=c++17 -Wall -Wextra "$TEST_FILES/behavior.cc" $(pkg-config --cflags --libs jsoncpp) -o probe
+      ./probe object-assignment
+  - name: parse-fields
+    packages: [bash-binsh, glibc-devel, gcc-c++, pkgconf]
+    files: tests
+    script: |
+      g++ -std=c++17 -Wall -Wextra "$TEST_FILES/behavior.cc" $(pkg-config --cflags --libs jsoncpp) -o probe
+      ./probe parse-fields
+  - name: round-trip
+    packages: [bash-binsh, glibc-devel, gcc-c++, pkgconf]
+    files: tests
+    script: |
+      g++ -std=c++17 -Wall -Wextra "$TEST_FILES/behavior.cc" $(pkg-config --cflags --libs jsoncpp) -o probe
+      ./probe round-trip
+  - name: invalid-json
+    packages: [bash-binsh, glibc-devel, gcc-c++, pkgconf]
+    files: tests
+    script: |
+      g++ -std=c++17 -Wall -Wextra "$TEST_FILES/behavior.cc" $(pkg-config --cflags --libs jsoncpp) -o probe
+      ./probe invalid-json
 tests:
 - name: hardening
   pipeline:
