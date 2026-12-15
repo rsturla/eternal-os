@@ -29,8 +29,8 @@ build:
   pipeline:
     - runs: |
         cmake -S build/cmake -B out -DCMAKE_INSTALL_PREFIX="$PREFIX" \
-          -DCMAKE_INSTALL_LIBDIR=lib64 -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=ON
-        cmake --build out --parallel
+          -DCMAKE_INSTALL_LIBDIR="$(basename "$LIBDIR")" -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=ON
+        cmake --build out --parallel "$JOBS"
         DESTDIR="$STAGE" cmake --install out
     - uses: license/copy
       with:
@@ -59,6 +59,11 @@ outputs:
     files:
       include: [/usr/lib*/lib*.so.*, /usr/share/licenses/lz4-libs/**]
       license: [/usr/share/licenses/lz4-libs/**]
+    tests:
+      - name: soname
+        packages: [patchelf]
+        script: |
+          test "$(patchelf --print-soname /usr/lib64/liblz4.so.1)" = liblz4.so.1
 
   - name: lz4-devel
     files:
@@ -85,6 +90,16 @@ outputs:
     dependencies:
       run:
         - lz4-devel = ${package.version}-${package.release}
+    tests:
+      - name: static-link
+        packages: [gcc]
+        script: |
+          cat > static.c <<'EOF'
+          #include <lz4.h>
+          int main(void) { return LZ4_versionNumber() != LZ4_VERSION_NUMBER; }
+          EOF
+          gcc static.c /usr/lib64/liblz4.a -o static-test
+          ./static-test
 
   - name: lz4-doc
     files:

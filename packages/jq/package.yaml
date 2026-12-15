@@ -34,7 +34,7 @@ build:
         autoreconf -fi
     - uses: autotools/configure
       with:
-        args: [--disable-static]
+        args: [--enable-static]
     - uses: make/build
     - uses: make/install
     - runs: |
@@ -42,7 +42,7 @@ build:
     - uses: license/copy
       with:
         files: [COPYING]
-        outputs: [jq, jq-libs, jq-devel, jq-doc]
+        outputs: [jq, jq-libs, jq-devel, jq-static, jq-doc]
     - uses: strip
   tests:
     - name: upstream
@@ -67,6 +67,12 @@ outputs:
     files:
       include: [/usr/lib*/lib*.so.*, /usr/share/licenses/jq-libs/**]
       license: [/usr/share/licenses/jq-libs/**]
+    tests:
+      - name: soname
+        packages: [patchelf, grep]
+        script: |
+          test "$(patchelf --print-soname /usr/lib64/libjq.so.1)" = libjq.so.1
+          patchelf --print-needed /usr/lib64/libjq.so.1 | grep -Fx libonig.so.5
 
   - name: jq-devel
     files:
@@ -90,6 +96,25 @@ outputs:
           EOF
           gcc test.c $(pkg-config --cflags --libs libjq) -o test
           ./test
+
+  - name: jq-static
+    files:
+      include: ["@static", /usr/share/licenses/jq-static/**]
+      license: [/usr/share/licenses/jq-static/**]
+    dependencies:
+      run:
+        - jq-devel = ${package.version}-${package.release}
+        - oniguruma-devel
+    tests:
+      - name: static-link
+        packages: [gcc]
+        script: |
+          cat > static.c <<'EOF'
+          #include <jq.h>
+          int main(void) { return !jq_init(); }
+          EOF
+          gcc static.c /usr/lib64/libjq.a -lonig -lm -o static-test
+          ./static-test
 
   - name: jq-doc
     files:

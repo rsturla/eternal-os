@@ -62,6 +62,8 @@ outputs:
           mkdir src dst
           printf 'old' > dst/data
           printf 'new' > src/data
+          test "$(rsync -rcn --out-format='%n' src/ dst/)" = data
+          test "$(cat dst/data)" = old
           rsync -rcz --checksum-choice=xxh128 --compress-choice=lz4 src/ dst/
           test "$(cat dst/data)" = new
           # Convert the letter Ł from UTF-8 to ISO-8859-2.
