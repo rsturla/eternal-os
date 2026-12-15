@@ -18,14 +18,16 @@ package:
     product: python
 
 sources:
-  - name: Python-3.11.18.tar.xz
-    kind: archive
-    digest: "sha512:af4a2ddc18de03bf4f25db7934db1534ac580a29a7475ebd82e1cdc229db6781f71ebe0f7288416b9e3b34c0544e82e7534caa4887e49e84b8e75da05dd5ff49"
+  # Upstream tag v3.11.18
+  - name: Python-3.11.18
+    kind: git
+    digest: sha512:11ace1a112ac3e9528f24a07255682a55acfc4f9ae2ef93d59122aaeb08b548caa3fc8732c7aff28e5b3f301a9c2eb8dc30f98bf1941d7597493a7c0411358da
     locators:
-      - kind: https
-        url: https://www.python.org/ftp/python/3.11.18/Python-3.11.18.tar.xz
+      - kind: git
+        url: https://github.com/python/cpython.git
+        commit: 26badd80b6dc7786cd8fb63c3608a31f04754219
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
