@@ -195,6 +195,60 @@ class SelectionTests(unittest.TestCase):
 
 
 class DirectionalCompatibility(unittest.TestCase):
+    def test_symbol_loss_rebuilds_library_then_its_runtime_consumer(self):
+        from eternal_build.adapters.repository import elf_report
+        from eternal_build.evidence.elf import parse
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / 'api.map'
+            script.write_text('API_1 { global: *; };')
+
+            def library(name, major, symbol, dependency=None):
+                file = f'lib{name}.so.{major}'
+                flags = ['-shared', '-fPIC', f'-Wl,-soname,{file}', f'-Wl,--version-script={script}']
+                code = f'int {symbol}(void) {{ return 1; }}'
+                if dependency:
+                    code = f'extern int {dependency}(void); int {symbol}(void) {{ return {dependency}(); }}'
+                    flags.extend(['-L', root, '-l:libx.so.1'])
+                subprocess.run(['cc', '-x', 'c', '-o', root / file, '-', *flags],
+                               check=True, input=code, text=True)
+                path = '/usr/lib64/' + file
+                record = rpm(name, path, symbol, library_interface(root / file))
+                record['objects'] = {path: parse(elf_report(root / file))}
+                record['provides'].append(file)
+                return surfaces([record])
+
+            old_x = library('x', 1, 'foo')
+            old_y = library('y', 1, 'run', 'foo')
+            new_x = library('x', 1, 'bar')
+            new_y = library('y', 2, 'run', 'bar')
+
+        state = helpers.fixture()
+        arch = 'x86_64'
+        state['arches'] = [arch]
+        state['surfaces'] = {'old-x': old_x, 'new-x': new_x, 'old-y': old_y, 'new-y': new_y}
+        for name, provider in [('y', 'x'), ('z', 'y')]:
+            state['catalog'][name]['targets'][arch].update(requires=[], build_requires=[])
+            state['baseline'][arch].append(dict(source=name, name=name, provides=[f'lib{name}.so.1'],
+                                                 requires=[f'lib{provider}.so.1']))
+            state['baseline_interfaces'][name] = {arch: 'old-' + name}
+            state['published'].setdefault('locked', {})[name] = {arch: {}}
+        helpers.built(state, 'x', 'new-x')
+        state['builds']['x']['targets'][arch]['rpms'] = [dict(source='x', name='x', provides=['libx.so.1'])]
+        reasons = TX.next_packages(state)
+        self.assertEqual(set(reasons), {'y'})
+        self.assertIn('foo@API_1', reasons['y'][0])
+        # RPM dependency filtering can leave only DT_NEEDED as a witness.
+        state['baseline'][arch][0]['requires'] = []
+        state['builds']['x']['targets'][arch]['rpms'][0]['provides'] = []
+        self.assertEqual(TX.next_packages(state), reasons)
+        helpers.built(state, 'y', 'new-y', state['interfaces'])
+        state['builds']['y']['targets'][arch].update(locked={}, requires=['libx.so.1'])
+        self.assertEqual(set(TX.next_packages(state)), {'z'})
+        helpers.built(state, 'z', 'new-z', state['interfaces'])
+        self.assertEqual(TX.next_packages(state), {})
+
     def test_versioned_symbol_removal_selects_its_user_only(self):
         from eternal_build.adapters.repository import elf_report
         from eternal_build.evidence.elf import parse
@@ -244,6 +298,10 @@ class DirectionalCompatibility(unittest.TestCase):
                 self.assertIn(name + '@API_1', user['imports'])
                 self.assertFalse(changes(added, {name: user}))
                 self.assertEqual(bool(changes(removed, {name: user})), name == 'foo')
+            reason, = changes(removed, {'app:/usr/bin/foo': users['foo']})
+            self.assertIn('app:/usr/bin/foo', reason)
+            self.assertIn('foo@API_1', reason)
+            self.assertIn('libx.so.1', reason)
             self.assertTrue(changes(removed, None))
             self.assertTrue(changes(removed, {'bar': dict(users['bar'], dynamic=True)}))
             self.assertTrue(changes(removed, {'bar': dict(users['bar'], needed=[])}))
@@ -266,6 +324,10 @@ class DirectionalCompatibility(unittest.TestCase):
             state['surfaces']['user']['app']['objects']['/usr/bin/app'] = users['bar']
             verify_linkage(state)
             state['surfaces']['new'] = {}
+            with self.assertRaisesRegex(ValueError, 'removed library'):
+                verify_linkage(state)
+            # Only the consumer's intermediate view ever offered this DSO.
+            state['builds'] = {'consumer': {'view': {'x': state['baseline_interfaces'].pop('x')}}}
             with self.assertRaisesRegex(ValueError, 'removed library'):
                 verify_linkage(state)
 

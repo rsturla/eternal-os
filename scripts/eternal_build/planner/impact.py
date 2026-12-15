@@ -7,8 +7,8 @@ import json
 import re
 
 from eternal_build.domain.elf import Object
-from eternal_build.planner.index import intermediate_offers
-from eternal_build.evidence.elf import affected, parse
+from eternal_build.planner.index import intermediate_views, sonames
+from eternal_build.evidence.elf import binding_change, parse
 from eternal_build.evidence.fingerprints import DOCUMENTATION, fingerprint
 from eternal_build.domain.model import Candidate, Surface, Transaction, replaced_sources
 
@@ -31,15 +31,17 @@ def dynamic_interface(report: str) -> str | None:
     return digest([obj['target'], obj['soname'], obj['needed'], obj['exports']])
 
 
-def incompatible(old: Surface, new: Surface, consumers: dict[str, Object] | None) -> bool:
+def abi_change(old: Surface, new: Surface, consumers: dict[str, Object] | None) -> str | None:
     if old['abi'] == new['abi']:
-        return False
+        return None
     if not old.get('layout') or old.get('layout') != new.get('layout'):
-        return True
-    for path, obj in old['objects'].items():
-        if shared_library(path) and affected(obj, new['objects'][path], consumers):
-            return True
-    return False
+        return 'library layout changed or unavailable'
+    for path, obj in sorted(old['objects'].items()):
+        if shared_library(path):
+            reason = binding_change(obj, new['objects'][path], consumers)
+            if reason:
+                return f'{path} ({reason})'
+    return None
 
 
 def surfaces(records: Iterable[Candidate], all_files: bool = False) -> dict[str, Surface]:
@@ -126,11 +128,13 @@ def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
                     constraints: set[Clause] | None = None) -> set[str]:
     """Classify changes for this consumer. A source can ship several unrelated RPMs."""
     changes = set()
+    needed = {library for obj in (consumers or {}).values() for library in obj['needed']}
     for name in before.keys() | after.keys() | locked:
         old, new = before.get(name), after.get(name)
         provides = {value for item in (old, new) if item for value in item['provides']}
         explicit = any(value.startswith('rpmx(') for value in provides)
-        if name not in locked and not runtime.intersection(provides) and not explicit:
+        linked = old is not None and not needed.isdisjoint(sonames([old]))
+        if name not in locked and not runtime.intersection(provides) and not explicit and not linked:
             continue
         # A new alternative cannot break an existing runtime requirement.
         # Direct build requirements follow the resolver's stream choice.
@@ -141,8 +145,8 @@ def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
             continue
         if contract_changed(old, new, constraints):
             changes.add(f'RPM contract ({name})')
-        if incompatible(old, new, consumers):
-            changes.add(f'shared library ABI ({name})')
+        if reason := abi_change(old, new, consumers):
+            changes.add(f'shared library ABI ({name}) {reason}')
         if explicit and old['full'] != new['full']:
             changes.add(f'explicit build input ({name})')
         if name in locked:
@@ -151,45 +155,60 @@ def affected_inputs(before: dict[str, Surface], after: dict[str, Surface],
     return changes
 
 
+def library_exports(records: Iterable[Surface], *, alternatives: bool = False) -> dict[str, set[str]]:
+    """Prior providers could supply any export. Every current alternative must supply it."""
+    result: dict[str, set[str]] = {}
+    for surface in records:
+        for path, obj in surface.get('objects', {}).items():
+            soname = obj['soname']
+            if not soname or not shared_library(path):
+                continue
+            if alternatives and soname in result:
+                result[soname].intersection_update(obj['exports'])
+            else:
+                result.setdefault(soname, set()).update(obj['exports'])
+    return result
+
+
 def verify_linkage(state: Transaction) -> None:
     """Check retained and rebuilt objects against the final system library set."""
     history = state.get('surfaces', {})
     for arch in state['arches']:
-        objects: dict[str, Object] = {}
-        previous: dict[str, set[str]] = {}
-        libraries: dict[str, set[str]] = {}
-        for package in state['catalog']:
-            baseline = state['baseline_interfaces'].get(package, {}).get(arch, '')
-            current = state['interfaces'].get(package, {}).get(arch, baseline)
-            for key, providers in ((baseline, previous), (current, libraries)):
-                for name, surface in history.get(key, {}).items():
-                    for path, obj in surface.get('objects', {}).items():
-                        if key == current:
-                            objects[f'{name}:{path}'] = obj
-                        if shared_library(path) and obj['soname']:
-                            # A previous provider might have supplied a symbol.
-                            # Every current alternative must still supply it.
-                            soname = obj['soname']
-                            if providers is libraries and soname in providers:
-                                providers[soname].intersection_update(obj['exports'])
-                            else:
-                                providers.setdefault(soname, set()).update(obj['exports'])
-        for path, obj in sorted(objects.items()):
-            for library in obj['needed']:
-                if library in previous and library not in libraries:
-                    raise ValueError(f'{arch} {path} still needs removed library {library}')
-                if library not in libraries:
-                    continue
-                missing = {name for name, owner in obj['required'].items()
-                           if owner == library and name not in libraries[library]}
-                # Unversioned symbols carry no explicit owner. Fail if the
-                # previous direct provider lost one and no direct provider remains.
-                lost = previous.get(library, set()).difference(libraries[library])
-                for name in lost.intersection(obj['imports']).difference(obj['weak']):
-                    if not any(name in libraries.get(dep, set()) for dep in obj['needed']):
-                        missing.add(name)
-                if missing:
-                    raise ValueError(f'{arch} {path} needs unavailable symbols from {library}: {sorted(missing)}')
+        baseline = {name: state['baseline_interfaces'].get(name, {}).get(arch, '') for name in state['catalog']}
+        current = {name: state['interfaces'].get(name, {}).get(arch, key) for name, key in baseline.items()}
+
+        def records(keys: Iterable[str]) -> Iterable[Surface]:
+            for key in keys:
+                yield from history.get(key, {}).values()
+
+        previous = library_exports(records(baseline.values()))
+        libraries = library_exports(records(current.values()), alternatives=True)
+        for package, key in sorted(current.items()):
+            objects = {f'{name}:{path}': obj for name, surface in history.get(key, {}).items()
+                       for path, obj in surface.get('objects', {}).items()}
+            if not objects:
+                continue
+            prior: dict[str, set[str]] = {}
+            if package in state.get('builds', {}):
+                prior = library_exports(surface for _, view in intermediate_views(state, package, arch)
+                                        for surface in (view or {}).values())
+            for path, obj in sorted(objects.items()):
+                for library in obj['needed']:
+                    if (library in previous or library in prior) and library not in libraries:
+                        raise ValueError(f'{arch} {path} still needs removed library {library}')
+                    if library not in libraries:
+                        continue
+                    missing = {name for name, owner in obj['required'].items()
+                               if owner == library and name not in libraries[library]}
+                    # Unversioned symbols carry no explicit owner. Fail if the
+                    # previous direct provider lost one and no direct provider remains.
+                    exports = previous.get(library, set()) | prior.get(library, set())
+                    lost = exports.difference(libraries[library])
+                    for name in lost.intersection(obj['imports']).difference(obj['weak']):
+                        if not any(name in libraries.get(dep, set()) for dep in obj['needed']):
+                            missing.add(name)
+                    if missing:
+                        raise ValueError(f'{arch} {path} needs unavailable symbols from {library}: {sorted(missing)}')
 
 
 def verify_capabilities(state: Transaction) -> None:
@@ -204,9 +223,10 @@ def verify_capabilities(state: Transaction) -> None:
         for package, build in state['builds'].items():
             if not build.get('view') or not any(rpm['requires'] for rpm in build['targets'][arch]['rpms']):
                 continue
-            for provider, offers in intermediate_offers(state, package, arch):
-                if offers is None:
+            for provider, records in intermediate_views(state, package, arch):
+                if records is None:
                     raise ValueError(f'{arch} {package} lacks intermediate evidence for {provider}')
+                offers = {value for item in records.values() for value in item['provides']}
                 for rpm in build['targets'][arch]['rpms']:
                     missing = offers.intersection(rpm['requires']) - available
                     if missing:

@@ -83,21 +83,29 @@ def losses(old: Object, new: Object) -> set[str] | None:
     return {key for key, signature in old['exports'].items() if new['exports'].get(key) != signature}
 
 
-def affected(old: Object, new: Object, consumers: dict[str, Object] | None) -> bool:
+def binding_change(old: Object, new: Object, consumers: dict[str, Object] | None) -> str | None:
+    """Return one deterministic witness. Prefer an observed symbol over uncertain lookup."""
     lost = losses(old, new)
-    if lost is None or (lost and not consumers):
-        return True
+    if lost is None:
+        return 'library identity or load dependencies changed'
     if not lost:
-        return False
-    assert consumers
+        return None
+    if not consumers:
+        return 'missing binding evidence'
     # Include weak references and possible indirect bindings. A copy relocation
     # may put a reference in the executable's defined symbol table.
     direct = False
-    for obj in consumers.values():
-        if obj['dynamic'] or lost.intersection(obj['imports']) or lost.intersection(obj['exports']):
-            return True
+    dynamic = None
+    for path, obj in sorted(consumers.items()):
+        matched = lost.intersection(obj['imports']) or lost.intersection(obj['exports'])
+        if matched:
+            return f'{path} references changed symbol {min(matched)}'
+        if obj['dynamic'] and dynamic is None:
+            dynamic = path
         direct |= old['soname'] in obj['needed'] and old['target'][:4] == obj['target'][:4]
-    return not direct
+    if dynamic:
+        return f'{dynamic} uses dynamic lookup'
+    return None if direct else 'ambiguous indirect binding'
 
 
 def verify_inventory(arch: str, records: list[Candidate]) -> None:
