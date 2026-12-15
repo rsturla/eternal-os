@@ -351,12 +351,15 @@ The deployment workflow omits the Workflows binding by default. Set
 to exercise this path. Local tests use the full Wrangler configuration.
 An enabled deployment must pass Wrangler's ownership check for
 `eternal-build-staging-transactions`. Keep edit access limited to the
-staging Worker. The deployment token also has **Workers Metadata Read-Only**
-on this account for Wrangler's lookup. This permission covers metadata for
-all Workers on the account. A failed lookup stops deployment.
+staging Worker. The first provisioning attempt with **Individual Workers Editor**
+failed the ownership lookup. Adding **Workers Metadata Read-Only** allowed
+the lookup and the Worker upload. Cloudflare then refused to create the
+Workflow with code `10105`. A failed trigger update can leave the uploaded
+Worker live. Disable both flags and deploy again to restore the alarm-only
+configuration. Keep the dispatch test disabled outside a supervised run.
 
-Dispatch `coordinator.yml` with `assignment=supervise`. The launcher submits twice and exits. The
-Workflow reads verification state on a bounded schedule for up to 65 minutes
+Dispatch `coordinator.yml` with `assignment=supervise`. The launcher submits
+twice and exits. The Workflow reads verification state on a bounded schedule for up to 65 minutes
 of sleep. The limit covers three 15-minute leases and the final verification
 window. A missing or mismatched record blocks the test. The workflow's
 `complete` status alone does not establish success.
