@@ -32,6 +32,7 @@ jobs:
           COMPLETED_WORKFLOW: ${{ github.event.workflow_run.name }}
           INTEGRATION_URL: ${{ vars.INTEGRATION_URL }}
           MAX_UNPUBLISHED: ${{ vars.MAX_UNPUBLISHED || '2' }}
+          STAGE_PUBLICATION: ${{ vars.STAGE_PUBLICATION }}
           INTEGRATION_PIN: ${{ vars.INTEGRATION_PIN }}
           ROLLING_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}/rolling
           PYTHONPATH: scripts

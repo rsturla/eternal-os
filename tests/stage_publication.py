@@ -1,4 +1,4 @@
-"""Exercise the real publisher on two disposable, self-contained R2 repositories."""
+"""Rehearse a confirmed update, interrupted uploads and pinned reads in private R2."""
 
 import json
 import os
@@ -7,71 +7,79 @@ import shutil
 import sys
 from unittest.mock import patch
 
-from eternal_build.services.publisher import publish
+from eternal_build.adapters import github, repository
+from eternal_build.services import publisher
+from eternal_build.services.integration import git
+from test_candidate_release import ARCHES, SHA, candidate_fixture
 from test_publish import build_fixtures, command
 
 
 def prepare():
     build_fixtures(Path.cwd() / 'rpmbuild')
-    for version in ('1', '2'):
-        root = Path(version)
-        packages = root / 'packages'
-        for arch in ('x86_64', 'aarch64'):
-            (packages / arch).mkdir(parents=True)
-            for name in ('publish-kept-1', f'publish-fixture-{version}'):
-                shutil.copy(f'rpmbuild/RPMS/noarch/{name}-1.noarch.rpm', packages / arch)
-        (packages / 'src').mkdir()
-        for name in ('publish-kept-1', f'publish-fixture-{version}'):
-            shutil.copy(f'rpmbuild/SRPMS/{name}-1.src.rpm', packages / 'src')
-        (packages / 'build-state.json').write_text(json.dumps({'commit': version, 'tree': version}))
-        command('scripts/publish-repo.sh', '--packages', packages, '--output', root)
+    packages = Path('seed/packages')
+    for arch in ARCHES:
+        (packages / arch).mkdir(parents=True)
+        for name in ('publish-kept', 'publish-fixture'):
+            shutil.copy(f'rpmbuild/RPMS/noarch/{name}-1-1.noarch.rpm', packages / arch)
+    (packages / 'src').mkdir()
+    for name in ('publish-kept', 'publish-fixture'):
+        shutil.copy(f'rpmbuild/SRPMS/{name}-1-1.src.rpm', packages / 'src')
+    (packages / 'build-state.json').write_text(json.dumps({'commit': '1', 'tree': '1'}))
+    command('scripts/publish-repo.sh', '--packages', packages, '--output', 'seed')
+    baseline = {arch: repository.baseline_packages(Path('seed/rolling') / arch) for arch in ARCHES}
+    candidate_fixture(Path('update'), Path('rpmbuild/RPMS/noarch/publish-fixture-2-1.noarch.rpm'),
+                      Path('rpmbuild/SRPMS/publish-fixture-2-1.src.rpm'), baseline, git('rev-parse', 'HEAD^{tree}'))
 
 
 def rehearse():
-    import boto3
-    from botocore.config import Config
     from botocore.exceptions import ReadTimeoutError
 
-    client = boto3.client('s3', region_name='auto', endpoint_url=os.environ['AWS_ENDPOINT_URL'],
-                          config=Config(retries={'mode': 'standard', 'total_max_attempts': 5}))
-    bucket = os.environ['R2_STAGING_BUCKET']
-    if bucket != 'eternal-build-staging':
-        raise ValueError('expected the private staging bucket')
+    client, bucket = publisher.staging_client()
     prefix = f"publication-tests/{os.environ['GITHUB_RUN_ID']}/{os.environ['GITHUB_RUN_ATTEMPT']}"
-
-    def promote(version, parent):
-        return publish(client, bucket, prefix, Path(version) / 'rolling', version, version, parent)
-
-    first = promote('1', None)
+    key = prefix + '/current.json'
+    first = publisher.publish(client, bucket, prefix, Path('seed/rolling'), '1', '1', None, accepted='seed')
+    pinned, _ = publisher.read_pointer(client, bucket, key)
+    artifact = github.api("actions/artifacts/" + os.environ['CANDIDATE_ID'])
+    item = dict(commit=git('rev-parse', 'HEAD'), tree=git('rev-parse', 'HEAD^{tree}'), parent='seed',
+                source=SHA, digest=artifact['digest'], id=artifact['id'], run=int(os.environ['GITHUB_RUN_ID']),
+                state=repository.digest(Path('update/candidate/state.json')))
+    state = dict(commit=item['commit'], unpublished=[item])
     put = client.put_object
     interruptions = ['manifest.json', 'current.json']
 
     def interrupt(**request):
         response = put(**request)
         if interruptions and request['Key'].endswith('/' + interruptions[0]):
-            key = interruptions.pop(0)
-            if key == 'manifest.json':
-                pointer = client.get_object(Bucket=bucket, Key=f'{prefix}/current.json')
-                if json.loads(pointer['Body'].read())['generation'] != first:
-                    raise ValueError('partial generation became visible')
-            print('Simulating lost response for', key)
+            lost = interruptions.pop(0)
+            if lost == 'manifest.json' and publisher.read_pointer(client, bucket, key)[0] != pinned:
+                raise ValueError('partial generation became visible')
+            print('Simulating lost response for', lost)
             raise ReadTimeoutError(endpoint_url='staging')
         return response
 
     with patch.object(client, 'put_object', side_effect=interrupt):
-        second = promote('2', first)
-    if interruptions or second == first:
+        publisher.drain(client, bucket, prefix, state, 'https://unreachable.invalid')
+    second, _ = publisher.read_pointer(client, bucket, key)
+    if interruptions or second['parent'] != first or second['accepted'] != item['digest']:
         raise ValueError('interrupted publication did not recover')
+    publisher.drain(client, bucket, prefix, state, 'https://unreachable.invalid')
+    if publisher.read_pointer(client, bucket, key)[0] != second:
+        raise ValueError('duplicate delivery advanced publication')
     try:
-        promote('1', None)
+        publisher.publish(client, bucket, prefix, Path('seed/rolling'), '1', '1', None, accepted='seed')
     except ValueError as error:
         if str(error) != 'publication parent changed':
             raise
     else:
         raise ValueError('stale publisher replaced a newer generation')
-    for generation in (first, second):
-        key = f'{prefix}/generations/{generation}/rolling/build-state.json'
-        print('Readable generation:', client.get_object(Bucket=bucket, Key=key)['Body'].read())
+    for version, pointer in [('1', pinned), ('2', second)]:
+        root = Path('reader') / version
+        publisher.restore(client, bucket, prefix, pointer, root)
+        for arch in (*ARCHES, 'SRPMS'):
+            records = publisher.inventory(root / 'rolling' / arch)
+            if {(r[0], r[3]) for r in records} != {('publish-kept', '1'), ('publish-fixture', version)}:
+                raise ValueError('mixed repository versions')
+        print('Verified pinned generation', version)
 
 
 if __name__ == '__main__':

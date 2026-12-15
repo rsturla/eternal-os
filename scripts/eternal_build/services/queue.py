@@ -132,7 +132,8 @@ def reconcile():
         record = integration.save(record, integration.seed(pin, integration.published(os.environ['ROLLING_URL']), main))
     previous = record['state']['attempts']
     state = integration.confirm(record['state'], main, merged)
-    if state != record['state']:
+    confirmed = state != record['state']
+    if confirmed:
         record = integration.save(record, state)
     state = copy.deepcopy(record['state'])
     if state['unpublished'] and (os.getenv('GITHUB_EVENT_NAME') == 'schedule'
@@ -161,6 +162,11 @@ def reconcile():
         return
     if state != record['state']:
         integration.save(record, state)
+    if state['unpublished'] and os.environ.get('STAGE_PUBLICATION') == 'true':
+        # A scheduled reconciliation retries dispatch even if the previous run
+        # died immediately after committing the integration record.
+        if os.getenv('GITHUB_EVENT_NAME') in ('push', 'schedule', 'workflow_dispatch') or confirmed:
+            github.api('actions/workflows/publish-staging.yml/dispatches', {'ref': 'build-infrastructure'})
     for number, old in previous.items():
         if old['ref'] != state['attempts'].get(number, {}).get('ref'):
             # Only delete our original scratch SHA, even if someone moved the ref.
