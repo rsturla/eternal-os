@@ -25,7 +25,7 @@ def intermediate_views(state: Transaction, package: str, arch: str
     history = state.get('surfaces', {})
     for name, view in state['builds'][package]['view'].items():
         key = view.get(arch)
-        if name == package or not key or key == state['interfaces'][name][arch]:
+        if name == package or not key or name not in state['interfaces'] or key == state['interfaces'][name][arch]:
             continue
         yield name, history.get(key)
 

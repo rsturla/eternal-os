@@ -26,7 +26,7 @@ class Checkpoints(unittest.TestCase):
         save_state(self.path, self.state)
 
     def test_inconsistent_states_never_replace_last_checkpoint(self):
-        for changes in (dict(schema=True), dict(wave=False), dict(wave=-1), dict(wave_start=2),
+        for changes in (dict(schema=True), dict(invalidated=['a']), dict(wave=False), dict(wave=-1), dict(wave_start=2),
                         dict(arches=['x86_64'] * 2), dict(arches=['other']), dict(reasons={}),
                         dict(pending=['a', 'a']), dict(pending=['b']), dict(catalog={'../a': {}}),
                         dict(repositories={'x86_64': 'digest'}), dict(interfaces={'a': None}),
@@ -49,6 +49,15 @@ class Checkpoints(unittest.TestCase):
                 save_state(self.path, state)
         with self.assertRaises(InvalidState):
             save_state(self.path, dict(self.state, catalog={'a': {}}))
+
+    def test_consumed_candidate_must_be_recorded_in_build_history(self):
+        build = self.state['builds']['a']
+        build['view'] = self.state['interfaces']
+        build['targets']['x86_64']['consumed'] = ['a']
+        with self.assertRaisesRegex(InvalidState, 'missing candidate inputs'):
+            save_state(self.path, self.state)
+        build['candidate_inputs'] = ['a']
+        save_state(self.path, self.state)
 
     def test_corrupt_documents_fail_before_dispatch(self):
         for data in ('null', '[1]', '{', '{"wave": 1, "wave": 2}'):

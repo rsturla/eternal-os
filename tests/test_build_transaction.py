@@ -29,7 +29,7 @@ def fixture():
                                           'candidate_repository': {'exclude': []},
                                           'outputs': [{'name': name, 'provides': [name, name + '-devel']}]}
                                     for arch in TX.ARCHES}}
-    return {'schema': 2, 'commit': 'commit', 'tree': 'tree', 'arches': list(TX.ARCHES),
+    return {'schema': 3, 'commit': 'commit', 'tree': 'tree', 'arches': list(TX.ARCHES),
             'wave': 0, 'build_release': 1, 'pending': [], 'reasons': {},
             'catalog': catalog, 'baseline': baseline, 'builds': {}, 'interfaces': {},
             'baseline_interfaces': {}, 'policy': {}, 'published': {}, 'requested': []}
@@ -38,7 +38,7 @@ def fixture():
 def built(state, name, fingerprint, view=None):
     state['baseline_interfaces'][name] = {arch: 'old-' + name for arch in TX.ARCHES}
     state['interfaces'][name] = {arch: fingerprint for arch in TX.ARCHES}
-    state['builds'][name] = {'view': copy.deepcopy(view or {}), 'targets': {
+    state['builds'][name] = {'candidate_inputs': [], 'view': copy.deepcopy(view or {}), 'targets': {
         arch: {'requires': [], 'provides': [name + '-devel'], 'consumed': [], 'rpms': [], 'fingerprint': fingerprint} for arch in TX.ARCHES}}
 
 
@@ -312,7 +312,7 @@ class RebuildClosure(unittest.TestCase):
 
     def test_each_wave_records_the_previous_waves_as_its_build_inputs(self):
         state = fixture()
-        state.update(schema=2, requested=['x', 'y', 'z'], pending=['x'], reasons={'x': ['selected']}, wave=0)
+        state.update(schema=3, requested=['x', 'y', 'z'], pending=['x'], reasons={'x': ['selected']}, wave=0)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = argparse.Namespace(state=root / 'state.json', artifacts=root, final=False)
@@ -327,7 +327,7 @@ class RebuildClosure(unittest.TestCase):
                     rpm.write_bytes(f'{package} compiled against {inputs} on {arch}'.encode())
                     TX.write(directory / 'source-manifest.json', {
                         'package': package, 'arch': arch, 'view': inputs,
-                        'binaries': {rpm.name: TX.digest(rpm)}, 'consumed': sorted(inputs),
+                        'binaries': {rpm.name: TX.digest(rpm)}, 'consumed': sorted(inputs)[-1:],
                     })
                     rpms[rpm] = {
                         'name': package, 'source': package, 'file': rpm.name, 'arch': arch,
@@ -342,6 +342,7 @@ class RebuildClosure(unittest.TestCase):
                 state = json.loads(args.state.read_text())
                 self.assertEqual(state['pending'], following)
                 self.assertEqual(state['builds'][package]['view'], inputs)
+                self.assertEqual(state['builds'][package]['candidate_inputs'], sorted(inputs))
                 self.assertEqual(state['builds'][package]['wave'], wave)
                 self.assertEqual(set(inputs), set(['x', 'y', 'z'][:wave]))
             with patch('sys.stdout', new_callable=io.StringIO) as output:
@@ -888,7 +889,7 @@ class TransactionReuse(unittest.TestCase):
                     'binaries': {path.name: TX.digest(path)}})
                 build['targets'][arch]['rpms'] = [{'file': path.name, 'sha256': TX.digest(path),
                                                      'name': name, 'source': name, 'provides': [name + '-devel']}]
-        state.update(schema=2, commit='old', tree='old-tree', wave=4, build_release=100,
+        state.update(schema=3, commit='old', tree='old-tree', wave=4, build_release=100,
                      pending=[], requested=list(state['catalog']), repositories=dict.fromkeys(TX.ARCHES, 'old'))
         previous = root / 'previous/state.json'
         for arch in TX.ARCHES:
@@ -916,11 +917,62 @@ class TransactionReuse(unittest.TestCase):
             state = json.loads(args.state.read_text())
             self.assertEqual(state['pending'], ['z'])
             self.assertEqual(state['invalidated'], ['z'])
-            self.assertEqual(state['builds'], before['builds'])
-            self.assertEqual(state['interfaces'], before['interfaces'])
+            for field in ('builds', 'interfaces'):
+                self.assertEqual(state[field], {k: v for k, v in before[field].items() if k != 'z'})
             self.assertEqual(state['reused_from']['packages'], ['unrelated', 'x', 'y'])
             self.assertEqual(state['wave_start'], 4)
             self.assertNotIn('repositories', state)
+
+    def test_changed_recipe_cannot_seed_itself_from_a_previous_pr_head(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            before, args = self.snapshot(Path(temporary))
+            recipes = copy.deepcopy(before['catalog'])
+            recipes['z']['hash'] = 'now-self-hosting'
+            for target in recipes['z']['targets'].values():
+                target['build_requires'] = ['z']
+            available = set()
+
+            def snapshot(state, *args, **kwargs):
+                available.update(state['builds'])
+                return Path(temporary)
+
+            def resolve(*args):
+                if 'z' not in available:
+                    return {'code': 'RPMX-ROOT-007', 'message': 'missing z'}
+
+            with (patch.object(TX, 'capture', side_effect=self.capture),
+                  patch.object(TX, 'catalog', return_value=recipes),
+                  patch.object(TX, 'build_inputs', return_value='same'),
+                  patch.object(TX, 'baseline_packages', return_value=[]),
+                  patch.object(TX, 'frozen_view', side_effect=snapshot),
+                  patch.object(TX.recipe_inputs, 'resolve', side_effect=resolve)):
+                with self.assertRaisesRegex(ValueError, 'compatible seed') as failure:
+                    TX.reuse(args)
+            self.assertIn('missing z', str(failure.exception))
+            self.assertEqual(available, {'x', 'y', 'unrelated'})
+            self.assertFalse(args.state.exists())
+
+    def test_removed_provider_evicts_consumers_even_after_an_intermediate_rebuild(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state, args = self.snapshot(Path(temporary))
+            # z consumed y when y depended on x. A later y no longer uses x.
+            z = state['builds']['z']
+            z['candidate_inputs'] = ['x', 'y']
+            z['targets']['aarch64']['consumed'] = ['y']
+            path = TX.binary_directory(args.artifacts, 'z', 'aarch64', 3) / 'source-manifest.json'
+            TX.write(path, {**json.loads(path.read_text()), 'consumed': ['y']})
+            TX.write(args.previous, state)
+            (args.previous.parent / TX.readiness_lock(3, 'x', 'x86_64')).unlink()
+            with (patch.object(TX, 'capture', side_effect=self.capture),
+                  patch.object(TX, 'catalog', return_value=state['catalog']),
+                  patch.object(TX, 'build_inputs', return_value='same'),
+                  patch.object(TX, 'baseline_packages', return_value=[]), patch.object(TX, 'emit'),
+                  patch.object(TX, 'select_wave', return_value=['x'])):
+                TX.reuse(args)
+            restored = TX.load_state(args.state)
+            self.assertEqual(restored['invalidated'], ['x', 'z'])
+            self.assertEqual(set(restored['builds']), {'y', 'unrelated'})
+            self.assertFalse((args.state.parent / TX.readiness_lock(3, 'z', 'aarch64')).exists())
 
     def test_resume_rechecks_recipe_hash_even_when_git_inputs_match(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1052,10 +1104,10 @@ class TransactionReuse(unittest.TestCase):
             self.assertEqual(restored['wave_start'], 1)
             self.assertEqual(restored['closure_history'], state['closure_history'])
             self.assertEqual(restored['wave'], 4)
-            self.assertEqual(restored['builds'], state['builds'])
+            self.assertEqual(restored['builds'], {k: v for k, v in state['builds'].items() if k != 'z'})
 
     def test_unsettled_or_misbound_snapshots_cannot_be_reused(self):
-        for field, value, message in [('schema', 1, 'incompatible transaction'), ('pending', ['x'], 'inconsistent pending'),
+        for field, value, message in [('schema', 2, 'incompatible transaction'), ('pending', ['x'], 'inconsistent pending'),
                                       ('tree', 'wrong-tree', 'source tree'),
                                       ('baseline', {'x86_64': ['wrong'], 'aarch64': []}, 'baseline metadata')]:
             with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:

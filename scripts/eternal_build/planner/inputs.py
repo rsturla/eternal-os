@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 CHECKPOINT_INPUTS = (
     '.rpmx-revision', 'rpmx-defaults.yaml', 'profiles', 'rebuild-policy.yaml',
     'rebuild-requirements.yaml', 'scripts/package-hash.sh',
-    'scripts/eternal_build/planner/impact.py',
+    'scripts/eternal_build/planner/checkpoint.py', 'scripts/eternal_build/planner/impact.py',
     'scripts/eternal_build/worker_cli.py', 'scripts/eternal_build/services/artifacts.py',
     'scripts/eternal_build/adapters/rpmx.py', 'scripts/eternal_build/adapters/repository.py',
     'scripts/eternal_build/adapters/filtering.py', 'scripts/eternal_build/evidence/elf.py',

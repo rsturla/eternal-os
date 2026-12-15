@@ -23,8 +23,8 @@ def counter(value: object) -> bool:
 
 
 def validate(state: dict) -> Transaction:
-    if type(state.get('schema')) is not int or state['schema'] != 2:
-        raise IncompatibleState('incompatible transaction fingerprints; start a fresh transaction')
+    if type(state.get('schema')) is not int or state['schema'] != 3:
+        raise IncompatibleState('incompatible transaction schema; start a fresh transaction')
     for key in ('commit', 'tree'):
         if not isinstance(state.get(key), str) or not state[key]:
             raise InvalidState(f'missing transaction {key}')
@@ -58,6 +58,10 @@ def validate(state: dict) -> Transaction:
         if not isinstance(sealed, dict) or set(sealed) != set(arches) or not all(
                 isinstance(value, str) and value for value in sealed.values()):
             raise InvalidState('invalid sealed repository identities')
+    invalidated = state.get('invalidated', [])
+    if (not isinstance(invalidated, list) or any(not isinstance(p, str) or p not in catalog for p in invalidated)
+            or (invalidated and not pending) or not set(invalidated).isdisjoint(state['builds'])):
+        raise InvalidState('inconsistent invalidated packages')
     validate_history(state)
     validate_builds(state, arches)
     return cast(Transaction, state)
@@ -138,6 +142,10 @@ def validate_builds(state: dict, arches: list[str]) -> None:
             raise InvalidState(f'invalid completed wave for {name}')
         if not isinstance(build.get('view'), dict):
             raise InvalidState(f'missing build view for {name}')
+        inputs = build.get('candidate_inputs')
+        if (not isinstance(inputs, list) or any(not isinstance(p, str) or p not in state['builds'] for p in inputs)
+                or inputs != sorted(set(inputs))):
+            raise InvalidState(f'invalid candidate inputs for {name}')
         targets = build.get('targets')
         if not isinstance(targets, dict) or set(targets) != set(arches):
             raise InvalidState(f'incomplete build targets for {name}')
@@ -147,6 +155,8 @@ def validate_builds(state: dict, arches: list[str]) -> None:
             consumed = target.get('consumed')
             if not isinstance(consumed, list) or not all(isinstance(provider, str) for provider in consumed):
                 raise InvalidState(f'invalid consumed providers for {name}/{arch}')
+            if not set(consumed).intersection(build['view']).issubset(inputs):
+                raise InvalidState(f'missing candidate inputs for {name}/{arch}')
             validate_inventory(name, arch, target.get('rpms'))
             if (not isinstance(target.get('fingerprint'), str) or not target['fingerprint']
                     or interfaces[name].get(arch) != target['fingerprint']):

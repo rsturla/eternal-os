@@ -125,6 +125,7 @@ class BuildSelectionTest(unittest.TestCase):
         policy = self.policy()
         for path in ['profiles/bootstrap.yaml', 'scripts/package-hash.sh', '.rpmx-revision',
                      'rpmx-defaults.yaml', 'scripts/eternal_build/evidence/elf.py',
+                     'scripts/eternal_build/planner/checkpoint.py',
                      'scripts/eternal_build/evidence/fingerprints.py',
                      'scripts/eternal_build/evidence/provenance.py',
                      'scripts/eternal_build/adapters/filtering.py', 'scripts/eternal_build/planner/impact.py']:

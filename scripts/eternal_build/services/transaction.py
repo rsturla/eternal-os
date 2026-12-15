@@ -22,6 +22,7 @@ from eternal_build.adapters.repository import (
     read_remote, run, snapshot_key, verify_repairs, view, write,
 )
 from eternal_build.evidence.fingerprints import archive_fingerprint, dependency_contract, fingerprint
+from eternal_build.planner.checkpoint import candidate_inputs, invalidate
 from eternal_build.planner.convergence import record_wave
 from eternal_build.planner.impact import remember, verify_capabilities, verify_linkage
 from eternal_build.planner.inputs import CHECKPOINT_INPUTS, selected as changed_recipes, tests_only, tree_inputs
@@ -34,7 +35,7 @@ from eternal_build.planner.graph import (
 )
 from eternal_build.domain.requests import Advance, Export, Initialise, Resume
 from eternal_build.domain.model import (
-    BuildTarget, Package, Published, Target, Transaction,
+    Build, BuildTarget, Package, Published, Target, Transaction,
 )
 
 from eternal_build.adapters import rpmx as recipe_inputs
@@ -191,7 +192,7 @@ def initialise(args: Initialise) -> None:
     for provider, consumers in policy.items():
         if provider not in recipes or not isinstance(consumers, list) or set(consumers) - recipes.keys() - {'*'}:
             raise ValueError(f'invalid rebuild policy: {provider}')
-    state: Transaction = {'schema': 2, 'arches': list(arches), 'commit': args.commit, 'tree': capture('git', '-C', ROOT, 'rev-parse', 'HEAD^{tree}').strip(), 'catalog': recipes, 'baseline': baseline,
+    state: Transaction = {'schema': 3, 'arches': list(arches), 'commit': args.commit, 'tree': capture('git', '-C', ROOT, 'rev-parse', 'HEAD^{tree}').strip(), 'catalog': recipes, 'baseline': baseline,
                        'published': previous, 'requirements': requirements, 'policy': policy, 'pending': selected, 'wave': 0,
                        'build_release': build_release, 'builds': {}, 'interfaces': {},
                        'baseline_interfaces': {}, 'requested': selected,
@@ -277,19 +278,19 @@ def reuse(args: Resume) -> None:
     retry = set(state.get('invalidated', [])) | set(state['pending'])
     # Queue revalidation needs the original lock for every retained target.
     # Older resumes sometimes carried the RPMs without those locks.
-    locks = []
+    locks = {}
     for name in sorted(set(state['builds']) - set(changed) - retry):
         paths = [readiness_lock(state['builds'][name]['wave'], name, arch) for arch in architectures(state)]
         if all((args.previous.parent / path).is_file() for path in paths):
-            locks.extend(paths)
+            locks[name] = paths
         else:
             retry.add(name)
+    invalidate(state, set(changed) | retry)
     state['reused_from'] = {'commit': state['commit'], 'tree': old_tree,
-                          'packages': sorted(set(state['builds']) - set(changed) - retry)}
+                          'packages': sorted(state['builds'])}
     state['commit'] = args.commit
     state['tree'] = tree
     state['catalog'] = recipes
-    state['invalidated'] = sorted(set(changed) | retry)
     if not state['pending'] or changed:
         state['wave_start'] = state['wave']
         state.pop('closure_history', None)
@@ -311,10 +312,11 @@ def reuse(args: Resume) -> None:
     try:
         readiness.mkdir()
         created_readiness = True
-        for path in locks:
-            destination = args.state.parent / path
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(args.previous.parent / path, destination)
+        for name in state['builds']:
+            for path in locks[name]:
+                destination = args.state.parent / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(args.previous.parent / path, destination)
         shutil.copytree(args.previous.parent / 'baseline', baseline, dirs_exist_ok=True)
         state['pending'] = select_wave(state, args, set(state['reasons']), indexes)
         save_state(args.state, state)
@@ -405,6 +407,7 @@ def advance(args: Advance) -> None:
         emit(state)
         return
     wave = state['wave']
+    completed: dict[str, Build] = {}
     with tempfile.TemporaryDirectory(prefix='eternal-abi-') as temporary:
         for package in state['pending']:
             targets: dict[str, BuildTarget] = {}
@@ -429,9 +432,11 @@ def advance(args: Advance) -> None:
                     targets[arch]['locked'] = record['locked']
             if view is None:
                 raise ValueError(f"{package} has no architecture build view")
-            state['builds'][package] = {'wave': wave, 'view': view, 'targets': targets}
+            completed[package] = {'wave': wave, 'view': view, 'targets': targets,
+                                  'candidate_inputs': candidate_inputs(state, targets)}
     # All siblings consumed the same old view. Publish their fingerprints into
     # state together, so iteration order cannot affect follow-on selection.
+    state['builds'].update(completed)
     for package in state['pending']:
         state['interfaces'][package] = {arch: state['builds'][package]['targets'][arch]['fingerprint'] for arch in architectures(state)}
     state['invalidated'] = sorted(set(state.get('invalidated', [])) - set(state['pending']))

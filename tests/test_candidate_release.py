@@ -156,10 +156,10 @@ class AcceptedCandidate(unittest.TestCase):
 
     def test_legacy_transaction_cannot_be_staged_or_promoted(self):
         path = self.candidate / 'state.json'
-        self.rewrite(path, lambda state: state.update(schema=1))
-        with self.assertRaisesRegex(ValueError, 'incompatible transaction fingerprints'):
+        self.rewrite(path, lambda state: state.update(schema=2))
+        with self.assertRaisesRegex(ValueError, 'incompatible transaction schema'):
             EXPORT.stage(argparse.Namespace(state=path))
-        with self.assertRaisesRegex(ValueError, 'incompatible transaction fingerprints'):
+        with self.assertRaisesRegex(ValueError, 'incompatible transaction schema'):
             EXPORT.verify_candidate(self.candidate, TREE)
 
     def test_locked_binary_names_are_bound_to_the_candidate(self):
