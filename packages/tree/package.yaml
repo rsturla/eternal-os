@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
+# Reference: https://github.com/wolfi-dev/os/blob/9ab52e8a8964b8331f6fdd38193d4547949a536c/tree.yaml
+schema: 2
+
+package:
+  name: tree
+  version: "2.3.2"
+  release: 1
+  summary: Recursive directory listing utility
+  description: List directories as a tree with filters, depth limits and JSON output.
+  license: GPL-2.0-or-later
+  upstream: https://gitlab.com/OldManProgrammer/unix-tree
+
+sources:
+  - name: tree-2.3.2.tar.gz
+    kind: archive
+    digest: "sha512:88b1834a1a9eb0e0f4b86a03ab3f62cb879ea5fe60e773d3d6d073f9a4cb1152dc932635c20b76bf286f7027f287b8cf0704fb86645a4a86b01585d8e608c7bf"
+    locators:
+      - kind: https
+        url: https://gitlab.com/OldManProgrammer/unix-tree/-/archive/1a41b51bea1cec4109eb9f726370449b384b4576/unix-tree-1a41b51bea1cec4109eb9f726370449b384b4576.tar.gz
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils]
+  pipeline:
+    - uses: make/build
+    - runs: |
+        make PREFIX="$STAGE/usr" MANDIR="$STAGE/usr/share/man" install
+    - uses: license/copy
+      with:
+        files: [LICENSE]
+        outputs: [tree, tree-doc]
+    - uses: strip
+
+outputs:
+  - name: tree
+    files:
+      license: [/usr/share/licenses/tree/**]
+    tests:
+      - name: listing
+        packages: [bash-binsh, coreutils]
+        script: |
+          mkdir -p root/sub
+          touch root/sub/file root/.hidden
+          test "$(tree -if --noreport root)" = "$(printf '%s\n' root root/sub root/sub/file)"
+          test "$(tree -iaf --noreport -L 1 root)" = "$(printf '%s\n' root root/.hidden root/sub)"
+
+  - name: tree-doc
+    files:
+      include: ["@man", "@doc", /usr/share/licenses/tree-doc/**]
+      license: [/usr/share/licenses/tree-doc/**]
