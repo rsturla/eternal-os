@@ -72,14 +72,37 @@ outputs:
     - gcc
     - make
   tests:
-  - name: link-library
+  - name: uninstalled-library
+    packages: [bash-binsh, coreutils, gcc, glibc-devel]
+    files: tests
     script: |
-      mkdir /tmp/libtool-test
-      cd /tmp/libtool-test
-      printf 'int answer(void) { return 42; }\n' > answer.c
-      libtool --mode=compile gcc -c answer.c -o answer.lo
-      libtool --mode=link gcc -shared -o libanswer.la answer.lo -rpath /usr/lib
-       test -f .libs/libanswer.so
+      cp "$TEST_FILES/library.c" "$TEST_FILES/main.c" .
+      libtool --mode=compile gcc -c library.c -o library.lo
+      libtool --mode=link gcc -rpath "$PWD/dest" -version-info 1:0:0 library.lo -o libfixture.la
+      libtool --mode=link gcc main.c libfixture.la -o consumer
+      [[ $(./consumer) == 42 ]]
+  - name: installed-library
+    packages: [bash-binsh, coreutils, gcc, glibc-devel]
+    files: tests
+    script: |
+      cp "$TEST_FILES/library.c" "$TEST_FILES/main.c" .
+      libtool --mode=compile gcc -c library.c -o library.lo
+      libtool --mode=link gcc -rpath "$PWD/dest" -version-info 1:0:0 library.lo -o libfixture.la
+      mkdir dest
+      libtool --mode=install install -c libfixture.la "$PWD/dest/libfixture.la"
+      test -f dest/libfixture.so.1
+      gcc main.c -L"$PWD/dest" -lfixture -Wl,-rpath,"$PWD/dest" -o consumer
+      [[ $(./consumer) == 42 ]]
+  - name: clean-library
+    packages: [bash-binsh, coreutils, gcc, glibc-devel]
+    files: tests
+    script: |
+      cp "$TEST_FILES/library.c" "$TEST_FILES/main.c" .
+      libtool --mode=compile gcc -c library.c -o library.lo
+      libtool --mode=link gcc -rpath "$PWD/dest" -version-info 1:0:0 library.lo -o libfixture.la
+      test -f .libs/libfixture.so
+      libtool --mode=clean rm -f libfixture.la library.lo
+      [[ ! -e libfixture.la && ! -e library.lo && ! -e .libs/libfixture.so ]]
 - name: libtool-libs
   files:
     license:
@@ -88,11 +111,16 @@ outputs:
     - /usr/lib*/libltdl.so.*
     - /usr/share/licenses/libtool-libs/**
   tests:
-  - name: load
-    packages:
-      - python3
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libltdl.so.[0-9]*"]
+  - name: resident-handle
+    packages: [bash-binsh, python3]
+    files: tests
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libltdl.so.7")'
+      python3 -I "$TEST_FILES/runtime.py"
 - name: libtool-devel
   files:
     license:
@@ -106,17 +134,12 @@ outputs:
     run:
     - libtool-libs = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc
-      - glibc-devel
+  - name: process-symbols
+    packages: [bash-binsh, coreutils, gcc, glibc-devel]
+    files: tests
     script: |
-      cat > /tmp/test.c <<'EOF'
-      #include <ltdl.h>
-      int main(void) { if (lt_dlinit()) return 1; return lt_dlexit(); }
-      EOF
-      gcc /tmp/test.c -lltdl -o /tmp/test
-      /tmp/test
+      gcc -Wall -Wextra -Werror "$TEST_FILES/ltdl-api.c" -lltdl -o probe
+      ./probe
 - name: libtool-doc
   files:
     license:
