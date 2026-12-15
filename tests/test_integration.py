@@ -1,6 +1,7 @@
 """Queue races with real git trees and simulated GitHub events."""
 
 from contextlib import chdir
+import json
 import os
 from pathlib import Path
 import sys
@@ -48,16 +49,16 @@ class Integration(unittest.TestCase):
         first = integration.confirm(self.state, merged, lambda *_: True)
         replay = integration.confirm(self.state, merged, lambda *_: True)
         self.assertEqual(first, replay)
-        self.assertEqual(first['lag'], 1)
+        self.assertEqual(len(first['unpublished']), 1)
         self.assertEqual(first['parent'], 'initial')
-        self.assertEqual(first['snapshot']['commit'], merged)
+        self.assertEqual(first['unpublished'][0]['commit'], merged)
         self.assertIs(integration.confirm(first, merged, None), first)
         self.state = first
         docs = self.commit('docs/guide.md')
         self.ready(2, 'docs')
         after = integration.confirm(first, docs, lambda *_: True)
-        self.assertEqual((after['commit'], after['generation'], after['lag']), (docs, 'new', 1))
-        self.assertEqual(after['snapshot'], first['snapshot'])
+        self.assertEqual((after['commit'], after['generation'], len(after['unpublished'])), (docs, 'new', 1))
+        self.assertEqual(after['unpublished'], first['unpublished'])
 
     def test_second_pr_must_prepare_again_and_recipe_overlap_blocks(self):
         git('checkout', '-qb', 'second')
@@ -93,7 +94,7 @@ class Integration(unittest.TestCase):
     def test_stale_pin_or_swapped_pool_cannot_seed_a_build(self):
         with self.assertRaisesRegex(ValueError, 'pinned'):
             integration.seed(self.pin, dict(self.pin, indexes={'aarch64': 'changed'}), self.base)
-        self.state['snapshot'] = dict(inputs=4, pool='correct')
+        self.state['unpublished'] = [dict(inputs=4, pool='correct')]
         with patch.object(integration, 'read', return_value={'state': self.state}), \
                 patch.object(github, 'api', return_value={'artifacts': [{'digest': 'changed'}]}), \
                 patch.object(github, 'download') as download:
@@ -137,7 +138,7 @@ class Integration(unittest.TestCase):
         status = dict(context='RPM transaction', state='success', target_url='runs/42', description='accepted')
         run = dict(id=42, head_branch='branch', path='.github/workflows/ci.yml', head_sha='source',
                    event='workflow_dispatch', conclusion='success')
-        self.state['lag'] = 2
+        self.state['unpublished'] = [{}, {}]
         with patch.dict(os.environ, MAX_UNPUBLISHED='2'), patch.object(github, 'api', side_effect=[
                 {'statuses': [status]}, run, {'statuses': [status]}, run]):
             with self.assertRaisesRegex(ValueError, 'lag budget'):
@@ -146,7 +147,7 @@ class Integration(unittest.TestCase):
             self.assertEqual(queue.evidence(attempt, self.state), {'candidate': None})
 
     def test_unrelated_publication_cannot_clear_lag(self):
-        self.state.update(lag=1, snapshot={'commit': 'accepted', 'source': 'head'})
+        self.state['unpublished'] = [{'commit': 'accepted', 'source': 'head'}]
         with patch.object(queue.repository, 'read_remote', return_value=b'{"commit":"other"}'):
             self.assertIs(queue.published_parent(self.state, 'rolling'), self.state)
         raw = b'{"commit":"accepted","candidate_commit":"head","signature":"signed"}'
@@ -154,5 +155,22 @@ class Integration(unittest.TestCase):
         with patch.object(queue.repository, 'read_remote', return_value=raw), \
                 patch.object(integration, 'published', return_value=pin):
             after = queue.published_parent(self.state, 'rolling')
-        self.assertEqual(after['lag'], 0)
-        self.assertIsNone(after['snapshot'])
+        self.assertEqual(len(after['unpublished']), 0)
+
+    def test_two_confirmations_are_published_in_order(self):
+        for n in ('one', 'two'):
+            main = self.commit(f'packages/{n}/package.yaml')
+            self.ready(n, n, dict(digest=n, source=n))
+            self.state = integration.confirm(self.state, main, lambda *_: True)
+        first, second = self.state['unpublished']
+        self.assertEqual(second['parent'], first['digest'])
+        for item in (second, first):
+            raw = json.dumps(dict(commit=item['commit'], candidate_commit=item['source'], signature='signed')).encode()
+            with patch.object(queue.repository, 'read_remote', return_value=raw), \
+                    patch.object(integration, 'published', return_value={'manifest': integration.digest(raw)}):
+                after = queue.published_parent(self.state, 'rolling')
+            if item == second:
+                self.assertIs(after, self.state)
+            else:
+                self.assertEqual(after['unpublished'], [second])
+                self.assertEqual(after['generation'], 'two')

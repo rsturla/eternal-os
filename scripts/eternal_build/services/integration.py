@@ -23,7 +23,15 @@ def digest(data):
 
 
 def read():
-    return repository.read_remote(os.environ['INTEGRATION_URL'], json.load)
+    record = repository.read_remote(os.environ['INTEGRATION_URL'], json.load)
+    state = record['state']
+    if state and 'unpublished' not in state:
+        # The original staging record kept just the latest snapshot.
+        snapshot = state.pop('snapshot')
+        if state.pop('lag') != int(snapshot is not None):
+            raise ValueError('cannot reconstruct missing publication history')
+        state['unpublished'] = [snapshot] if snapshot else []
+    return record
 
 
 def save(record, state):
@@ -44,7 +52,7 @@ def seed(pin, actual, main):
     if pin != actual or main != pin['commit'] or git('rev-parse', main + '^{tree}') != pin['tree']:
         raise ValueError('initial generation must match the pinned manifest, indexes and main tree')
     return dict(commit=main, tree=pin['tree'], parent=None, generation=pin['manifest'],
-                published=pin, snapshot=None, lag=0, ready={}, attempts={})
+                published=pin, unpublished=[], ready={}, attempts={})
 
 
 def confirm(state, main, merged):
@@ -65,8 +73,9 @@ def confirm(state, main, merged):
                 continue
             state = dict(state, commit=commit, tree=tree, ready={}, attempts={})
             if admission['candidate']:
-                state.update(parent=state['generation'], generation=admission['candidate']['digest'],
-                             snapshot=dict(admission['candidate'], commit=commit), lag=state['lag'] + 1)
+                snapshot = dict(admission['candidate'], commit=commit, tree=tree, parent=state['generation'])
+                state.update(parent=state['generation'], generation=snapshot['digest'],
+                             unpublished=[*state['unpublished'], snapshot])
             break
     if main != state['commit']:
         raise ValueError('unknown main tree; no confirmed queue admission')
@@ -129,8 +138,7 @@ def baseline(url, base, destination):
     state = read()['state']
     if not state or state['commit'] != git('rev-parse', base):
         raise ValueError('integration has not confirmed the requested base')
-    snapshot = state['snapshot']
-    if not snapshot:
+    if not state['unpublished']:
         pin = state['published']
         raw = repository.read_remote(url + '/build-state.json', lambda f: f.read())
         if digest(raw) != pin['manifest']:
@@ -139,6 +147,7 @@ def baseline(url, base, destination):
         authenticate(url, manifest)
         return manifest, url, pin['indexes']
 
+    snapshot = state['unpublished'][-1]
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         inputs = github.api(f"actions/runs/{snapshot['inputs']}/artifacts?name=acceptance-inputs")['artifacts']

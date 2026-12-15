@@ -320,9 +320,13 @@ def candidate(args):
     if not args.run and getattr(args, 'include_queue', False) and os.getenv('INTEGRATION_URL'):
         from eternal_build.services import integration
         state = integration.read()['state']
-        snapshot = state['snapshot']
-        if state['commit'] == args.commit:
-            candidate = snapshot if snapshot and snapshot['commit'] == args.commit else None
+        pending = state['unpublished']
+        if pending and pending[0]['commit'] == args.commit:
+            candidate = pending[0]
+        elif state['commit'] == args.commit and not pending:
+            candidate = None
+        elif pending:
+            raise ValueError('an earlier confirmed generation must publish first')
         else:
             from eternal_build.services.queue import merged
             matches = [a for number, a in state['ready'].items()

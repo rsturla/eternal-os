@@ -35,7 +35,7 @@ def evidence(attempt, state):
         if run['id'] != attempt['run']:
             raise ValueError('empty selection must come from the dispatched start run')
         return {'candidate': None}
-    if state['lag'] >= int(os.environ.get('MAX_UNPUBLISHED', '2')):
+    if len(state['unpublished']) >= int(os.environ.get('MAX_UNPUBLISHED', '2')):
         raise ValueError('publication lag budget exhausted')
     items = github.api(f"actions/runs/{run['id']}/artifacts?name=release-candidate")['artifacts']
     if len(items) != 1 or items[0]['expired']:
@@ -49,7 +49,7 @@ def evidence(attempt, state):
         pool = github.api(f'actions/runs/{inputs}/artifacts?name=acceptance-inputs')['artifacts']
         if len(pool) != 1 or pool[0]['expired'] or pool[0]['workflow_run']['head_sha'] != source:
             raise ValueError('sealed repository missing or belongs to another preparation')
-        parent = state['snapshot'] or state['published']
+        parent = state['unpublished'][-1] if state['unpublished'] else state['published']
         if set(accepted['arches']) != {'x86_64', 'aarch64'} or accepted['published']['commit'] != parent['commit']:
             raise ValueError('candidate baseline or architectures differ')
         return {'candidate': dict(run=run['id'], id=item['id'], digest=item['digest'], source=source,
@@ -109,9 +109,10 @@ def prepare(state, pull):
 
 def published_parent(state, url):
     # A lagging or unreachable publisher is not on the admission path.
-    snapshot = state['snapshot']
-    if not snapshot:
+    pending = state['unpublished']
+    if not pending:
         return state
+    snapshot = pending[0]
     raw = repository.read_remote(url + '/build-state.json', lambda f: f.read())
     manifest = json.loads(raw)
     if (manifest.get('commit') != snapshot['commit'] or manifest.get('candidate_commit') != snapshot['source']
@@ -120,7 +121,7 @@ def published_parent(state, url):
     pin = integration.published(url)
     if pin['manifest'] != integration.digest(raw):
         raise ValueError('publication changed while verifying the parent')
-    return dict(state, published=pin, snapshot=None, lag=0)
+    return dict(state, published=pin, unpublished=pending[1:])
 
 
 def reconcile():
@@ -134,7 +135,7 @@ def reconcile():
     if state != record['state']:
         record = integration.save(record, state)
     state = copy.deepcopy(record['state'])
-    if state['snapshot'] and (os.getenv('GITHUB_EVENT_NAME') == 'schedule'
+    if state['unpublished'] and (os.getenv('GITHUB_EVENT_NAME') == 'schedule'
                               or os.getenv('COMPLETED_WORKFLOW') == 'Release'):
         try:
             state = published_parent(state, os.environ['ROLLING_URL'])
