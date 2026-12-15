@@ -12,9 +12,9 @@ import sys
 import unittest
 
 if __package__:
-    from .transaction_fixture import checkpoint
+    from .transaction_fixture import ACCEPTANCE_PLAN, acceptance_report, checkpoint
 else:
-    from transaction_fixture import checkpoint
+    from transaction_fixture import ACCEPTANCE_PLAN, acceptance_report, checkpoint
 from unittest.mock import patch
 
 
@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
+    from eternal_build.evidence import acceptance
     from eternal_build.services import artifacts
 
 
@@ -267,7 +268,8 @@ class ArtifactTest(unittest.TestCase):
             'schema': 2, 'package': 'probe', 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
             'sources': [{'file': source.name, 'sha256': artifacts.digest(source)}],
             'targets': {arch: {} for arch in ('x86_64', 'aarch64')},
-            'test_profile': artifacts.digest(profile), 'has_tests': {'x86_64': True, 'aarch64': True},
+            'test_profile': artifacts.digest(profile),
+            'acceptance_plans': dict.fromkeys(('x86_64', 'aarch64'), acceptance.selection(ACCEPTANCE_PLAN)),
         })
         for arch in ('x86_64', 'aarch64'):
             output = self.root / 'out/probe' / arch
@@ -275,6 +277,8 @@ class ArtifactTest(unittest.TestCase):
             binary = output / f'probe-1-1.{arch}.rpm'
             binary.write_bytes(arch.encode())
             artifacts.write_json(output / 'source-manifest.json', {
+                'acceptance_evidence': {'plan': acceptance.selection(ACCEPTANCE_PLAN)['sha256'],
+                                        'report': 'a' * 64, 'tests': acceptance_report(arch)['tests']},
                 'schema': 1, 'package': 'probe', 'arch': arch,
                 'source_manifest': artifacts.digest(bundle / 'manifest.json'),
                 'binaries': {binary.name: artifacts.digest(binary)}, 'acceptance': 'passed',

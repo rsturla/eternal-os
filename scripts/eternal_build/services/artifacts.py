@@ -19,6 +19,7 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 from eternal_build.adapters import rpmx as recipe_inputs
 from eternal_build.services import native_inputs
+from eternal_build.evidence import acceptance
 from eternal_build.adapters.events import operation, identity
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters.repository import frozen_view
@@ -210,16 +211,16 @@ def prepare_source(args: Prepare, transaction) -> None:
     if transaction and set(targets) != set(transaction['arches']):
         raise ValueError(f"prepared targets {sorted(targets)} differ from transaction "
                          f"architectures {sorted(transaction['arches'])}")
-    has_tests = {}
+    plans = {}
     for arch in targets:
         plan_command = [args.rpmx, 'plan', str(recipe), '--arch', arch, '--json']
         if build_release:
             plan_command += ['--build-release', build_release]
         plan = json.loads(subprocess.check_output(plan_command, text=True))['plan']
-        has_tests[arch] = any(cell['tests'] for cell in plan['cells'])
+        plans[arch] = acceptance.selection(plan)
     write_json(bundle / 'manifest.json', {
         'schema': 2, 'package': args.package, 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
-        'sources': sources, 'targets': targets, 'has_tests': has_tests, 'recipe_hash': recipe_hash,
+        'sources': sources, 'targets': targets, 'acceptance_plans': plans, 'recipe_hash': recipe_hash,
         'dist_tag': profile.get('dist-tag'), 'build_release': build_release,
         'test_profile': digest(bundle / 'test-profile.yaml'),
         'view': transaction['interfaces'] if transaction else {},
@@ -350,7 +351,9 @@ def accept(args: Accept) -> None:
                    env=dict(os.environ, RPMX=args.rpmx) if args.rpmx else None)
     for name, expected in record['binaries'].items():
         verify_file(output / name, expected)
-    record['acceptance'] = 'passed' if data['has_tests'][args.arch] else 'not-required'
+    expected_plan = data['acceptance_plans'][args.arch]
+    record['acceptance_evidence'] = acceptance.receipt(output / 'acceptance', expected_plan, args.arch)
+    record['acceptance'] = 'passed' if expected_plan['cases'] else 'not-required'
     record['acceptance_repository'] = digest(args.repository / args.arch / 'repodata/repomd.xml')
     write_json(output / 'source-manifest.json', record)
 
@@ -382,9 +385,7 @@ def verify(args: Verify) -> None:
             data['package'], arch, digest(args.bundle / 'manifest.json')
         ):
             raise ValueError(f'build source differs for {arch}')
-        expected_acceptance = 'passed' if data['has_tests'][arch] else 'not-required'
-        if record['acceptance'] != expected_acceptance:
-            raise ValueError(f'package acceptance did not pass for {arch}')
+        acceptance.verify(record, data['acceptance_plans'][arch], arch)
         if not record['binaries'] or set(record['binaries']) != {rpm.name for rpm in directory.glob('*.rpm')}:
             raise ValueError(f'incomplete binary artifact for {arch}')
         for name, expected in record['binaries'].items():

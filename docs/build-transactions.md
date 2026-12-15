@@ -467,6 +467,21 @@ Export still needs all accepted subjects and source bundles. Queue recovery
 can also restore a completed binary pool. Neither operation requires a second
 download of both repository trees.
 
+### Verify native test coverage
+
+Source preparation records the required tests for each architecture in
+`acceptance_plans`. Each entry lists the matrix cell, output and test name
+and hashes the complete selected definitions. A recipe-wide test covers
+all outputs. Optional tests run only when explicitly selected locally.
+
+The native worker and candidate exporter both check the rpmx plan and raw
+report. Each required case must pass exactly once on its target architecture.
+A package with no required tests records `not-required` and has no report.
+The portable candidate retains the report digest and case results beside
+the binary checksums, source manifest digest and sealed repository checksum.
+Release checks the case results again. Older bundles without a plan need a
+fresh run. These receipts alone do not authorize reuse across generations.
+
 ### Restore a sealed acceptance batch
 
 Run this comparison on a trusted copy of the sealed transaction. Stage once

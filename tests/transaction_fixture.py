@@ -19,3 +19,13 @@ def checkpoint(*, pending=(), completed=None, arches=('x86_64',), wave=0, commit
                 builds=builds, policy={}, published={}, requested=names, repairs=[], requirements=[],
                 baseline={arch: [] for arch in arches}, baseline_interfaces={},
                 interfaces={name: dict.fromkeys(arches, 'one') for name in completed})
+
+
+ACCEPTANCE_PLAN = {'cells': [{'id': '', 'tests': [{'name': 'smoke'}]}]}
+
+
+def acceptance_report(arch):
+    return {'document': 'rpmx-run-report', 'version': 1, 'operation': 'accept',
+            'outcome': 'passed', 'acceptance': 'completed',
+            'tests': [{'name': 'smoke', 'cell_id': '', 'output': None, 'status': 'passed',
+                       'target_arch': arch, 'execution_arch': arch}]}

@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from eternal_build.evidence.acceptance import check_report, selection
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -38,9 +40,8 @@ def main():
     planned = subprocess.check_output(plan_command, text=True)
     (args.output / "plan.json").write_text(planned)
     plan = json.loads(planned)["plan"]
-    expected = sum(1 for cell in plan["cells"] for test in cell["tests"]
-                   if args.include_optional_tests or not test.get("optional", False))
-    if expected == 0:
+    expected = selection(plan, args.include_optional_tests)
+    if not expected['cases']:
         print(f"acceptance not requested: {args.recipe} has no selected package tests", file=sys.stderr)
         return
     command = [rpmx, "test", str(args.recipe), "--install-dir", str(args.install_dir),
@@ -58,12 +59,8 @@ def main():
     report = {}
     try:
         report = json.loads(result.read_text())
-        if not isinstance(report, dict):
-            raise TypeError("report must be an object")
-        complete = (report["document"] == "rpmx-run-report" and report["version"] == 1
-                    and report["outcome"] == "passed" and report["acceptance"] == "completed"
-                    and len(report["tests"]) == expected
-                    and all(case["status"] == "passed" for case in report["tests"]))
+        check_report(report, expected, args.arch)
+        complete = True
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"invalid acceptance report {result}: {error}", file=sys.stderr)
         complete = False
