@@ -10,25 +10,31 @@ package:
     AND LicenseRef-Public-Domain
   upstream: https://github.com/besser82/libxcrypt
 sources:
-- name: libxcrypt-4.5.2.tar.xz
-  kind: archive
-  digest: sha512:87b363e2bdc03ea993a9d154eb59a75ef77edd0490a9b58d443de4e1b4eec5196408a1eb9b739718fd92f565fe5157469c1ea3d336a4a54ac0947750b16c44c1
+# Upstream tag v4.5.2
+- name: libxcrypt-4.5.2
+  kind: git
+  digest: sha512:c8f8df77f08298c11604764102eb903e95cb0994f6ee0d23278fdc4703bf219ad38fd723f6be8b85a8cbcea1fe56dd70f1db0036b1e5188f409c6d5462bc5045
   locators:
-  - kind: https
-    url: https://github.com/besser82/libxcrypt/releases/download/v4.5.2/libxcrypt-4.5.2.tar.xz
+  - kind: git
+    url: https://github.com/besser82/libxcrypt.git
+    commit: db70b42bd7b2a5b00a8580c8dec0aa66791c950a
   extract:
-    format: tar.xz
+    format: tar.gz
     strip-components: 1
 build:
   root:
     profile: ../../profiles/native.profile.yaml
   packages:
+  - autoconf
+  - automake
+  - libtool
   - gcc
   - make
   - bash
   - coreutils
   - perl
   pipeline:
+  - runs: autoreconf -fi
   - uses: autotools/configure
     with:
       args:
