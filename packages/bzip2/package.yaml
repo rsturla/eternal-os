@@ -73,7 +73,7 @@ outputs:
       run:
         - bzip2-libs = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: file-roundtrip
         packages: [bash-binsh, coreutils, gcc, grep]
         script: |
           printf 'eternal bzip2 test\n' > /tmp/bzip2-test
@@ -83,6 +83,46 @@ outputs:
           bunzip2 /tmp/bzip2-test.bz2
           test "$(cat /tmp/bzip2-test)" = "eternal bzip2 test"
           bzip2 -c /tmp/bzip2-test | bzcat | grep -F 'eternal bzip2 test'
+      - name: known-stream
+        packages: [bash-binsh, coreutils, diffutils]
+        files: tests
+        script: |
+          bzip2 -d -c "$TEST_FILES/vectors/known.bz2" > known.output
+          cmp "$TEST_FILES/vectors/payload.bin" known.output
+      - name: binary-roundtrip
+        packages: [bash-binsh, coreutils, diffutils]
+        script: |
+          for i in {1..200}; do printf 'repeated payload %04d\000binary\377\n' "$i"; done > original
+          bzip2 -c original > compressed
+          bzip2 -t compressed
+          bzip2 -d -c compressed > restored
+          cmp original restored
+      - name: empty-stream
+        packages: [bash-binsh, coreutils]
+        script: |
+          : > empty
+          bzip2 -c empty > empty.compressed
+          bzip2 -d -c empty.compressed > empty.restored
+          [[ ! -s empty.restored ]]
+      - name: invalid-stream
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'not a compressed stream' > corrupt
+          status=0
+          bzip2 -d -c corrupt > invalid.out 2> invalid.log || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
+          test -s invalid.log
+      - name: truncated-stream
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          head -c 12 "$TEST_FILES/vectors/known.bz2" > truncated
+          status=0
+          bzip2 -d -c truncated > partial.out 2> truncated.log || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
+          test -s truncated.log
 
   - name: bzip2-libs
     summary: Libraries for applications using bzip2
@@ -102,6 +142,11 @@ outputs:
         packages: [binutils, grep]
         script: |
           bash "$TEST_FILES/soname.sh" /usr/lib64
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libbz2.so.[0-9]*"]
 
   - name: bzip2-devel
     summary: Development files for bzip2
@@ -129,6 +174,12 @@ outputs:
           patchelf --print-needed alias-consumer > alias-needed.txt
           grep -Fx 'libbz2.so.1' alias-needed.txt
           ./alias-consumer
+      - name: devel-api
+        packages: [gcc, glibc-devel]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/compression-api.c" -lbz2 -o probe
+          ./probe
 
   - name: bzip2-static
     summary: Static bzip2 library
@@ -141,6 +192,13 @@ outputs:
     dependencies:
       run:
         - bzip2-devel = ${package.version}-${package.release}
+    tests:
+      - name: static-api
+        packages: [gcc, glibc-devel]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/compression-api.c" /usr/lib*/libbz2.a -o probe
+          ./probe
 
   - name: bzip2-doc
     summary: Documentation for bzip2
