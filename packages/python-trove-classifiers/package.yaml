@@ -77,8 +77,27 @@ outputs:
     license:
     - /usr/share/licenses/python-${matrix.python.version}-trove-classifiers/**
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - 'from trove_classifiers import classifiers; assert "Programming Language :: Python :: 3" in classifiers'
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("trove-classifiers") == "${package.version}"
+      PY
+  - name: known-production-classifiers
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" ClassifierTests.test_known_production_classifiers
+  - name: supported-python-streams
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" ClassifierTests.test_supported_python_streams
+  - name: deprecation-replacement-is-available
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" ClassifierTests.test_deprecation_replacement_is_available
+  - name: cli-matches-canonical-data
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" ClassifierTests.test_cli_matches_canonical_data
