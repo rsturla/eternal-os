@@ -19,7 +19,7 @@ def graphql(query, **variables):
 
 
 def live(node):
-    return graphql('''query($id:ID!) {
+    pr = graphql('''query($id:ID!) {
       node(id:$id) { ... on PullRequest {
         headRefOid baseRefName state isDraft mergeQueueEntry { id position }
         timelineItems(last:2, itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
@@ -28,6 +28,11 @@ def live(node):
         }
       } }
     }''', id=node)['node']
+    # GitHub can briefly return a null event immediately after dequeue.
+    # Reconcile again before deciding who removed the entry.
+    if pr and any(event is None for event in pr['timelineItems']['nodes']):
+        raise ValueError('incomplete merge queue timeline')
+    return pr
 
 
 def eligible(pr, head):

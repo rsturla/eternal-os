@@ -196,6 +196,17 @@ class Integration(unittest.TestCase):
             self.assertFalse(queue_rebuild.begin(self.state, pull, attempt))
             self.assertIn('limit', attempt['blocked'])
 
+    def test_incomplete_queue_event_retries_without_changing_intent(self):
+        rebuild = dict(node='PR', head='head', addition='event', started=queue.time.time())
+        state = dict(rebuilds={'1': rebuild.copy()})
+        pull = dict(number=1, draft=False, head=dict(sha='head', repo=dict(full_name='owner/repo')))
+        pr = dict(timelineItems=dict(nodes=[dict(id='event'), None]))
+        with patch.dict('os.environ', GITHUB_REPOSITORY='owner/repo'), \
+                patch.object(queue_rebuild, 'graphql', return_value=dict(node=pr)) as query:
+            queue_rebuild.maintain(state, [pull], queue.outcome)
+        query.assert_called_once()
+        self.assertEqual(state['rebuilds']['1'], rebuild)
+
     def test_rebuild_cannot_restore_withdrawn_or_changed_intent(self):
         rebuild = dict(head='head', addition='event')
         removal = dict(reason='manual', actor=dict(login='github-actions'))
