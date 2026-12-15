@@ -51,3 +51,15 @@ outputs:
         packages: [pkgconf]
         script: |
           test "$(pkg-config --modversion xtrans)" = "1.6.0"
+      - name: transport-header
+        packages: [bash-binsh, pkgconf]
+        script: |
+          include=$(pkg-config --variable=includedir xtrans)
+          test -n "$include"
+          test -s "$include/X11/Xtrans/Xtrans.h"
+      - name: transport-implementation
+        packages: [bash-binsh, pkgconf]
+        script: |
+          include=$(pkg-config --variable=includedir xtrans)
+          test -n "$include"
+          test -s "$include/X11/Xtrans/transport.c"
