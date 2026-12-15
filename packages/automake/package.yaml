@@ -64,23 +64,36 @@ outputs:
     - autoconf
     - perl
   tests:
-  - name: generate
-    packages:
-      - findutils
-      - gawk
-      - make
-      - tar
-      - gzip
+  - name: test-harness
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, findutils, gawk, make, tar, gzip]
+    files: tests
     script: |
-      mkdir /tmp/automake-test
-      cd /tmp/automake-test
-      printf 'AC_INIT([smoke], [1])\nAM_INIT_AUTOMAKE([foreign])\nAC_CONFIG_FILES([Makefile])\nAC_OUTPUT\n' > configure.ac
-      printf 'EXTRA_DIST = configure.ac\n' > Makefile.am
-      aclocal
-      autoconf
-      automake --add-missing --copy
-      ./configure
-      make dist
+      sh "$TEST_FILES/configure.sh"
+      make -j2 check
+      grep -F ':test-result: PASS' hello.trs
+  - name: install-program
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, findutils, gawk, make, tar, gzip]
+    files: tests
+    script: |
+      sh "$TEST_FILES/configure.sh"
+      make install
+      [[ $(dest/bin/hello) == 'Eternal automake fixture' ]]
+  - name: uninstall-program
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, findutils, gawk, make, tar, gzip]
+    files: tests
+    script: |
+      sh "$TEST_FILES/configure.sh"
+      make install
+      test -x dest/bin/hello
+      make uninstall
+      test ! -e dest/bin/hello
+  - name: distribution
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, diffutils, findutils, gawk, make, tar, gzip]
+    files: tests
+    script: |
+      sh "$TEST_FILES/configure.sh"
+      make distcheck
+      test -s eternal-fixture-1.0.tar.gz
 - name: automake-doc
   files:
     license:
