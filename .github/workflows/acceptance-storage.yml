@@ -198,5 +198,4 @@ jobs:
             --state "$batch/transaction/state.json" --artifacts "$batch/pool" \
             --repository "$batch/repository" --output "$RUNNER_TEMP/results"
           receipt="$RUNNER_TEMP/results/accepted-abi-app-$ARCH/abi-app/$ARCH/source-manifest.json"
-          echo "$RECEIPT  $receipt" | sha256sum -c -
-          jq -e '.acceptance == "passed"' "$receipt"
+          python3 "$GITHUB_WORKSPACE/tests/hosted_acceptance.py" compare "$receipt"

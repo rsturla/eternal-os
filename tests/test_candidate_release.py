@@ -113,6 +113,18 @@ class AcceptedCandidate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no accepted binary'):
             EXPORT.verify_candidate(self.candidate, TREE)
 
+    def test_replay_ignores_attempt_specific_logs_and_binds_installed_inputs(self):
+        path = self.candidate / 'packages/probe/aarch64/source-manifest.json'
+        record = json.loads(path.read_bytes())
+        original = acceptance.replay_digest(record)
+        evidence = record['acceptance_evidence']
+        evidence['report'] = 'd' * 64
+        root = evidence['roots'][0]
+        root['lock'] = 'e' * 64
+        self.assertEqual(original, acceptance.replay_digest(record))
+        root['packages'][0]['checksum'] = 'sha512:' + 'd' * 128
+        self.assertNotEqual(original, acceptance.replay_digest(record))
+
     def test_relocated_export_rejects_changed_test_provider(self):
         pool = self.root / 'pool'
         other = self.root / 'relocated'
