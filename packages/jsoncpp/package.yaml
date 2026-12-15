@@ -11,12 +11,14 @@ package:
   license: MIT
   upstream: https://github.com/open-source-parsers/jsoncpp
 sources:
-- name: jsoncpp-1.9.8.tar.gz
-  kind: archive
-  digest: sha512:849957d9c87edc1d375698a9ea2709b7304cabc2b05ba180dc09f68653e32316e1ae4fe0108ab63ec7b56d255ccbc6ccf8715cf8396c1438edda775bec74b05b
+# Upstream tag 1.9.8
+- name: jsoncpp-1.9.8
+  kind: git
+  digest: sha512:27f190d4800da5a20106c7eec22e016b8ddc455a1b80afbc79ccd9450be95424c6b94748ea0b751e5873d0d8a6a1714b94f885e99cbc2dd0bfdc3d6e7fd89a66
   locators:
-  - kind: https
-    url: https://github.com/open-source-parsers/jsoncpp/archive/refs/tags/1.9.8.tar.gz
+  - kind: git
+    url: https://github.com/open-source-parsers/jsoncpp.git
+    commit: 8519b8381f3c741ad1421f88237b1deda0b11412
   extract:
     format: tar.gz
     strip-components: 1
