@@ -84,6 +84,11 @@ outputs:
     - python3
     script: |
       python3 -c 'import ctypes; ctypes.CDLL("libidn2.so.0")'
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libidn2.so.[0-9]*"]
 - name: libidn2-devel
   files:
     include:
@@ -95,7 +100,7 @@ outputs:
     run:
     - libidn2-libs = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
+  - name: ascii-domain
     packages:
     - gcc
     - glibc-devel
@@ -107,6 +112,45 @@ outputs:
       EOF
       gcc /tmp/test.c $(pkg-config --cflags --libs libidn2) -o /tmp/test
       /tmp/test
+  - name: idna-round-trip
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <string.h>
+      #include <idn2.h>
+      int main(void) {
+        uint8_t *ascii = NULL;
+        char *unicode = NULL;
+        const char *domain = "m\303\274nchen.de";
+        assert(idn2_lookup_u8((const uint8_t *)domain, &ascii,
+                              IDN2_NFC_INPUT | IDN2_NONTRANSITIONAL) == IDN2_OK);
+        assert(!strcmp((char *)ascii, "xn--mnchen-3ya.de"));
+        assert(idn2_to_unicode_8z8z((char *)ascii, &unicode, 0) == IDN2_OK);
+        assert(!strcmp(unicode, domain));
+        idn2_free(ascii);
+        idn2_free(unicode);
+        return 0;
+      }
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libidn2) -o probe
+      ./probe
+  - name: invalid-utf8
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <stdlib.h>
+      #include <idn2.h>
+      int main(void) {
+        uint8_t *ascii = NULL;
+        assert(idn2_lookup_u8((const uint8_t *)"\377.example", &ascii, 0) != IDN2_OK);
+        idn2_free(ascii);
+        return 0;
+      }
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libidn2) -o probe
+      ./probe
 - name: libidn2-doc
   files:
     include:

@@ -98,6 +98,47 @@ outputs:
       printf "payload\n" > /tmp/curl-input
       curl --fail --silent file:///tmp/curl-input -o /tmp/curl-output
       cmp /tmp/curl-input /tmp/curl-output
+  - name: missing-file
+    packages: [bash-binsh]
+    script: |
+      status=0
+      curl --fail --silent "file://$PWD/missing" || status=$?
+      test "$status" = 37
+  - name: http-download
+    packages: [bash-binsh, python3]
+    files: tests
+    script: |
+      python3 -I "$TEST_FILES/transfers.py" Http.test_download
+  - name: http-redirect
+    packages: [bash-binsh, python3]
+    files: tests
+    script: |
+      python3 -I "$TEST_FILES/transfers.py" Http.test_redirect
+  - name: http-missing
+    packages: [bash-binsh, python3]
+    files: tests
+    script: |
+      python3 -I "$TEST_FILES/transfers.py" Http.test_missing
+  - name: http-post
+    packages: [bash-binsh, python3]
+    files: tests
+    script: |
+      python3 -I "$TEST_FILES/transfers.py" Http.test_post
+  - name: tls-untrusted
+    packages: [bash-binsh, python3, openssl3]
+    files: tests
+    script: |
+      python3 -I "$TEST_FILES/transfers.py" Tls.test_untrusted
+  - name: tls-trusted
+    packages: [bash-binsh, python3, openssl3]
+    files: tests
+    script: |
+      python3 -I "$TEST_FILES/transfers.py" Tls.test_trusted
+  - name: tls-wrong-host
+    packages: [bash-binsh, python3, openssl3]
+    files: tests
+    script: |
+      python3 -I "$TEST_FILES/transfers.py" Tls.test_wrong_host
 - name: curl-libs
   files:
     license:
@@ -116,11 +157,20 @@ outputs:
     provides:
     - libcurl = ${package.version}-${package.release}
   tests:
-  - name: load
-    packages:
-      - python3
+  - name: runtime-version
+    packages: [bash-binsh, python3]
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libcurl.so.4")'
+      python3 -I - <<'PY'
+      import ctypes
+      lib = ctypes.CDLL("libcurl.so.4")
+      lib.curl_version.restype = ctypes.c_char_p
+      assert lib.curl_version().startswith(b"libcurl/")
+      PY
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libcurl.so.[0-9]*"]
 - name: curl-devel
   files:
     license:
@@ -135,18 +185,19 @@ outputs:
     provides:
     - libcurl-devel = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc
-      - glibc-devel
-      - pkgconf
+  - name: write-callback
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
     script: |
-      cat > /tmp/test.c <<'EOF'
-      #include <curl/curl.h>
-      int main(void) { if (curl_global_init(CURL_GLOBAL_DEFAULT)) return 1; CURL *c = curl_easy_init(); if (!c) return 1; curl_easy_cleanup(c); curl_global_cleanup(); return 0; }
-      EOF
-      gcc /tmp/test.c $(pkg-config --cflags --libs libcurl) -o /tmp/test
-      /tmp/test
+      gcc -Wall -Werror "$TEST_FILES/transfer.c" $(pkg-config --cflags --libs libcurl) -o transfer
+      printf 'payload\n' > input
+      ./transfer "file://$PWD/input"
+  - name: missing-file-api
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
+    script: |
+      gcc -Wall -Werror "$TEST_FILES/transfer.c" $(pkg-config --cflags --libs libcurl) -o transfer
+      ./transfer "file://$PWD/missing" --missing
 - name: curl-doc
   files:
     license:

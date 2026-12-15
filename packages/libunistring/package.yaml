@@ -63,13 +63,11 @@ outputs:
         - /usr/share/licenses/libunistring/COPYING
         - /usr/share/licenses/libunistring/COPYING.LIB
     tests:
-      - name: installed
-        packages: [bash-binsh]
-        script: |
-          for lib in /usr/lib64/libunistring.so.* /usr/lib/libunistring.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libunistring.so.[0-9]*"]
 
   - name: libunistring-devel
     summary: Development files for libunistring
@@ -85,7 +83,7 @@ outputs:
       run:
         - libunistring = ${package.version}-${package.release}
     tests:
-      - name: link
+      - name: byte-length
         packages: [gcc, glibc-devel, bash-binsh, coreutils]
         script: |
           cat > /tmp/u8.c <<'EOF'
@@ -100,6 +98,119 @@ outputs:
           EOF
           gcc /tmp/u8.c -lunistring -o /tmp/u8
           test "$(/tmp/u8)" = 7
+      - name: utf8-validation
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <unistr.h>
+          int main(void) {
+            const uint8_t s[] = "M\303\274nchen";
+            assert(u8_check(s, sizeof s - 1) == NULL);
+            const uint8_t bad[] = {0xff};
+            assert(u8_check(bad, 1) == bad);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lunistring -o probe
+          ./probe
+      - name: uppercase
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <unicase.h>
+          int main(void) {
+            const uint8_t s[] = "M\303\274nchen";
+            size_t length = 0;
+            uint8_t *upper = u8_toupper(s, sizeof s - 1, NULL, NULL, NULL, &length);
+            assert(upper && length == 8 && !memcmp(upper, "M\303\234NCHEN", 8));
+            free(upper);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lunistring -o probe
+          ./probe
+      - name: normalize-nfc
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <uninorm.h>
+          int main(void) {
+            size_t length = 0;
+            const uint8_t decomposed[] = "e\314\201";
+            uint8_t *normalized = u8_normalize(UNINORM_NFC, decomposed, 3, NULL, &length);
+            assert(normalized && length == 2 && !memcmp(normalized, "\303\251", 2));
+            free(normalized);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lunistring -o probe
+          ./probe
+      - name: alphabetic-property
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <unictype.h>
+          int main(void) {
+            assert(uc_is_alpha(0x00fc));
+            assert(!uc_is_alpha('0'));
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lunistring -o probe
+          ./probe
+      - name: locale-collation
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <uninorm.h>
+          int main(void) {
+            /* Missing configure-time iconv modules used to disable these APIs even for
+               ASCII. Exercise the installed library in the default C locale. */
+            int comparison = 0;
+            assert(u8_normcoll((const uint8_t *)"alpha", 5,
+                              (const uint8_t *)"beta", 4, UNINORM_NFC, &comparison) == 0);
+            assert(comparison < 0);
+            assert(u8_normcoll((const uint8_t *)"alpha", 5,
+                              (const uint8_t *)"alpha", 5, UNINORM_NFC, &comparison) == 0);
+            assert(comparison == 0);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lunistring -o probe
+          ./probe
+      - name: format-utf8
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <unistdio.h>
+          int main(void) {
+            uint8_t *formatted = NULL;
+            assert(u8_asprintf(&formatted, "value: %s %d", "eternal", 42) == 17);
+            assert(formatted && !strcmp((const char *)formatted, "value: eternal 42"));
+            free(formatted);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lunistring -o probe
+          ./probe
 
   - name: libunistring-doc
     summary: Documentation for libunistring
