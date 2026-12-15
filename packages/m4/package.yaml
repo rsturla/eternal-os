@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
 # GNU macro processor. Part of the minimal Eternal userland and the
-# bootstrap tool set. The source is the upstream release tarball.
+# bootstrap tool set.
 schema: 2
 
 package:
@@ -18,24 +18,53 @@ package:
     product: m4
 
 sources:
-  - name: m4-1.4.21.tar.xz
-    kind: archive
-    digest: "sha512:efe5ec212f6431129a79667f098b2efe2e824122112f73a675deccb9c0d8c9b0bc9e3bf50c9cd5c0b894dc0af1b3f02253e5e67893fb9548a6a9d3bed7c829f7"
+  # Upstream tag v1.4.21
+  - name: m4-1.4.21
+    kind: git
+    digest: sha512:26e37b77d9753bb281cd3abd3139f371414c914ceaac0d35d2d76af96670482446b3900a4e0d80755760038ba3e517fbd0d947e915c4956e50e350e5f647ca82
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/m4/m4-1.4.21.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/m4/m4-1.4.21.tar.xz
+      - kind: git
+        url: https://git.savannah.gnu.org/git/m4.git
+        commit: fe2f13ab9ab9b3e712c6529f0b2a49a81feb6ce2
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
+  # Use the submodule commit recorded by upstream.
+  - name: gnulib
+    kind: git
+    digest: sha512:d1e5113e3d414fc2b855d13ddddab367304a4c1132c654af834b4ceafb38e75408023ee50920cd2c44d87861c220309d214ff70ebe5ecb9e190855cd6a9cf201
+    locators:
+      - kind: git
+        url: https://git.savannah.gnu.org/git/gnulib.git
+        commit: c6842ec25c6d5b1596da4eb6b68603f9578b23e9
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: gnulib
+  # Use the submodule commit recorded by upstream.
+  - name: bootstrap
+    kind: git
+    digest: sha512:b4fd9c2b81826eac6a91a2153c96af7d3753721ddd4862bc1bcdd8b0bde5ed7d9faedd5281b87b06ecc89c0da0c66f140d587b341eb6074c19e75ac86b583015
+    locators:
+      - kind: git
+        url: https://github.com/gnulib-modules/bootstrap.git
+        commit: a42785aaa63db8a824292f87bc1a3f8863942601
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: gl-mod/bootstrap
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gcc, make, bash, coreutils, autoconf, automake, perl, python3, gettext, help2man, texinfo, xz, tar, libtool, gperf]
   pipeline:
+    - runs: |
+        echo "${package.version}" > .tarball-version
+        ./bootstrap --skip-git --skip-po --gnulib-srcdir="$PWD/gnulib"
     - uses: autotools/configure
+      with:
+        args: [--disable-nls]
     - uses: make/build
     - uses: make/install
     - runs: |
