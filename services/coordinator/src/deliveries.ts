@@ -53,7 +53,7 @@ export class Deliveries extends DurableObject<Bindings> {
   }
 
   async launchFixture() {
-    const result = await launchFixture(this.ctx.storage.sql, this.env);
+    const result = await launchFixture(this.ctx.storage, this.env);
     if (result?.run && this.env.DISPATCH_PROBE_SHA)
       await scheduleReview(
         this.ctx.storage,
@@ -141,7 +141,10 @@ export class Deliveries extends DurableObject<Bindings> {
       return;
     }
     const pending = await review(this.ctx.storage);
-    if (pending) return verifyReview(this.ctx.storage, this.env, pending);
+    if (pending)
+      return verifyReview(this.ctx.storage, this.env, pending, () =>
+        this.launchFixture(),
+      );
     if (this.env.SHADOW_CHECKS === true) await this.reports.drain(this.env);
   }
 

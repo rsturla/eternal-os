@@ -1,7 +1,8 @@
+import { review, watchLaunch } from "./verification";
 // Hosted smoke test only. The caller cannot provide a plan, checkpoint or evidence.
 import fixture from "../../../../tests/fixtures/wave.json";
 import { sha256Hex } from "../sha256";
-import { AssignmentConflict, RetryExhausted } from "./attempts";
+import { AssignmentConflict, boundRun, RetryExhausted } from "./attempts";
 import type { Bindings } from "../env";
 import { dispatchFixture, DispatchPreflightError } from "../github/dispatch";
 import { Journal } from "./journal";
@@ -45,11 +46,29 @@ export function claimFixture(sql: SqlStorage, assignment: string, run: string) {
 
 // Insert before sending. If the POST succeeds but its response is lost, only
 // the authenticated runner can fill the missing run ID until this lease expires.
-export async function launchFixture(sql: SqlStorage, env: Bindings) {
+export async function launchFixture(
+  storage: DurableObjectStorage,
+  env: Bindings,
+) {
+  const sql = storage.sql;
+  const prior = await review(storage);
+  // Re-delivery after lease expiry must still return the confirmed launch.
+  if (prior) {
+    const confirmed = prior.run ?? boundRun(sql, prior.assignment);
+    if (confirmed) return { assignment: prior.assignment, run: confirmed };
+    if (prior.state !== "pending") return null;
+  }
   const attempt = await prepareFixture(sql);
   if (!attempt) return null;
   const { assignment, run } = attempt;
   if (run) return { assignment, run };
+  if (env.DISPATCH_PROBE_SHA)
+    await watchLaunch(
+      storage,
+      assignment,
+      attempt.expires,
+      env.DISPATCH_PROBE_SHA,
+    );
   const inserted = sql
     .exec(
       "INSERT INTO launches(assignment) VALUES(?) ON CONFLICT DO NOTHING RETURNING assignment",

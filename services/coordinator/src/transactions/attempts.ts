@@ -22,6 +22,17 @@ const attempt = z.strictObject({
 });
 export type Attempt = z.infer<typeof attempt>;
 
+// Recovery may need the binding after the lease expires. Never use this
+// lookup to authorize new work or to validate a result.
+export function boundRun(sql: SqlStorage, assignment: string) {
+  return sql
+    .exec<{ run: string | null }>(
+      "SELECT run FROM attempts WHERE assignment=?",
+      hex.parse(assignment),
+    )
+    .one().run;
+}
+
 // The dispatch unit is a frozen wave. Its build reservation manifest covers
 // all sources and architectures. Retries may change only the attempt and lease.
 export class Attempts {

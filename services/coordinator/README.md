@@ -277,11 +277,16 @@ separate Actions-only installation token and accepts no workflow or branch
 parameters. It checks the integration branch tip before dispatch. The
 runner must prove the deployment SHA again when it claims work.
 
-The Worker saves its intent before the GitHub request. A confirmed response
-binds the returned run ID. HTTP 202 means the dispatch is unconfirmed.
-A participating runner can still claim its assignment. Redelivering the
-launch request consults the stored intent and cannot create a second run
-under that lease. A bound run ID alone proves nothing about its outcome.
+The Worker saves its intent and schedules an alarm before the GitHub
+request. If the response is lost, the runner can claim the assignment.
+At lease expiry the alarm looks up the stored run before attempting another
+dispatch. A bound run goes to verification. An unclaimed lease can retry
+with the original reservation until the three-attempt budget is exhausted.
+A stale alarm cannot replace a newer assignment's timer.
+
+A confirmed response binds the returned run ID. HTTP 202 means the
+dispatch is unconfirmed. A repeated launch returns the confirmed run ID
+even after the lease expires. A bound run ID alone proves nothing about its outcome.
 Inspect the child run before disabling the fixture as above.
 
 If installation authentication or branch verification fails before sending
