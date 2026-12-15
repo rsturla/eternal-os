@@ -18,14 +18,16 @@ package:
     product: python
 
 sources:
-  - name: Python-3.15.2.tar.xz
-    kind: archive
-    digest: "sha512:ee1040e04ad163ece3493a698d49c4e899be2ed4360e0409734f4bfbb67afe9e583a69aec4fd1534834eea71f3e601545d22f2be87220b8ba6ca2d8355c2f321"
+  # Upstream tag v3.15.2
+  - name: Python-3.15.2
+    kind: git
+    digest: sha512:838ea3cc6766854f3e07cd0e96d6a7c84bf1ec8c0bf3ee4fa8c42a4aba652cfb11341c6508912e8171b0b5d5ea49fa2856f2aad6659033182aa0673ba55c0ca1
     locators:
-      - kind: https
-        url: https://www.python.org/ftp/python/3.15.2/Python-3.15.2.tar.xz
+      - kind: git
+        url: https://github.com/python/cpython.git
+        commit: 5e58eaad7c58df58dfa8ea549c87996e01dd1077
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
