@@ -101,7 +101,12 @@ class RecipePolicy(unittest.TestCase):
                     if not name.endswith("-static"):
                         self.assertNotIn("@static", includes)
                     if "static-archive" in output.get("lint", {}).get("allow", []):
-                        self.assertRegex(name, r"^(binutils-devel|gcc-\d+|glibc-\d+\.\d+-devel)$")
+                        # Clang selects compiler-rt archives even for dynamically linked executables.
+                        llvm = re.fullmatch(r"llvm-(\d+)", package)
+                        if llvm and name == f"compiler-rt-{llvm[1]}":
+                            self.assertIn(f"/usr/lib/{package}/lib/clang/{llvm[1]}/lib/**", includes)
+                        else:
+                            self.assertRegex(name, r"^(binutils-devel|gcc-\d+|glibc-\d+\.\d+-devel)$")
                     deps = output.get("dependencies", {})
                     run = deps.get("run", [])
                     self.assertNotIn("filesystem", run)
