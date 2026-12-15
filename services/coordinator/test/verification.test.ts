@@ -98,9 +98,9 @@ it("blocks a superseded deployment without calling GitHub", async () => {
 
 it("recovers a bound run if the object dies before review scheduling", async () => {
   const assignment = await usingStorage(async (storage) => {
-    const attempt = await prepareFixture(storage.sql);
+    const attempt = await prepareFixture(storage);
     await watchLaunch(storage, attempt!.assignment, attempt!.expires, sha);
-    expect(claimFixture(storage.sql, attempt!.assignment, "123")).toBe(true);
+    expect(claimFixture(storage, attempt!.assignment, "123")).toBe(true);
     return attempt!.assignment;
   });
   await abortAllDurableObjects();
@@ -118,7 +118,7 @@ it("recovers a bound run if the object dies before review scheduling", async () 
 it("waits for an unknown dispatch to expire and reconciles exhaustion", async () => {
   const retry = vi.fn().mockResolvedValue(null);
   await usingStorage(async (storage) => {
-    const attempt = await prepareFixture(storage.sql);
+    const attempt = await prepareFixture(storage);
     await watchLaunch(storage, attempt!.assignment, attempt!.expires, sha);
     const pending = (await review(storage))!;
     await verifyReview(storage, config, pending, retry);
@@ -182,7 +182,7 @@ it("retries an ambiguous launch only after expiry and keeps the confirmed run", 
       const next = (await review(storage))!;
       expect(next.assignment).not.toBe(pending.assignment);
       expect(next.run).toBe("321");
-      expect(claimFixture(storage.sql, pending.assignment, "123")).toBe(false);
+      expect(claimFixture(storage, pending.assignment, "123")).toBe(false);
       clock.mockReturnValue((pending.expires! + 1800) * 1000);
       expect((await launch())?.run).toBe("321");
       expect(dispatch).toHaveBeenCalledTimes(2);

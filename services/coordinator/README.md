@@ -256,6 +256,24 @@ The caller must verify the planner source, reservation contents, GitHub run
 and evidence independently. The journal enforces ordering and identity.
 It does not issue GitHub requests, grant access to R2 or authorize a release.
 
+### Recovering part of a build wave
+
+The journal commits the build decision and its [expected targets](src/transactions/targets.ts)
+in one SQLite transaction. Each recipe has one shared source target and one
+native target per requested architecture. The verifier records a digest for
+each checked result under the active assignment and GitHub run. A native
+result must reference the recorded source. A retry can fill gaps but cannot
+replace a verified result. The planner receives a new checkpoint only when
+all targets have receipts and the verifier accepts the complete wave.
+
+The [batch planner](src/transactions/batches.ts) takes a single wave inventory,
+one runner pool and per-package measurements. The caller supplies available
+slots after reservations and throttling, plus time and disk budgets after
+setup and upload margins. Unmeasured packages run alone. Oversized targets
+are reported separately so smaller work can continue. A zero slot budget
+defers all otherwise eligible work. These decisions are local simulations
+until the hosted adapter supplies measurements and verified receipts.
+
 ### Hosted assignment test
 
 The optional `dispatch-fixture` job uses the [shared planner fixture](../../tests/fixtures/wave.json)

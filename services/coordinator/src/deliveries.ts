@@ -49,7 +49,7 @@ export class Deliveries extends DurableObject<Bindings> {
   }
 
   async prepareFixture() {
-    return (await prepareFixture(this.ctx.storage.sql))?.assignment ?? null;
+    return (await prepareFixture(this.ctx.storage))?.assignment ?? null;
   }
 
   async launchFixture(expectedSha?: string) {
@@ -70,7 +70,7 @@ export class Deliveries extends DurableObject<Bindings> {
   }
   async claimFixture(assignment: string, run: string) {
     const storage = this.ctx.storage;
-    const accepted = claimFixture(storage.sql, assignment, run);
+    const accepted = claimFixture(storage, assignment, run);
     // The child can arrive even if GitHub lost the dispatch response.
     if (
       accepted &&

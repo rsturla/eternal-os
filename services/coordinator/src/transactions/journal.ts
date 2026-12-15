@@ -1,5 +1,6 @@
 import { sha256Hex } from "../sha256";
 import { Attempts, AssignmentConflict, RetryExhausted } from "./attempts";
+import { Targets, type TargetResult } from "./targets";
 import { z } from "zod";
 import { readWave, type Wave } from "../wave";
 
@@ -37,11 +38,16 @@ const active = new Set<Phase>(["planning", "building", "sealing", "accepting"]);
 // A trusted caller supplies immutable object references after verification.
 // The last committed row is the cursor. There is no second mutable copy to repair.
 export class Journal {
+  private targets: Targets;
+  private sql: SqlStorage;
   private attempts: Attempts;
   constructor(
-    private sql: SqlStorage,
+    private storage: DurableObjectStorage,
     now: () => number = () => Math.floor(Date.now() / 1000),
   ) {
+    const { sql } = storage;
+    this.sql = sql;
+    this.targets = new Targets(sql);
     this.attempts = new Attempts(sql, now);
     sql.exec(`CREATE TABLE IF NOT EXISTS transitions (
       revision TEXT NOT NULL, version INTEGER NOT NULL, checkpoint TEXT NOT NULL,
@@ -123,7 +129,8 @@ export class Journal {
     const current = this.current(revision, version);
     if (current.phase !== "planning")
       throw new Error("No planner decision expected");
-    const { decision } = readWave(JSON.parse(text), current);
+    const plan = readWave(JSON.parse(text), current);
+    const { decision } = plan;
     if (version > 1) {
       const previous = this.at(revision, version - 1);
       if (
@@ -133,11 +140,15 @@ export class Journal {
       )
         throw new Error("Invalid planner sequence");
     }
-    return this.append({
-      ...current,
-      version: version + 1,
-      phase: stages[decision.action],
-      reference,
+    return this.storage.transactionSync(() => {
+      const next = this.append({
+        ...current,
+        version: version + 1,
+        phase: stages[decision.action],
+        reference,
+      });
+      this.targets.initialize(next, plan);
+      return next;
     });
   }
 
@@ -170,6 +181,24 @@ export class Journal {
     );
   }
 
+  inventory(revision: string, version: number) {
+    return this.targets.inventory(this.current(revision, version));
+  }
+
+  // Called only by the independent verifier, never by the build job itself.
+  recordTarget(
+    revision: string,
+    version: number,
+    proof: { assignment: string; run: string },
+    result: TargetResult,
+  ) {
+    const current = this.current(revision, version);
+    if (current.phase !== "building")
+      throw new AssignmentConflict("Not a build");
+    this.attempts.bind(current, proof.assignment, proof.run, "verify");
+    this.targets.record(current, proof.assignment, result);
+  }
+
   // Only the Python advance step increments the wave. Sealing pins repositories
   // in the same wave. Acceptance records evidence against that sealed checkpoint.
   verified(
@@ -199,6 +228,11 @@ export class Journal {
     const accepting = current.phase === "accepting";
     if ((current.checkpoint === checkpoint) !== accepting)
       throw new Error("Unexpected checkpoint change");
+    if (
+      current.phase === "building" &&
+      this.targets.inventory(current).some((item) => !item.receipt)
+    )
+      throw new AssignmentConflict("Incomplete build targets");
     return this.append({
       revision,
       version: version + 1,

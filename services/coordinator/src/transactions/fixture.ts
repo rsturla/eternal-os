@@ -10,9 +10,11 @@ import { Journal } from "./journal";
 const { revision, checkpoint, wave } = fixture;
 const encode = (text: string) => new TextEncoder().encode(text);
 
-export async function prepareFixture(sql: SqlStorage) {
-  sql.exec("CREATE TABLE IF NOT EXISTS launches(assignment TEXT PRIMARY KEY)");
-  const journal = new Journal(sql);
+export async function prepareFixture(storage: DurableObjectStorage) {
+  storage.sql.exec(
+    "CREATE TABLE IF NOT EXISTS launches(assignment TEXT PRIMARY KEY)",
+  );
+  const journal = new Journal(storage);
   const text = JSON.stringify(fixture);
   const plan = await sha256Hex(encode(text));
   const reservation = await sha256Hex(encode("fixture-reservations:" + plan));
@@ -33,8 +35,12 @@ export async function prepareFixture(sql: SqlStorage) {
   }
 }
 
-export function claimFixture(sql: SqlStorage, assignment: string, run: string) {
-  const journal = new Journal(sql);
+export function claimFixture(
+  storage: DurableObjectStorage,
+  assignment: string,
+  run: string,
+) {
+  const journal = new Journal(storage);
   try {
     journal.claim(revision, 2, assignment, run);
     return true;
@@ -58,7 +64,7 @@ export async function launchFixture(
     if (confirmed) return { assignment: prior.assignment, run: confirmed };
     if (prior.state !== "pending") return null;
   }
-  const attempt = await prepareFixture(sql);
+  const attempt = await prepareFixture(storage);
   if (!attempt) return null;
   const { assignment, run } = attempt;
   if (run) return { assignment, run };
@@ -88,7 +94,7 @@ export async function launchFixture(
     console.warn("Unconfirmed staging dispatch", assignment);
     return { assignment, run: null };
   }
-  if (!claimFixture(sql, assignment, dispatched))
+  if (!claimFixture(storage, assignment, dispatched))
     throw new AssignmentConflict("Unexpected dispatched run");
   return { assignment, run: dispatched };
 }

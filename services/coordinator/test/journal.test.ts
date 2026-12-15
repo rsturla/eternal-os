@@ -16,7 +16,7 @@ const sealed = "d".repeat(64);
 const evidence = "e".repeat(64);
 const withJournal = <T>(fn: (j: Journal) => T) =>
   runInDurableObject(env.DELIVERIES.getByName(env.REPOSITORY_ID), (_, ctx) =>
-    fn(new Journal(ctx.storage.sql)),
+    fn(new Journal(ctx.storage)),
   );
 async function plan(j: Journal, version: number, blob: unknown) {
   const text = JSON.stringify(blob);
@@ -39,6 +39,29 @@ async function claim(j: Journal, version: number) {
   j.claim(revision, version, assignment, run);
   return { assignment, run };
 }
+function finish(j: Journal, proof: { assignment: string; run: string }) {
+  const targets = j.inventory(revision, 2);
+  for (const platform of ["source", "x86_64", "aarch64"] as const) {
+    for (const [index, target] of targets.entries()) {
+      if (target.platform !== platform || target.receipt) continue;
+      const source =
+        platform === "source"
+          ? null
+          : j
+              .inventory(revision, 2)
+              .find(
+                (row) => row.name === target.name && row.platform === "source",
+              )!.receipt;
+      j.recordTarget(revision, 2, proof, {
+        name: target.name,
+        platform,
+        source,
+        receipt: String(index + 1).repeat(64),
+      });
+    }
+  }
+}
+
 afterEach(async () => {
   await reset();
 });
@@ -47,9 +70,9 @@ it("resumes the Python build, seal and acceptance sequence after eviction", asyn
   await withJournal(async (j) => {
     expect(j.start(start).version).toBe(1);
     expect((await plan(j, 1, fixture)).phase).toBe("building");
-    expect(
-      j.verified(revision, 2, built, evidence, await claim(j, 2)),
-    ).toMatchObject({
+    const proof = await claim(j, 2);
+    finish(j, proof);
+    expect(j.verified(revision, 2, built, evidence, proof)).toMatchObject({
       wave: 1,
       phase: "planning",
     });
@@ -138,7 +161,7 @@ it("persists an intent before dispatch, binds one run and keeps reservations acr
   let now = 100;
   const resume = <T>(fn: (j: Journal) => T) =>
     runInDurableObject(env.DELIVERIES.getByName(env.REPOSITORY_ID), (_, ctx) =>
-      fn(new Journal(ctx.storage.sql, () => now)),
+      fn(new Journal(ctx.storage, () => now)),
     );
   const first = await resume(async (j) => {
     j.start(start);
@@ -172,6 +195,7 @@ it("persists an intent before dispatch, binds one run and keeps reservations acr
       "Inactive",
     );
     j.claim(revision, 2, retry.assignment, "456");
+    finish(j, { assignment: retry.assignment, run: "456" });
     expect(() => j.verified(revision, 2, built, evidence, proof)).toThrow(
       "Inactive",
     );
@@ -189,7 +213,7 @@ it("blocks on exhausted retries and records the final assignment", async () => {
     env.DELIVERIES.getByName(env.REPOSITORY_ID),
     async (_, ctx) => {
       let now = 10;
-      const j = new Journal(ctx.storage.sql, () => now);
+      const j = new Journal(ctx.storage, () => now);
       j.start(start);
       await plan(j, 1, fixture);
       await expect(j.dispatch(revision, 2, now + 1, null)).rejects.toThrow();
@@ -203,7 +227,7 @@ it("blocks on exhausted retries and records the final assignment", async () => {
       await expect(j.dispatch(revision, 2, now + 1, sealed)).rejects.toThrow(
         "exhausted",
       );
-      expect(new Journal(ctx.storage.sql).latest(revision)).toMatchObject({
+      expect(new Journal(ctx.storage).latest(revision)).toMatchObject({
         phase: "blocked",
         version: 3,
         reference: last,
@@ -234,6 +258,7 @@ it("acknowledges an identical durable result after eviction and fences stale rec
     j.start(start);
     await plan(j, 1, fixture);
     const proof = await claim(j, 2);
+    finish(j, proof);
     j.verified(revision, 2, built, evidence, proof);
     return proof;
   });
@@ -241,7 +266,7 @@ it("acknowledges an identical durable result after eviction and fences stale rec
   await runInDurableObject(
     env.DELIVERIES.getByName(env.REPOSITORY_ID),
     (_, ctx) => {
-      const journal = new Journal(ctx.storage.sql, () => 9_999_999_999);
+      const journal = new Journal(ctx.storage, () => 9_999_999_999);
       const replay = journal.verified(revision, 2, built, evidence, proof);
       expect(replay.version).toBe(3);
       expect(replay).toEqual(journal.latest(revision));
@@ -261,4 +286,70 @@ it("acknowledges an identical durable result after eviction and fences stale rec
       ).toThrow("Stale");
     },
   );
+});
+
+it("retains verified siblings across eviction and refuses a partial or mixed build", async () => {
+  let now = 100;
+  const resume = <T>(fn: (j: Journal) => T) =>
+    runInDurableObject(env.DELIVERIES.getByName(env.REPOSITORY_ID), (_, ctx) =>
+      fn(new Journal(ctx.storage, () => now)),
+    );
+  const source = {
+    name: "lib",
+    platform: "source",
+    source: null,
+    receipt: built,
+  } as const;
+  const native = {
+    name: "lib",
+    platform: "x86_64",
+    source: built,
+    receipt: sealed,
+  } as const;
+  const old = await resume(async (j) => {
+    j.start(start);
+    await plan(j, 1, fixture);
+    const { assignment } = await j.dispatch(revision, 2, 110, evidence);
+    const proof = { assignment, run: "123" };
+    j.claim(revision, 2, assignment, proof.run);
+    expect(() => j.recordTarget(revision, 2, proof, native)).toThrow("Source");
+    expect(() =>
+      j.recordTarget(revision, 2, proof, { ...source, name: "unknown" }),
+    ).toThrow("Unexpected");
+    expect(() =>
+      j.recordTarget(revision, 2, { ...proof, run: "111" }, source),
+    ).toThrow("Run mismatch");
+    j.recordTarget(revision, 2, proof, source);
+    j.recordTarget(revision, 2, proof, source);
+    expect(() =>
+      j.recordTarget(revision, 2, proof, { ...source, receipt: sealed }),
+    ).toThrow("Conflicting");
+    expect(() =>
+      j.recordTarget(revision, 2, proof, { ...native, source: sealed }),
+    ).toThrow("Source");
+    j.recordTarget(revision, 2, proof, native);
+    expect(() => j.verified(revision, 2, built, evidence, proof)).toThrow(
+      "Incomplete",
+    );
+    return proof;
+  });
+  await abortAllDurableObjects();
+  now = 111;
+  await resume(async (j) => {
+    const { assignment } = await j.dispatch(revision, 2, 120, evidence);
+    const proof = { assignment, run: "456" };
+    j.claim(revision, 2, assignment, proof.run);
+    expect(
+      j
+        .inventory(revision, 2)
+        .filter((t) => t.receipt)
+        .map((t) => t.assignment),
+    ).toEqual([old.assignment, old.assignment]);
+    expect(() => j.recordTarget(revision, 2, old, native)).toThrow("Inactive");
+    expect(() => j.recordTarget(revision, 2, proof, native)).toThrow(
+      "Conflicting",
+    );
+    finish(j, proof);
+    expect(j.verified(revision, 2, built, evidence, proof).wave).toBe(1);
+  });
 });
