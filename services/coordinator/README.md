@@ -362,6 +362,13 @@ class `StagingTransaction` and verified the owner. The temporary Workers
 Editor token was revoked and its GitHub secret and job were removed. Do
 not repeat this step for routine deployments.
 
+Wrangler treats a top-level `workflows` entry as a request to manage the
+account-level Workflow. For deployed Workers the Actions job maps the same
+configuration to a raw `workflow` binding under `unsafe.bindings`. This
+experimental Wrangler field lets the Worker call the provisioned Workflow
+using its existing name and class. When updating Wrangler, compare the
+dry-run metadata with the checked-in binding and exercise the hosted test.
+
 A failed trigger update can leave the uploaded Worker live. Disable both
 flags and deploy again to restore the alarm-only configuration.
 
