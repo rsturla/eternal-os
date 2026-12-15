@@ -63,10 +63,34 @@ outputs:
       provides:
         - awk = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: group-totals
         packages: [bash-binsh, coreutils]
         script: |
-          test "$(printf 'a 2\nb 3\n' | gawk '{sum += $2} END {print sum}')" = 5
+          printf 'alice:10\nbob:20\nalice:5\n' > input
+          [[ $(awk -F: '{sum[$1]+=$2} END {print sum["alice"],sum["bob"]}' input) == '15 20' ]]
+      - name: format-and-mask
+        packages: [bash-binsh, coreutils]
+        script: |
+          [[ $(gawk 'BEGIN {print sprintf("%04d", 42); print and(15,6)}') == $'0042\n6' ]]
+      - name: split
+        packages: [bash-binsh, coreutils]
+        script: |
+          [[ $(gawk 'BEGIN {split("a,b,c", a, ","); print length(a), a[2]}') == '3 b' ]]
+      - name: gensub
+        packages: [bash-binsh, coreutils]
+        script: |
+          [[ $(gawk 'BEGIN {print gensub(/([a-z]+)([0-9]+)/,"\\2-\\1","g","abc12")}') == 12-abc ]]
+      - name: sort-indices
+        packages: [bash-binsh, coreutils]
+        script: |
+          export LC_ALL=C
+          [[ $(gawk 'BEGIN {a["z"]=3;a["a"]=1;n=asorti(a,b);for(i=1;i<=n;i++)print b[i]}') == $'a\nz' ]]
+      - name: syntax-error
+        packages: [bash-binsh, coreutils]
+        script: |
+          status=0
+          gawk 'BEGIN {' > invalid.out 2> invalid.err || status=$?
+          [[ $status != 0 && ! -s invalid.out && -s invalid.err ]]
       - name: high-precision
         files: tests
         script: |
