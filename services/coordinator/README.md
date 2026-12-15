@@ -318,3 +318,50 @@ returned the same [child run](https://github.com/rsturla/eternal-os/actions/runs
 The [inspection job](https://github.com/rsturla/eternal-os/actions/runs/49534555741)
 read the verified result twice after two alarm checks. The local tests
 simulate lost dispatch responses, eviction and lease expiry.
+
+### Cloudflare Workflow supervision
+
+The optional [staging Workflow](src/transactions/workflow.ts) runs one
+dispatch fixture per integration commit. Its instance ID is
+`dispatch-fixture-<commit>`. The Durable Object owns the dispatch intent,
+lease and verified result. The Workflow can resume after an interrupted
+step by asking the same object for its state. It never receives the App
+key as a step argument, any R2 links or package contents.
+
+```mermaid
+sequenceDiagram
+    participant A as Actions launcher
+    participant W as Cloudflare Workflow
+    participant D as Durable Object
+    participant G as GitHub Actions
+    A->>W: OIDC request via Worker, pinned commit
+    W-->>A: Instance ID and status
+    W->>D: Start or recover the same assignment
+    D->>D: Save intent and schedule recovery
+    D->>G: Dispatch trusted workflow with assignment ID
+    G->>D: Claim with OIDC via Worker
+    D->>G: Verify run, attempt and job through the API
+    D->>D: Store result
+    W->>D: Read verified state after durable sleep
+    D-->>W: Assignment, run and outcome
+```
+
+The deployment workflow omits the Workflows binding by default. Set
+`STAGING_WORKFLOWS=enabled` and enable the dispatch fixture before deploying
+to exercise this path. Local tests use the full Wrangler configuration.
+An enabled deployment must pass Wrangler's ownership check for
+`eternal-build-staging-transactions`. Keep the credential scoped to the
+staging Worker. A failed lookup stops deployment.
+
+Dispatch `coordinator.yml`
+with `assignment=supervise`. The launcher submits twice and exits. The
+Workflow reads verification state on a bounded schedule for up to 65 minutes
+of sleep. The limit covers three 15-minute leases and the final verification
+window. A missing or mismatched record blocks the test. The workflow's
+`complete` status alone does not establish success.
+
+Dispatch with `assignment=workflow` to check the instance ID, completion,
+verified outcome and commit. Remove both staging flags and deploy again
+after inspection. Omitting the binding does not delete Workflow history.
+Reverting the Worker must preserve the Durable Object namespace. An old
+Workflow cannot request a new launch after the deployment SHA changes.
