@@ -56,18 +56,46 @@ outputs:
       license:
         - /usr/share/licenses/tar/COPYING
     tests:
-      - name: installed
+      - name: remote-tape-helper
         packages: [bash-binsh, coreutils]
         script: |
-          test -x /usr/libexec/tar/rmt
-          mkdir -p tree
-          printf 'content\n' > tree/file
-          tar -cf archive.tar tree
-          tar -tf archive.tar > list
-          test "$(wc -l < list)" -eq 2
-          mkdir out
-          tar -xf archive.tar -C out
-          test "$(cat out/tree/file)" = content
+          printf 'O%s\n0\nC\n' /dev/null | /usr/libexec/tar/rmt > replies
+          [[ $(cat replies) == $'A0\nA0' ]]
+      - name: archives
+        packages: [bash-binsh, coreutils, diffutils]
+        script: |
+          export LC_ALL=C
+          mkdir -p tree/sub out
+          printf 'archive payload\000binary\377' > tree/sub/file
+          ln tree/sub/file tree/hard
+          ln -s sub/file tree/link
+          chmod 640 tree/sub/file
+          tar --format=pax -cf archive.tar tree
+          tar -tf archive.tar > listing
+          [[ $(wc -l < listing) == 5 ]]
+          tar -xpf archive.tar -C out
+          cmp tree/sub/file out/tree/sub/file
+          [[ $(readlink out/tree/link) == sub/file ]]
+          [[ $(stat -c %i out/tree/hard) == $(stat -c %i out/tree/sub/file) ]]
+          [[ $(stat -c %a out/tree/sub/file) == 640 ]]
+      - name: detect-changes
+        packages: [bash-binsh, coreutils]
+        script: |
+          mkdir -p tree/sub out
+          printf 'archive payload\000binary\377' > tree/sub/file
+          tar --format=pax -cf archive.tar tree
+          tar -df archive.tar
+          printf changed >> tree/sub/file
+          status=0
+          tar -df archive.tar > changed.log || status=$?
+          [[ $status == 1 && -s changed.log ]]
+      - name: invalid-archive
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf broken > broken.tar
+          status=0
+          tar -tf broken.tar > broken.log 2>&1 || status=$?
+          [[ $status == 2 && -s broken.log ]]
 
   - name: tar-doc
     summary: GNU tar archiver documentation
