@@ -55,14 +55,54 @@ outputs:
       license:
         - /usr/share/licenses/diffutils/COPYING
     tests:
-      - name: installed
+      - name: unified-diff
         packages: [bash-binsh, coreutils]
         script: |
-          printf 'a\n' > a
-          printf 'b\n' > b
-          if diff a b > /dev/null; then exit 1; fi
-          printf 'a\n' > b
-          diff a b
+          printf 'alpha\nbeta\n' > old
+          printf 'alpha\ngamma\n' > new
+          status=0
+          diff -u old new > change || status=$?
+          [[ $status == 1 ]]
+          [[ $(cat change) == *$'-beta\n+gamma'* ]]
+      - name: byte-comparison
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'alpha\nbeta\n' > old
+          printf 'alpha\ngamma\n' > new
+          status=0
+          cmp old new > cmp.log || status=$?
+          [[ $status == 1 ]]
+          cmp old old
+      - name: identical-files
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'alpha\nbeta\n' > old
+          diff old old
+      - name: side-by-side
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'alpha\nbeta\n' > old
+          printf 'alpha\ngamma\n' > new
+          status=0
+          sdiff -s old new > side || status=$?
+          [[ $status == 1 ]]
+          read -r left marker right < side
+          [[ $left == beta && $marker == '|' && $right == gamma ]]
+      - name: three-way
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'alpha\nbeta\n' > old
+          printf 'alpha\ngamma\n' > new
+          # Only the third input differs, so diff3 must succeed.
+          diff3 old old new > merge.log
+          [[ $(cat merge.log) == $'====3\n'*$'3:2c\n  gamma' ]]
+      - name: missing-file
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'alpha\nbeta\n' > old
+          status=0
+          diff nonexistent old > missing.log 2>&1 || status=$?
+          [[ $status == 2 ]]
 
   - name: diffutils-doc
     summary: GNU diff utilities documentation
