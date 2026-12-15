@@ -18,7 +18,8 @@ class RollingTests(unittest.TestCase):
                                        packages='all', arch='x86_64', output=root / 'out')
         target = dict(has_tests=True, sources=['app'])
         catalog = dict(app=dict(targets={'x86_64': target}))
-        self.enterContext(patch.object(rolling_tests.repository, 'read_remote', return_value=dict(commit='current')))
+        self.manifest = dict(commit='current', hashes={})
+        self.enterContext(patch.object(rolling_tests.repository, 'read_remote', return_value=self.manifest))
         self.enterContext(patch.object(rolling_tests.generation, 'authenticate'))
         self.enterContext(patch.object(rolling_tests.transaction, 'catalog', return_value=catalog))
 
@@ -30,6 +31,22 @@ class RollingTests(unittest.TestCase):
         for value in ('[]', '"app"', '["missing"]', '["app","app"]'):
             self.args.packages = value
             with self.assertRaisesRegex(ValueError, 'known recipes'):
+                rolling_tests.run(self.args)
+
+    def test_only_unpinned_sweep_skips_unpublished_recipes(self):
+        self.enterContext(patch.object(rolling_tests.repository, 'run'))
+        self.enterContext(patch.object(rolling_tests.repository, 'baseline_packages', return_value=[]))
+        root = self.args.output
+        self.args.commit = ''
+        rolling_tests.run(self.args)
+        for index, (selection, commit, hashes) in enumerate([
+            ('["app"]', '', {}), ('all', 'current', {}), ('all', '', {'app': 'published'}),
+        ]):
+            self.args.output = root / str(index)
+            self.args.packages = selection
+            self.args.commit = commit
+            self.manifest['hashes'] = hashes
+            with self.assertRaisesRegex(ValueError, 'missing or inconsistent'):
                 rolling_tests.run(self.args)
 
     def test_reject_mixed_releases(self):

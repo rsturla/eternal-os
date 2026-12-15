@@ -80,6 +80,11 @@ def candidates(state, arch, packages):
     """Transfer possible providers, leaving version choice and installation to rpmx."""
     from collections import defaultdict
 
+    if (not isinstance(packages, list) or not packages
+            or not all(isinstance(name, str) and name in state['builds'] and name in state['catalog']
+                       for name in packages)):
+        raise ValueError('expected a nonempty list of built recipes for acceptance')
+
     providers = defaultdict(list)
     owners = {}
     for name, build in state['builds'].items():
