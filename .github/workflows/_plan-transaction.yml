@@ -86,11 +86,12 @@ jobs:
           PACKAGES_BASE_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
           GH_TOKEN: ${{ github.token }}
           RESTORED: ${{ steps.restore.outputs.restored }}
+          REVALIDATE: ${{ steps.restore.outputs.revalidate }}
           QUEUED: ${{ github.event_name == 'merge_group' }}
         run: |
           args=(--ref "$SOURCE_REF")
           if [ -n "$PR_NUMBER" ]; then args+=(--pr-number "$PR_NUMBER"); fi
-          if [ "$RESTORED" = true ] && [ "$QUEUED" != true ]; then
+          if [[ "$RESTORED" == true && "$QUEUED" != true && "$REVALIDATE" != true ]]; then
             ./scripts/eternal-build resume --state .work/transaction/state.json \
               --previous .work/previous/state.json --artifacts .work/candidates \
               --build-release "$(date -u +%s)"
@@ -99,9 +100,9 @@ jobs:
             if [ -n "$BASE_REF" ]; then selection+=(--base "$BASE_REF"); fi
             packages=$(./scripts/affected.sh "${selection[@]}")
             options=()
+            if [ "$RESTORED" = true ]; then options+=(--checkpoint .work/previous/state.json); fi
             if [ "$QUEUED" = true ]; then
               options+=(--queue-base "$BASE_REF")
-              if [ "$RESTORED" = true ]; then options+=(--checkpoint .work/previous/state.json); fi
             elif [[ -n "$PR_NUMBER" || "$GITHUB_REF" == refs/heads/build-infrastructure ]]; then
               options+=(--published-base "$BASE_REF")
             fi

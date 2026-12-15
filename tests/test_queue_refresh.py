@@ -27,7 +27,7 @@ class QueueRefresh(unittest.TestCase):
         self.now = checkpoint(pending=['app'], arches=('x86_64', 'aarch64'), commit='combined')
         self.now.update(tree='new', published={'hashes': {'other': 'new'}})
         self.path = self.root / 'previous.json'
-        self.args = Initialise(state=self.root / 'state', cache=self.root, commit='combined',
+        self.args = Initialise(state=self.root / 'current/state.json', cache=self.root, commit='combined',
                                build_release=100, base_url='', published='', packages='changed', arch='all')
         self.changed = None
         for arch in self.old['arches']:
@@ -60,12 +60,16 @@ class QueueRefresh(unittest.TestCase):
         self.assertEqual(set(self.now['baseline_interfaces']['app']), {'x86_64', 'aarch64'})
         self.assertEqual(self.now['reused_from']['packages'], ['app'])
         self.assertEqual(self.now['wave_start'], 1)
+        for arch in self.old['arches']:
+            lock = refresh.readiness_lock(0, 'app', arch)
+            self.assertEqual((self.args.state.parent / lock).read_bytes(), (self.root / lock).read_bytes())
 
     def test_dependency_change_discards_checkpoint_atomically(self):
         self.changed = 'new'
         initial = copy.deepcopy(self.now)
         self.assertFalse(self.run_refresh())
         self.assertEqual(self.now, initial)
+        self.assertFalse((self.args.state.parent / 'readiness').exists())
 
     def test_docs_only_skips_resolution(self):
         self.now['published'] = self.old['published']
@@ -119,6 +123,17 @@ class QueueAdmission(unittest.TestCase):
             self.initialise()
         self.wave.assert_not_called()
         self.assertFalse(self.state.exists())
+
+    def test_pr_falls_back_to_building_when_revalidation_fails(self):
+        self.refresh.return_value = False
+        self.wave.return_value = ['app']
+        transaction.initialise(Initialise(state=self.state, cache=self.root, commit='combined',
+                               build_release=100, base_url='base', published=None, packages='["app"]',
+                               arch='x86_64', checkpoint=self.root / 'old'))
+        state = json.loads(self.state.read_text())
+        self.assertEqual(state['pending'], ['app'])
+        self.assertEqual(state['builds'], {})
+        self.assertNotIn('reused_from', state)
 
     def test_new_repairs_and_provider_changes_reject_the_group(self):
         self.next.return_value = {'app': ['new repair']}

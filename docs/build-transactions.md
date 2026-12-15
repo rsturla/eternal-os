@@ -101,6 +101,14 @@ Selection, publication and CI orchestration edits alone preserve the checkpoint.
 The planner still compares the selected recipes and validates the saved evidence.
 Explicit resume rejects the incompatible checkpoint.
 
+When rolling advances between PR updates, CI checks a completed build from
+the previous head of the same PR against the new baseline. It compares
+the selection, recipe plans, policy, RPM evidence and resolved inputs on
+both architectures. A match keeps the RPMs and original locks for the next
+queue check. A changed or missing lock makes the PR planner start fresh
+for the selected recipes. Corrupt RPM evidence stops the run. Acceptance
+still runs on the resulting candidate.
+
 Use `./scripts/affected.sh --base origin/main` to preview the recipes selected
 by the Git diff. With no common ancestor it selects all recipes. To see why
 a consumer was selected after a wave, run

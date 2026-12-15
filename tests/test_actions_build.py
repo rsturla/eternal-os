@@ -303,6 +303,40 @@ class SnapshotReuse(unittest.TestCase):
                 ACTIONS.restore(args)
             outputs.assert_called_once_with({'restored': True})
 
+    def test_new_rolling_generation_only_revalidates_a_complete_build_of_this_pr(self):
+        for case in ('complete', 'cancelled', 'different-pr', 'different-head'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                args = self.args(Path(tmp))
+                args.run, args.previous_sha, args.base, args.published = None, SHA, 'origin/main', 'https://repo/rolling'
+                if case == 'different-pr':
+                    args.pr_number = 86
+                if case == 'different-head':
+                    args.previous_sha = 'b' * 40
+
+                def api(path):
+                    if path.endswith('/pulls'):
+                        return []
+                    if path.startswith('actions/runs?'):
+                        run = self.api('actions/runs/13')
+                        if case == 'cancelled':
+                            run['conclusion'] = 'cancelled'
+                        return {'workflow_runs': [run]}
+                    return self.api(path)
+
+                with (patch.object(ACTIONS, 'api', side_effect=api),
+                      patch.object(ACTIONS, 'download', side_effect=self.download) as download,
+                      patch.object(ACTIONS.subprocess, 'run'),
+                      patch.object(ACTIONS.subprocess, 'check_output', return_value=''),
+                      patch('eternal_build.adapters.repository.read_remote', return_value={'hashes': {'other': 'new'}}),
+                      patch.object(ACTIONS, 'outputs') as outputs):
+                    ACTIONS.restore(args)
+                if case == 'complete':
+                    outputs.assert_called_once_with({'restored': True, 'revalidate': True})
+                    self.assertTrue(args.artifacts.exists())
+                else:
+                    outputs.assert_called_once_with({'restored': False})
+                    self.assertEqual(download.call_count, 1)
+
     def test_changed_checkpoint_inputs_start_fresh_before_pool_download(self):
         with tempfile.TemporaryDirectory() as temporary:
             args = self.args(Path(temporary))
