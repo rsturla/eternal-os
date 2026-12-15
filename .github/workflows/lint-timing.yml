@@ -1,0 +1,148 @@
+name: Measure lint for issue 144
+on:
+  push:
+    branches: [build-infrastructure]
+    paths: [.github/workflows/lint-timing.yml]
+permissions:
+  contents: read
+jobs:
+  before:
+    name: before-${{ matrix.change }}-${{ matrix.sample }}
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [docs, recipe, infrastructure]
+        sample: [1, 2, 3]
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 4cce5e0004f1ad845327f67ef2a9f0b83fd867c4
+      - name: Apply the same edit
+        run: |
+          case "${{ matrix.change }}" in
+            docs) echo 'Benchmark.' >> README.md ;;
+            recipe) echo '# Benchmark.' >> packages/eternal-base/package.yaml ;;
+            infrastructure) echo '# Benchmark.' >> tests/test_build_selection.py ;;
+          esac
+
+
+      - name: Identify the Python environment
+        id: python
+        run: echo "version=$(python3 -VV 2>&1 | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore static checks
+        id: tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/pre-commit
+            ~/.cache/pre-commit
+          key: lint-ubuntu-26.04-${{ runner.arch }}-${{ steps.python.outputs.version }}-${{ hashFiles('.github/workflows/_lint.yml', '.pre-commit-config.yaml') }}
+
+      - name: Verify or install static checks
+        run: |
+          if [[ "${{ steps.tools.outputs.cache-hit }}" == true ]] &&
+              "$RUNNER_TEMP/pre-commit/bin/pre-commit" --version &&
+              "$RUNNER_TEMP/pre-commit/bin/mypy" --version; then
+            exit 0
+          fi
+          rm -rf "$RUNNER_TEMP/pre-commit" "$HOME/.cache/pre-commit"
+          python3 -m venv "$RUNNER_TEMP/pre-commit"
+          "$RUNNER_TEMP/pre-commit/bin/pip" install pre-commit==4.7.0 mypy==2.4.1 types-PyYAML==6.0.12.20261206
+
+      - name: pre-commit
+        run: "$RUNNER_TEMP/pre-commit/bin/pre-commit run --all-files --show-diff-on-failure"
+
+      - name: Type check the build application
+        run: "$RUNNER_TEMP/pre-commit/bin/mypy"
+
+      - name: Setup rpmx
+        uses: ./.github/actions/setup-rpmx
+
+      - name: Run unit tests and lint recipes
+        run: ./scripts/lint-all.sh
+  after:
+    name: after-${{ matrix.change }}-${{ matrix.sample }}
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [docs, recipe, infrastructure]
+        sample: [1, 2, 3]
+    runs-on: ubuntu-26.04
+    env:
+      BASE: HEAD
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 8c6d36a5e4e28d0544c6686fab12831c82ede7b1
+          fetch-depth: 0
+      - name: Apply the same edit
+        run: |
+          case "${{ matrix.change }}" in
+            docs) echo 'Benchmark.' >> README.md ;;
+            recipe) echo '# Benchmark.' >> packages/eternal-base/package.yaml ;;
+            infrastructure) echo '# Benchmark.' >> tests/test_build_selection.py ;;
+          esac
+
+
+      - name: Select lint scope
+        id: lint
+        run: |
+          scope=$(python3 scripts/eternal_build/planner/inputs.py lint-scope --base "$BASE")
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Lint scope: $scope" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Identify the Python environment
+        id: python
+        run: echo "version=$(python3 -VV 2>&1 | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore static checks
+        id: tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/pre-commit
+            ~/.cache/pre-commit
+          key: lint-ubuntu-26.04-${{ runner.arch }}-${{ steps.python.outputs.version }}-${{ hashFiles('.github/workflows/_lint.yml', '.pre-commit-config.yaml') }}
+
+      - name: Verify or install static checks
+        run: |
+          if [[ "${{ steps.tools.outputs.cache-hit }}" == true ]] &&
+              "$RUNNER_TEMP/pre-commit/bin/pre-commit" --version &&
+              "$RUNNER_TEMP/pre-commit/bin/mypy" --version; then
+            exit 0
+          fi
+          rm -rf "$RUNNER_TEMP/pre-commit" "$HOME/.cache/pre-commit"
+          python3 -m venv "$RUNNER_TEMP/pre-commit"
+          "$RUNNER_TEMP/pre-commit/bin/pip" install pre-commit==4.7.0 mypy==2.4.1 types-PyYAML==6.0.12.20261206
+
+      - name: pre-commit
+        run: "$RUNNER_TEMP/pre-commit/bin/pre-commit run --all-files --show-diff-on-failure"
+
+      - name: Type check the build application
+        run: "$RUNNER_TEMP/pre-commit/bin/mypy"
+
+      - name: Setup rpmx
+        if: steps.lint.outputs.scope != 'docs'
+        uses: ./.github/actions/setup-rpmx
+        with:
+          host-tools: ${{ steps.lint.outputs.scope == 'full' }}
+
+      - name: Run unit tests and lint recipes
+        if: steps.lint.outputs.scope != 'docs'
+        run: |
+          if [[ "${{ steps.lint.outputs.scope }}" == recipes ]]; then
+            # The static tools environment already contains PyYAML.
+            export PATH="$RUNNER_TEMP/pre-commit/bin:$PATH"
+          fi
+          ./scripts/lint-all.sh --base "$BASE"
+      - name: Check failure propagation
+        if: matrix.change == 'recipe'
+        run: |
+          export PATH="$RUNNER_TEMP/pre-commit/bin:$PATH"
+          echo 'invalid_field: true' >> packages/eternal-base/package.yaml
+          if ./scripts/lint-all.sh --base HEAD >"$RUNNER_TEMP/invalid" 2>&1; then exit 1; fi
+          grep 'unknown field' "$RUNNER_TEMP/invalid"
