@@ -79,10 +79,31 @@ outputs:
     run:
     - python-${matrix.python.version}-packaging
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - from wheel.wheelfile import WheelFile; import tempfile, pathlib; p = pathlib.Path(tempfile.mkdtemp())
-      / "demo-1.0-py3-none-any.whl"; w = WheelFile(p, "w"); w.writestr("demo.py", "value = 42\n"); w.close();
-      assert p.is_file()
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("wheel") == "${package.version}"
+      PY
+  - name: records-have-independently-verified-hashes-and-sizes
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" WheelTests.test_records_have_independently_verified_hashes_and_sizes
+  - name: tampered-payload-is-rejected
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" WheelTests.test_tampered_payload_is_rejected
+  - name: unrecorded-payload-is-rejected
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" WheelTests.test_unrecorded_payload_is_rejected
+  - name: cli-unpack-pack-preserves-payload
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" WheelTests.test_cli_unpack_pack_preserves_payload
+  - name: bad-filename-is-rejected
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" WheelTests.test_bad_filename_is_rejected
