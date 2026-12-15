@@ -60,13 +60,69 @@ outputs:
     provides:
     - ninja-build = ${package.version}-${package.release}
   tests:
-  - name: build-rule
+  - name: incremental-build
+    packages: [bash-binsh, coreutils, diffutils, grep]
     script: |
-      mkdir /tmp/ninja-test
-      cd /tmp/ninja-test
-      printf 'rule write\n  command = printf ninja > $out\nbuild result: write\n' > build.ninja
+      cat > build.ninja <<'EOF'
+      rule copy
+        command = cp $in $out
+      build first: copy input
+      build second: copy first
+      default second
+      EOF
+      printf first > input
       ninja
-      test "$(cat result)" = ninja
+      cmp input second
+      ninja -n > dry-run
+      grep -F 'no work to do' dry-run
+      touch -d @0 first second
+      printf 'second payload' > input
+      touch -d @1 input
+      ninja
+      cmp input second
+  - name: targets
+    packages: [bash-binsh, coreutils, diffutils, grep]
+    script: |
+      cat > build.ninja <<'EOF'
+      rule copy
+        command = cp $in $out
+      build first: copy input
+      build second: copy first
+      default second
+      EOF
+      printf first > input
+      ninja -t targets all > targets
+      grep '^second:' targets
+  - name: failed-command
+    packages: [bash-binsh, coreutils, diffutils, grep]
+    script: |
+      cat > build.ninja <<'EOF'
+      rule fail
+        command = false
+      build broken: fail
+      EOF
+      status=0
+      ninja broken >log 2>&1 || status=$?
+      test "$status" = 1
+      grep -F 'subcommand failed' log
+  - name: clean-rebuild
+    packages: [bash-binsh, coreutils, diffutils, grep]
+    script: |
+      cat > build.ninja <<'EOF'
+      rule copy
+        command = cp $in $out
+      build first: copy input
+      build second: copy first
+      default second
+      EOF
+      printf first > input
+      ninja
+      ninja -t clean
+      test ! -e first
+      test ! -e second
+      test -f input
+      ninja
+      cmp input second
 tests:
 - name: hardening
   pipeline:
