@@ -79,12 +79,60 @@ outputs:
         - fedora-release-variant
         - generic-release
         - redhat-release
-
-tests:
-  - name: installed
-    packages: [bash-binsh]
-    script: |
-      . /etc/os-release
-      test "$ID" = eternal
-      test "$VERSION_ID" = "rolling"
-      test -f /etc/yum.repos.d/eternal.repo
+    tests:
+      - name: release-identity
+        packages: [bash-binsh, coreutils]
+        script: |
+          . /etc/os-release
+          test "$ID" = eternal
+          test "$VERSION_ID" = rolling
+          test "$PRETTY_NAME" = 'Eternal Linux Rolling'
+      - name: legacy-release-files
+        packages: [bash-binsh, coreutils]
+        script: |
+          test "$(cat /etc/system-release)" = "Eternal Linux release rolling"
+          test "$(cat /etc/redhat-release)" = "$(cat /etc/system-release)"
+      - name: rolling-repository
+        packages: [python-3.15]
+        script: |
+          python3.15 -I - <<'PY'
+          from configparser import ConfigParser
+          repo = ConfigParser(interpolation=None)
+          repo.read("/etc/yum.repos.d/eternal.repo")
+          section = repo["eternal"]
+          assert section["baseurl"] == "https://packages.eternal.sturla.tech/$releasever/$basearch"
+          assert section.getboolean("enabled") is True
+          PY
+      - name: archive-repository
+        packages: [python-3.15]
+        script: |
+          python3.15 -I - <<'PY'
+          from configparser import ConfigParser
+          repo = ConfigParser(interpolation=None)
+          repo.read("/etc/yum.repos.d/eternal.repo")
+          section = repo["eternal-archive"]
+          assert section["baseurl"] == "https://packages.eternal.sturla.tech/archive/$basearch"
+          assert section.getboolean("enabled") is False
+          PY
+      - name: source-repository
+        packages: [python-3.15]
+        script: |
+          python3.15 -I - <<'PY'
+          from configparser import ConfigParser
+          repo = ConfigParser(interpolation=None)
+          repo.read("/etc/yum.repos.d/eternal.repo")
+          section = repo["eternal-source"]
+          assert section["baseurl"] == "https://packages.eternal.sturla.tech/$releasever/SRPMS"
+          assert section.getboolean("enabled") is False
+          PY
+      - name: archive-source-repository
+        packages: [python-3.15]
+        script: |
+          python3.15 -I - <<'PY'
+          from configparser import ConfigParser
+          repo = ConfigParser(interpolation=None)
+          repo.read("/etc/yum.repos.d/eternal.repo")
+          section = repo["eternal-archive-source"]
+          assert section["baseurl"] == "https://packages.eternal.sturla.tech/archive/SRPMS"
+          assert section.getboolean("enabled") is False
+          PY
