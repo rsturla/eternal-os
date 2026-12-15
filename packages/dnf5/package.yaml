@@ -119,17 +119,66 @@ outputs:
         - libdnf5-cli = ${package.version}-${package.release}
         - rpm
     tests:
-      - name: installed
+      - name: version
         packages: [bash-binsh, coreutils]
         script: |
           dnf5 --version
-          dnf5 --help >/dev/null
-          installed=$(dnf5 --cacheonly \
-            --setopt=persistdir="$PWD/dnf-state" \
-            --setopt=cachedir="$PWD/dnf-cache" \
-            --setopt=logdir="$PWD/dnf-log" \
-            repoquery --installed --queryformat '%{name}\n' rpm)
-          test "$installed" = rpm
+      - name: usage
+        packages: [bash-binsh, coreutils]
+        script: |
+          dnf5 --help > help
+          test -s help
+      - name: offline-repositories
+        packages: [bash-binsh, coreutils, grep]
+        files: tests
+        script: |
+          sh "$TEST_FILES/offline.sh" repo list
+      - name: installed-query
+        packages: [bash-binsh, coreutils, grep]
+        files: tests
+        script: |
+          sh "$TEST_FILES/offline.sh" --cacheonly repoquery --installed --queryformat '%{name}\n' rpm > result
+          test "$(cat result)" = rpm
+      - name: list-installed
+        packages: [bash-binsh, coreutils, grep]
+        files: tests
+        script: |
+          sh "$TEST_FILES/offline.sh" list --installed dnf5 > installed.txt
+          grep -F dnf5 installed.txt
+      - name: missing-package
+        packages: [bash-binsh, coreutils, grep]
+        files: tests
+        script: |
+          status=0
+          sh "$TEST_FILES/offline.sh" install --assumeno eternal-rpmx-missing > diagnostic 2>&1 || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
+          grep -F eternal-rpmx-missing diagnostic
+      - name: install-local
+        packages: [bash-binsh, coreutils, diffutils, findutils, rpm, sed]
+        mode: transaction
+        files: tests
+        script: |
+          mkdir -p rpmbuild/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+          rpmbuild -bb "$TEST_FILES/probe.spec" --define "_topdir $PWD/rpmbuild" \
+           --define 'probe_version 1' --define '__os_install_post %{nil}'
+          sh "$TEST_FILES/offline.sh" --setopt=gpgcheck=False --setopt=localpkg_gpgcheck=False install -y rpmbuild/RPMS/noarch/eternal-rpmx-probe-1-1.noarch.rpm
+          rpm -q eternal-rpmx-probe
+          test "$(cat /usr/share/eternal-rpmx-probe/payload)" = payload-1
+      - name: remove-local
+        packages: [bash-binsh, coreutils, diffutils, findutils, rpm, sed]
+        mode: transaction
+        files: tests
+        script: |
+          mkdir -p rpmbuild/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+          rpmbuild -bb "$TEST_FILES/probe.spec" --define "_topdir $PWD/rpmbuild" \
+           --define 'probe_version 1' --define '__os_install_post %{nil}'
+          sh "$TEST_FILES/offline.sh" --setopt=gpgcheck=False --setopt=localpkg_gpgcheck=False install -y rpmbuild/RPMS/noarch/eternal-rpmx-probe-1-1.noarch.rpm
+          rpm -q eternal-rpmx-probe
+          test "$(cat /usr/share/eternal-rpmx-probe/payload)" = payload-1
+          sh "$TEST_FILES/offline.sh" --setopt=clean_requirements_on_remove=False remove -y eternal-rpmx-probe
+          if rpm -q eternal-rpmx-probe; then exit 1; fi
+          test ! -e /usr/share/eternal-rpmx-probe/payload
 
   - name: libdnf5
     summary: Core library for dnf5
@@ -153,13 +202,20 @@ outputs:
         - sqlite-libs
         - zchunk-libs
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libdnf5.so.[0-9]*"]
+      - name: load-libdnf5
+        packages: [bash-binsh, python3]
         script: |
-          for lib in /usr/lib64/libdnf5.so.* /usr/lib/libdnf5.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I - <<'PY'
+          import ctypes, glob, os
+          paths = glob.glob('/usr/lib*/libdnf5.so.*')
+          assert paths, 'libdnf5'
+          ctypes.CDLL(paths[0], mode=os.RTLD_NOW)
+          PY
 
   - name: libdnf5-devel
     summary: Development files for libdnf5
@@ -174,6 +230,13 @@ outputs:
     dependencies:
       run:
         - libdnf5 = ${package.version}-${package.release}
+    tests:
+      - name: base-configuration
+        packages: [bash-binsh, coreutils, gcc, gcc-c++, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          g++ -std=c++20 "$TEST_FILES/base.cc" $(pkg-config --cflags --libs libdnf5) -o api
+          ./api
 
   - name: libdnf5-cli
     summary: Command line interface library for dnf5
@@ -190,13 +253,20 @@ outputs:
         - json-c
         - libsmartcols
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libdnf5-cli.so.[0-9]*"]
+      - name: load-libdnf5-cli
+        packages: [bash-binsh, python3]
         script: |
-          for lib in /usr/lib64/libdnf5-cli.so.* /usr/lib/libdnf5-cli.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I - <<'PY'
+          import ctypes, glob, os
+          paths = glob.glob('/usr/lib*/libdnf5-cli.so.*')
+          assert paths, 'libdnf5-cli'
+          ctypes.CDLL(paths[0], mode=os.RTLD_NOW)
+          PY
 
   - name: libdnf5-cli-devel
     summary: Development files for libdnf5-cli
@@ -212,3 +282,16 @@ outputs:
       run:
         - libdnf5-cli = ${package.version}-${package.release}
         - libdnf5-devel = ${package.version}-${package.release}
+    tests:
+      - name: named-argument
+        packages: [bash-binsh, coreutils, gcc, gcc-c++, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          g++ -std=c++20 "$TEST_FILES/cli.cc" $(pkg-config --cflags --libs libdnf5-cli libdnf5) -o api
+          ./api
+      - name: unknown-argument
+        packages: [bash-binsh, coreutils, gcc, gcc-c++, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          g++ -std=c++20 "$TEST_FILES/unknown.cc" $(pkg-config --cflags --libs libdnf5-cli libdnf5) -o api
+          ./api
