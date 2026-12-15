@@ -9,12 +9,14 @@ package:
   license: Apache-2.0
   upstream: https://github.com/pypa/trove-classifiers
 sources:
-- name: trove_classifiers-2026.9.21.13.tar.gz
-  kind: archive
-  digest: sha512:38cc0c21213a765d32ccf833d16d3056a47a1c9802b3f36ebcff392997106d1707d3dbee84b55b04b65d608c8beb7400ec3e586970b01778871be795207325d6
+# Upstream tag 2026.9.21.13
+- name: trove_classifiers-2026.9.21.13
+  kind: git
+  digest: sha512:7b16e7e9aed98f773b11281866f5c4518495ecd84d0000dbfa8c10c5bdc900d4c58a1e2090d69096573bf5f432b22a731de962a7eb8bb7c274022fef277eb810
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/bf/93/af436dfaa845cab5d96f0adbc1e4f3730532d37fa249e4eb796fb1d7fc82/trove_classifiers-2026.9.21.13.tar.gz
+  - kind: git
+    url: https://github.com/pypa/trove-classifiers.git
+    commit: bc832553ebe6114e7682f09bc59bda6552da37cd
   extract:
     format: tar.gz
     strip-components: 1
@@ -54,6 +56,9 @@ build:
   - python-3.14-setuptools
   - python-3.14-calver
   pipeline:
+  - runs: |
+      # Supply the release version without a Git checkout or build-time date.
+      printf 'Version: %s\n' "${package.version}" > PKG-INFO
   - uses: python/build-wheel
     with:
       python: python3.14
