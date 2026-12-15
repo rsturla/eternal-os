@@ -58,11 +58,18 @@ outputs:
     license:
     - /usr/share/licenses/libxcrypt/**
   tests:
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libcrypt.so.[0-9]*"]
   - name: load
-    packages:
-      - python3
+    packages: [bash-binsh, python3]
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libcrypt.so.2")'
+      python3 -I - <<'PY'
+      import ctypes
+      ctypes.CDLL("libcrypt.so.2")
+      PY
 - name: libxcrypt-devel
   files:
     license:
@@ -74,19 +81,36 @@ outputs:
     run:
     - libxcrypt = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc
-      - glibc-devel
+  - name: sha512-vector
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
     script: |
-      cat > /tmp/test.c <<'EOF'
-      #define _GNU_SOURCE
-      #include <crypt.h>
-      #include <string.h>
-      int main(void) { char *p = crypt("password", "$6$test$"); return !p || strncmp(p, "$6$test$", 8); }
-      EOF
-      gcc /tmp/test.c -lcrypt -o /tmp/test
-      /tmp/test
+      gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libxcrypt) -o probe
+      ./probe sha512-vector
+  - name: sha512-verification
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
+    script: |
+      gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libxcrypt) -o probe
+      ./probe sha512-verification
+  - name: invalid-setting
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
+    script: |
+      gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libxcrypt) -o probe
+      ./probe invalid-setting
+  - name: yescrypt
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
+    script: |
+      gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libxcrypt) -o probe
+      ./probe yescrypt
+  - name: crypt-api
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
+    script: |
+      gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libxcrypt) -o probe
+      ./probe crypt-api
 - name: libxcrypt-doc
   files:
     license:
