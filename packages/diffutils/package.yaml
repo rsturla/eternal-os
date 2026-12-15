@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
 # GNU diff utilities. Part of the minimal Eternal userland and the
-# bootstrap tool set. The source is the upstream release tarball.
+# bootstrap tool set.
 schema: 2
 
 package:
@@ -18,26 +18,35 @@ package:
     product: diffutils
 
 sources:
-  - name: diffutils-3.12.tar.xz
-    kind: archive
-    digest: "sha512:10b17cf1dcdfa9ca0e5db91d62c4a079ebe9fd7eafa3aaebd4eb7e6206e4d753f348496622aa281e1bd7f7fcde65ce4a886dcc4acbb59332ef980f224197b4e4"
+  # Upstream tag v3.12
+  - name: diffutils-3.12
+    kind: git
+    digest: sha512:f5a11c60c8d5d0f3fd8d8ea5973b63af8a480501d4726e2fd1ce28c0a84bc2adb669c93be07d63d8f76f272000a8e78ccaa1281b65540972d4fcae067694fb84
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/diffutils/diffutils-3.12.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/diffutils/diffutils-3.12.tar.xz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/diffutils.git
+        commit: 16681a3cbcea47e82683c713b0dac7d59d85a6fa
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gnulib, help2man, gcc, make, bash, coreutils, autoconf, automake, pkgconf-devel, perl, python3, gettext, texinfo, xz, tar, gperf, gzip]
   environment:
     FORCE_UNSAFE_CONFIGURE: "1"
   pipeline:
+    - runs: |
+        sed -i '/^wget /d' bootstrap.conf
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: 3773db653242ab7165cd300295c27405e4f9cc79
+        tarball-version: ${package.version}
+        bootstrap-args: [--no-git, --skip-po, --no-bootstrap-sync]
     - uses: autotools/configure
+      with:
+        args: [--disable-nls]
     - uses: make/build
     - uses: make/install
     - runs: |
