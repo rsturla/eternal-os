@@ -141,7 +141,9 @@ sequenceDiagram
 The controller reads Git objects from the proposed tree without running its
 code. Only CI runs on `ci/prepare/<PR>/<base>/<head>`. The combined Git tree
 covers the recipes, build policy, tests and tooling. An obsolete preparation
-cannot authorize a different head or base. The controller retries dispatch
+cannot authorize a different head or base. The required lint job can reuse
+a successful preparation lint run for the same tree and base. Otherwise it
+runs the usual checks. The controller retries dispatch
 once after an hour. The queue itself never dispatches builds. A missing
 preparation can wait up to ten minutes in the existing entry. GitHub can
 cancel that entry at any point. After removal or timeout there is no bot

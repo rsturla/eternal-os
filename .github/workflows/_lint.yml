@@ -22,16 +22,17 @@ jobs:
 
       - name: Select lint scope
         id: lint
-        run: |
-          scope=$(python3 scripts/eternal_build/planner/inputs.py lint-scope --base "$BASE")
-          echo "scope=$scope" >> "$GITHUB_OUTPUT"
-          echo "Lint scope: $scope" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          INTEGRATION_URL: ${{ vars.INTEGRATION_URL }}
+        run: ./scripts/eternal-build github lint --base "$BASE"
 
       - name: Identify the Python environment
+        if: steps.lint.outputs.scope != 'prepared'
         id: python
         run: echo "version=$(python3 -VV 2>&1 | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Restore static checks
+        if: steps.lint.outputs.scope != 'prepared'
         id: tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -41,6 +42,7 @@ jobs:
           key: lint-ubuntu-26.04-${{ runner.arch }}-${{ steps.python.outputs.version }}-${{ hashFiles('.github/workflows/_lint.yml', '.pre-commit-config.yaml') }}
 
       - name: Verify or install static checks
+        if: steps.lint.outputs.scope != 'prepared'
         run: |
           if [[ "${{ steps.tools.outputs.cache-hit }}" == true ]] &&
               "$RUNNER_TEMP/pre-commit/bin/pre-commit" --version &&
@@ -52,19 +54,21 @@ jobs:
           "$RUNNER_TEMP/pre-commit/bin/pip" install pre-commit==4.7.0 mypy==2.4.1 types-PyYAML==6.0.12.20261206
 
       - name: pre-commit
+        if: steps.lint.outputs.scope != 'prepared'
         run: "$RUNNER_TEMP/pre-commit/bin/pre-commit run --all-files --show-diff-on-failure"
 
       - name: Type check the build application
+        if: steps.lint.outputs.scope != 'prepared'
         run: "$RUNNER_TEMP/pre-commit/bin/mypy"
 
       - name: Setup rpmx
-        if: steps.lint.outputs.scope != 'docs'
+        if: steps.lint.outputs.scope != 'docs' && steps.lint.outputs.scope != 'prepared'
         uses: ./.github/actions/setup-rpmx
         with:
           host-tools: ${{ steps.lint.outputs.scope == 'full' }}
 
       - name: Run unit tests and lint recipes
-        if: steps.lint.outputs.scope != 'docs'
+        if: steps.lint.outputs.scope != 'docs' && steps.lint.outputs.scope != 'prepared'
         run: |
           if [[ "${{ steps.lint.outputs.scope }}" == recipes ]]; then
             # The static tools environment already contains PyYAML.

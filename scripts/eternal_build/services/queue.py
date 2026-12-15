@@ -91,7 +91,11 @@ def prepare(state, pull):
         attempt = dict(ref=ref, source=source, tree=tree, count=0, sent=0)
         state['attempts'][number] = attempt
     elif attempt.get('run') and (result := evidence(attempt, state)):
-        state['ready'][number] = dict(head=head, base=base, tree=attempt['tree'],
+        jobs = github.api(f"actions/runs/{attempt['run']}/jobs")['jobs']
+        if not any(job['name'] == 'Lint / Lint' and job['conclusion'] == 'success'
+                   and job['head_sha'] == attempt['source'] and job['head_branch'] == ref for job in jobs):
+            raise ValueError('missing successful lint on the prepared merge')
+        state['ready'][number] = dict(head=head, base=base, tree=attempt['tree'], lint=attempt['run'],
                                       parent=state['generation'], **result)
         return
     if time.time() - attempt['sent'] < 3600:

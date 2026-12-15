@@ -104,6 +104,22 @@ def source_cache(args):
         print('END_SOURCES', file=stream)
 
 
+def lint(args):
+    from eternal_build.planner.inputs import changed_paths, lint_scope
+    from eternal_build.services import integration
+
+    if os.getenv('GITHUB_EVENT_NAME') == 'merge_group' and os.getenv('INTEGRATION_URL'):
+        tree = integration.git('rev-parse', 'HEAD^{tree}')
+        if run := integration.lint_run(integration.read()['state'], args.base, tree):
+            url = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{run}'
+            summary(f'Lint passed on this tree in [run {run}]({url}).')
+            outputs({'scope': 'prepared'})
+            return
+    scope = lint_scope(changed_paths(args.base))
+    summary(f'Lint scope: {scope}')
+    outputs({'scope': scope})
+
+
 def preparing():
     return bool(os.getenv('INTEGRATION_URL') and os.getenv('GITHUB_REF_NAME', '').startswith('ci/prepare/'))
 

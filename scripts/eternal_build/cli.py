@@ -94,6 +94,9 @@ def release_options(release_parser):
 
 def github_commands(parser):
     commands = parser.add_subparsers(dest='operation', required=True)
+    lint = commands.add_parser('lint')
+    lint.add_argument('--base', required=True)
+    lint.set_defaults(function=github.lint)
     for name, function in [('restore', github.restore), ('init', github.initialise), ('describe', github.describe), ('sources', github.sources),
                            ('record', github.record), ('dispatch', github.dispatch)]:
         command = commands.add_parser(name)
