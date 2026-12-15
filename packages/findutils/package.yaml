@@ -59,13 +59,49 @@ outputs:
       license:
         - /usr/share/licenses/findutils/COPYING
     tests:
-      - name: installed
+      - name: regular-files
         packages: [bash-binsh, coreutils]
         script: |
-          mkdir -p /tmp/tree/a
-          touch /tmp/tree/a/file
-          test "$(find /tmp/tree -name file)" = /tmp/tree/a/file
-          test "$(printf 'one\ntwo\n' | xargs -n1 printf '%s,')" = one,two,
+          export LC_ALL=C
+          mkdir -p tree/sub
+          printf one > 'tree/with space'
+          printf two > tree/sub/two
+          ln -s sub tree/link
+          [[ $(find tree -type f | sort) == $'tree/sub/two\ntree/with space' ]]
+      - name: link-target
+        packages: [bash-binsh, coreutils]
+        script: |
+          mkdir -p tree/sub
+          ln -s sub tree/link
+          [[ $(find tree -type l -printf '%l') == sub ]]
+      - name: nul-delimited-names
+        packages: [bash-binsh, coreutils]
+        script: |
+          export LC_ALL=C
+          mkdir -p tree/sub
+          printf one > 'tree/with space'
+          printf two > tree/sub/two
+          find tree -type f -print0 | xargs -0 -n1 printf '<%s>\n' > names
+          [[ $(sort names) == $'<tree/sub/two>\n<tree/with space>' ]]
+      - name: exec-batch
+        packages: [bash-binsh, coreutils]
+        script: |
+          mkdir -p tree/sub
+          printf one > 'tree/with space'
+          printf two > tree/sub/two
+          contents=$(find tree -type f -exec cat '{}' +)
+          [[ $contents == twoone || $contents == onetwo ]]
+      - name: delete
+        packages: [bash-binsh, coreutils]
+        script: |
+          mkdir -p tree/sub
+          printf two > tree/sub/two
+          find tree -name two -delete
+          [[ ! -e tree/sub/two ]]
+      - name: skip-empty-input
+        packages: [bash-binsh, coreutils]
+        script: |
+          xargs -r sh -c 'exit 99' < /dev/null
 
   - name: findutils-locate
     summary: findutils locate and updatedb
@@ -82,12 +118,31 @@ outputs:
       run:
         - findutils = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: updatedb
+        packages: [bash-binsh, coreutils, grep, sed, gawk]
+        script: |
+          mkdir -p tree
+          touch tree/indexed
+          updatedb --localpaths="$PWD/tree" --prunepaths="" --prunefs="" --output="$PWD/locatedb"
+          [[ $(locate -d "$PWD/locatedb" indexed) == "$PWD/tree/indexed" ]]
+      - name: database
         packages: [bash-binsh, coreutils]
         script: |
-          locate --version
-          test -x /usr/bin/updatedb
-          test -x /usr/libexec/findutils/frcode
+          export LC_ALL=C
+          mkdir -p tree/sub
+          : > "$PWD/tree/sub/needle"
+          printf '%s\n' "$PWD/tree" "$PWD/tree/sub" "$PWD/tree/sub/needle" | /usr/libexec/findutils/frcode > locatedb
+          [[ $(locate -d "$PWD/locatedb" needle) == "$PWD/tree/sub/needle" ]]
+      - name: no-result
+        packages: [bash-binsh, coreutils]
+        script: |
+          export LC_ALL=C
+          mkdir -p tree/sub
+          : > "$PWD/tree/sub/needle"
+          printf '%s\n' "$PWD/tree" "$PWD/tree/sub" "$PWD/tree/sub/needle" | /usr/libexec/findutils/frcode > locatedb
+          status=0
+          locate -d "$PWD/locatedb" absent || status=$?
+          [[ $status == 1 ]]
 
   - name: findutils-doc
     summary: GNU find utilities documentation
