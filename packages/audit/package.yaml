@@ -15,12 +15,14 @@ package:
     vendor: linux_audit_project
     product: linux_audit
 sources:
-- name: audit-4.2.1.tar.gz
-  kind: archive
-  digest: sha512:71c4ac50b471138da866a82a0fa45970cf26181962f005ae570bdbb76e7cd15b66f8ebeba75a075bf04e52b20d039f012e2bbf8b1055f44641c36897f132894d
+# Upstream tag v4.2.1
+- name: audit-4.2.1
+  kind: git
+  digest: sha512:f645f0000cbba2449026d4358dbe703544b68dd5697440eaf8d8b4b1b6736b70b0914d24f132748a8c2e4c9ad8d73dbefd2b84307ecfcab3064be95e657ec15b
   locators:
-  - kind: https
-    url: https://github.com/linux-audit/audit-userspace/archive/refs/tags/v4.2.1.tar.gz
+  - kind: git
+    url: https://github.com/linux-audit/audit-userspace.git
+    commit: 00659601cc23dc243bb0f451977636ff77fcf80f
   extract:
     format: tar.gz
     strip-components: 1
