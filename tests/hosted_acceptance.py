@@ -17,7 +17,7 @@ from eternal_build.adapters import objects
 from eternal_build.adapters.signed_reads import SignedReads
 from eternal_build.domain import identity
 from eternal_build.services import acceptance_inputs
-from eternal_build.services.artifacts import digest
+from eternal_build.evidence.acceptance import replay_digest
 
 URL = 'https://eternal-build-staging.robertsturla.workers.dev/staging/acceptance/'
 PACKAGE = 'abi-app'
@@ -36,7 +36,7 @@ def prepare(directory):
     root = acceptance_inputs.stage(store, work / 'transaction/state.json', work / 'artifacts',
                                    work / 'rolling', arch)
     receipt = work / f'artifacts/accepted-abi-app-{arch}/abi-app/{arch}/source-manifest.json'
-    output(index=root.sha256, size=root.size, receipt=digest(receipt))
+    output(index=root.sha256, size=root.size, receipt=replay_digest(json.loads(receipt.read_bytes())))
 
 
 def exchange(role, assignment, payload=None):
@@ -95,7 +95,10 @@ def restore(directory, root, arch):
 
 if __name__ == '__main__':
     action, directory = sys.argv[1:]
-    if action == 'prepare':
+    if action == 'compare':
+        if replay_digest(json.loads(Path(directory).read_bytes())) != os.environ['RECEIPT']:
+            raise SystemExit('restored inputs did not reproduce the original acceptance')
+    elif action == 'prepare':
         prepare(Path(directory))
     else:
         index = objects.Object(os.environ['INDEX'], int(os.environ['SIZE']))

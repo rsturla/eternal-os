@@ -99,3 +99,16 @@ def resolved_inputs(evidence: dict) -> list[dict]:
     roots = [{'builders': root['builders'], 'packages': sorted(root['packages'], key=canonical)}
              for root in evidence.get('roots', [])]
     return sorted(roots, key=canonical)
+
+
+def replay_digest(record: dict) -> str:
+    """Compare verified reruns without hashing per-attempt logs and timestamps."""
+    evidence = record['acceptance_evidence']
+    if (record['acceptance'] != 'passed' or not evidence['roots'] or not evidence['tests']
+            or not re.fullmatch('[0-9a-f]{64}', evidence['report'])):
+        raise ValueError('incomplete replay evidence')
+    stable = {**record, 'acceptance_evidence': {
+        'plan': evidence['plan'], 'tests': evidence['tests'], 'roots': resolved_inputs(evidence),
+    }}
+    encoded = json.dumps(stable, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(encoded.encode()).hexdigest()
