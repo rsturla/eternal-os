@@ -12,14 +12,14 @@ package:
     vendor: mesonbuild
     product: meson
 sources:
-- name: meson-1.12.1.tar.gz
-  kind: archive
-  digest: sha512:64c75f9e4165e35059d560c8bb1e13f61893e391396974bf7b8b229491cd712f81e69d8ccabc55e2b49b1268d957ac8d365c258fce3e2c65c7634d140612da02
+# Upstream tag 1.12.1
+- name: meson-1.12.1
+  kind: git
+  digest: sha512:7c0b384e714a34703db076dc2362b8da6a789e44b2cda385d31010508bda5a108cdae4e83a4ec9c393d9ab5418f02501edf36ef83a72f51c84a0562c160535dc
   locators:
-  - kind: https
-    url: https://github.com/mesonbuild/meson/releases/download/1.12.1/meson-1.12.1.tar.gz
-  - kind: https
-    url: https://files.pythonhosted.org/packages/source/m/meson/meson-1.12.1.tar.gz
+  - kind: git
+    url: https://github.com/mesonbuild/meson.git
+    commit: 70598bb7825f0f804fb31ec2795de5e79e7692a0
   extract:
     format: tar.gz
     strip-components: 1
