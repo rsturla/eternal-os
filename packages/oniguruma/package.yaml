@@ -12,12 +12,14 @@ package:
   upstream: https://github.com/kkos/oniguruma
 
 sources:
-  - name: onig-6.9.10.tar.gz
-    kind: archive
-    digest: "sha512:f7cf33008ca0181322fb8efc8e6bb67a1f81677095a33d88134781b804e6a9fbf675f05789d762fdd3d9f0171f8dc4c2e960c2b6a09ddd03bfd35a5ab0920317"
+  # Upstream tag v6.9.10
+  - name: onig-6.9.10
+    kind: git
+    digest: sha512:b8fe2ed52d175a94f3f320b59d8fe254eef34301d0d27ddbbb24cbb520a6706da41e2f26f1552430a25ba8833463a00cf2f8c8805196affcbbf72c13fdf3be34
     locators:
-      - kind: https
-        url: https://github.com/kkos/oniguruma/releases/download/v6.9.10/onig-6.9.10.tar.gz
+      - kind: git
+        url: https://github.com/kkos/oniguruma.git
+        commit: 4ef89209a239c1aea328cf13c05a2807e5c146d1
     extract:
       format: tar.gz
       strip-components: 1
@@ -25,8 +27,9 @@ sources:
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gcc, make, bash, coreutils, autoconf, automake, libtool]
   pipeline:
+    - runs: autoreconf -fi
     - uses: autotools/configure
       with:
         args: [--enable-posix-api, --enable-static]
