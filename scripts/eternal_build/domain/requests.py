@@ -12,6 +12,7 @@ class Execute:
     rpmx: str
     cache: Path
     max_waves: int = 32
+    previous_candidate: Path | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

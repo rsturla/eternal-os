@@ -51,6 +51,26 @@ def tree_inputs(root: Path, tree: str, package: str) -> dict[str, str]:
     return result
 
 
+def tests_only(root: Path, old: str, new: str, name: str) -> bool:
+    """Compare only installed-output tests. Build checks stay build inputs."""
+    import yaml
+
+    path = f'packages/{name}/package.yaml'
+    before, after = (tree_inputs(root, tree, name) for tree in (old, new))
+    if path not in before or path not in after or before[path].split()[0] != after[path].split()[0]:
+        return False
+    if before.pop(path) == after.pop(path) or before != after:
+        return False
+
+    def without_tests(tree):
+        recipe = yaml.safe_load(git(root, 'show', f'{tree}:{path}'))
+        for output in recipe.get('outputs', []):
+            output.pop('tests', None)
+        return json.dumps(recipe, sort_keys=True)
+
+    return without_tests(old) == without_tests(new)
+
+
 def changed_paths(base: str | None) -> set[str] | None:
     for ref in ([base] if base else ['origin/HEAD', 'origin/main', 'main']):
         merge = subprocess.run(['git', '-C', ROOT, 'merge-base', ref, 'HEAD'], capture_output=True)

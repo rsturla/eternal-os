@@ -4,27 +4,23 @@ import json
 from pathlib import Path
 import shutil
 
+from eternal_build.planner.acceptance import fingerprint, inventory, policy
 from eternal_build.services import artifacts, publication
 
 
-def inventory(state, arch):
-    # Until rpmx reports a test-root lock, every available RPM is a potential
-    # input. Ignore regenerated index timestamps, never a provider change.
-    return state['baseline'][arch], {
-        name: {rpm['file']: rpm['sha256'] for rpm in build['targets'][arch]['rpms']}
-        for name, build in state['builds'].items()
-    }
-
-
-def reuse(state, pool: Path, candidate: Path, run: int):
+def reuse(state, pool: Path, candidate: Path, run: int | None = None):
     import yaml
 
+    if not state.get('reused_from'):
+        raise ValueError('previous candidate requires a resumed transaction')
     previous = state['reused_from']
     old = publication.verify_candidate(candidate, previous['tree'], previous['commit'])
     reused: dict[str, list[str]] = {}
+    current_policy = policy()
     for arch in state['arches']:
-        if arch not in old['arches'] or inventory(old, arch) != inventory(state, arch):
+        if arch not in old['arches']:
             continue
+        before, after = inventory(old, arch), inventory(state, arch)
         for package in previous['packages']:
             build = state['builds'][package]
             bundle = pool / f"source-w{build['wave']}-{package}"
@@ -36,9 +32,23 @@ def reuse(state, pool: Path, candidate: Path, run: int):
             record = json.loads((source / 'source-manifest.json').read_bytes())
             # The source manifest binds the recipe (including tests), test
             # profile, rpmx revision, source RPMs and per-arch build locks.
-            if (record['source_manifest'] != artifacts.digest(bundle / 'manifest.json')
-                    or old['catalog'][package]['hash'] != state['catalog'][package]['hash']):
+            installed = set(record.get('installed', []))
+            binaries = {rpm['file']: rpm['sha256'] for rpm in build['targets'][arch]['rpms']}
+            expected = fingerprint(after, installed)
+            if record.get('acceptance_policy') != current_policy:
+                reason = 'missing or changed execution policy'
+            elif record['binaries'] != binaries or record['source_manifest'] != artifacts.digest(bundle / 'manifest.json'):
+                reason = 'binary or source descriptor changed'
+            elif old['catalog'][package]['hash'] != state['catalog'][package]['hash']:
+                reason = 'recipe tests changed'
+            elif record.get('acceptance_inputs') != expected or fingerprint(before, installed) != expected:
+                reason = 'installed inputs or providers changed'
+            else:
+                reason = ''
+            if reason:
+                print(f'Test {package}/{arch}: {reason}')
                 continue
+            print(f'Reuse {package}/{arch}: matching subject, tests and installed inputs')
             output = pool / f'accepted-{package}-{arch}' / package / arch
             shutil.copytree(source, output)
             record['accepted_by'] = record.get('accepted_by', dict(run=run, repository=old['repositories'][arch]))

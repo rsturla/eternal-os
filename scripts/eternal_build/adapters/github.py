@@ -128,13 +128,14 @@ def preflight(args):
     """Detect an empty selection without downloading a checkpoint or build tools."""
     from eternal_build.evidence import generation, provenance
     from eternal_build.services import refresh
+    from eternal_build.planner.inputs import tests_only
 
     root = Path.cwd()
     selected = json.loads(subprocess.check_output(
         [root / 'scripts/affected.sh', '--json', '--base', args.base]))
-    if selected != []:
-        return
     try:
+        if selected and (preparing() or not all(tests_only(root, args.base, 'HEAD', p) for p in selected)):
+            return
         if provenance.load():
             return  # A mandatory repair can select work even on a docs change.
     except ModuleNotFoundError as error:
@@ -148,7 +149,7 @@ def preflight(args):
         return
     if args.queue:
         subprocess.run(['git', 'merge-base', '--is-ancestor', args.base, head], check=True)
-        refresh.queue_baseline(root, args.published, args.base)
+        manifest = refresh.queue_baseline(root, args.published, args.base)
     else:
         try:
             manifest = refresh.repository.read_remote(args.published.rstrip('/') + '/build-state.json', json.load)
@@ -160,6 +161,17 @@ def preflight(args):
         if not manifest.get('commit'):
             return
         subprocess.run(['git', 'merge-base', '--is-ancestor', manifest['commit'], args.base], check=True)
+    policy_changed = subprocess.check_output(['git', 'diff', '--name-only', args.base, head, '--',
+                                              'profiles/eternal.profile.yaml', 'scripts/accept-rpms.py'])
+    if policy_changed:
+        outputs({'empty': True, 'test_packages': 'all', 'published_commit': manifest['commit']})
+        return
+    if selected:
+        if not all(tests_only(root, manifest['commit'], head, p) for p in selected):
+            return
+        outputs({'empty': True, 'test_packages': selected, 'published_commit': manifest['commit']})
+        summary('Test published RPMs without recompilation: ' + ', '.join(selected))
+        return
     outputs({'empty': True})
     summary('No RPM changes. The rolling baseline and rebuild policy were checked.')
 
@@ -176,7 +188,7 @@ def initialise(args):
     if previous:
         restored = read_json(previous)
         context['runs'] = restored['runs']
-        if restored.get('acceptance_run') and not state['pending']:
+        if restored.get('acceptance_run'):
             context['acceptance_run'] = restored['acceptance_run']
     save(args.transaction, context)
     describe(args)
@@ -190,7 +202,8 @@ def acceptance_run(runs, snapshot, branch):
                 and run['head_branch'] == branch and run['id'] > snapshot['id']
                 and run['repository']['full_name'] == os.environ['GITHUB_REPOSITORY']):
             changed = subprocess.check_output(['git', 'diff', '--name-only', snapshot['head_sha'], 'HEAD',
-                                               '--', '.github', 'scripts', 'profiles', 'rpmx-defaults.yaml'])
+                                               '--', '.github/workflows/ci.yml', '.github/workflows/_build-wave.yml',
+                                               '.github/workflows/_accept-rpm.yml', 'scripts/accept-rpms.py'])
             return None if changed else run['id']
     return None
 
@@ -517,6 +530,20 @@ def sources(args):
         name = f'source-w{wave}-{package}'
         download(run, name, args.artifacts / name, indexes=indexes)
 
+    if state.get('repositories'):
+        # The checkpoint carries metadata only. Workers fetch the selected
+        # native RPMs from their original, immutable build artifacts.
+        work = args.transaction / 'tests'
+        for arch in state['arches']:
+            shutil.copytree(args.transaction.parent / 'repository' / arch / 'repodata',
+                            work / 'repository' / arch / 'repodata')
+        for package, build in state['builds'].items():
+            name = f"source-w{build['wave']}-{package}"
+            directory = work / 'pool' / name
+            directory.mkdir(parents=True)
+            for file in ('manifest.json', 'test-profile.yaml'):
+                shutil.copyfile(args.artifacts / name / file, directory / file)
+
     if 'acceptance_run' in context:
         from eternal_build.services import acceptance
 
@@ -531,6 +558,27 @@ def sources(args):
                 return
             context['accepted'] = acceptance.reuse(state, args.artifacts, candidate, run)
             save(args.transaction, context)
+
+
+def test_inputs(args):
+    from eternal_build.adapters.repository import checked_binaries
+    from eternal_build.planner.acceptance import candidates
+
+    state, context = read(args.transaction)
+    work = args.transaction / 'tests'
+    indexes: dict[int, list[dict]] = {}
+    for package in candidates(state, args.arch, args.packages):
+        build = state['builds'][package]
+        wave = build['wave']
+        name = f'binary-w{wave}-{package}-{args.arch}'
+        directory = work / 'pool' / name
+        download(context['runs'][str(wave)], name, directory, indexes)
+        source = directory / package / args.arch
+        record = checked_binaries(source, package, args.arch)
+        if record['binaries'] != {r['file']: r['sha256'] for r in build['targets'][args.arch]['rpms']}:
+            raise ValueError('downloaded RPMs differ from the sealed transaction')
+        for filename in record['binaries']:
+            os.link(source / filename, work / 'repository' / args.arch / filename)
 
 
 def record(args):

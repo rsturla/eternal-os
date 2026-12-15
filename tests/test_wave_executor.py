@@ -20,12 +20,12 @@ with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
 class WaveExecutor(unittest.TestCase):
     def test_direct_execution_uses_one_tool_for_all_phases(self):
         args = WAVES.Execute(state=Path('state'), artifacts=Path('pool'), output=Path('out'),
-                             cache=Path('cache'), rpmx='/pinned/rpmx')
+                             cache=Path('cache'), rpmx='/pinned/rpmx', previous_candidate=Path('accepted'))
         with patch.object(WAVES, 'load_state', side_effect=[{'pending': ['p']}, {'pending': []}]), \
                 patch.object(WAVES, 'LocalExecutor') as worker, patch.object(WAVES.transaction, 'advance') as advance, \
                 patch.object(WAVES.transaction, 'seal') as seal, patch.object(WAVES.publication, 'pack'):
             WAVES.build(args)
-        worker.assert_called_once_with(args.artifacts, args.cache, args.rpmx)
+        worker.assert_called_once_with(args.artifacts, args.cache, args.rpmx, args.previous_candidate)
         self.assertEqual(advance.call_args.args[0].rpmx, args.rpmx)
         self.assertEqual(seal.call_args.args[0].rpmx, args.rpmx)
 

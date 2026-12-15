@@ -69,6 +69,24 @@ class Preflight(unittest.TestCase):
         self.git('commit', '-qm', 'docs: update guide')
         self.args = argparse.Namespace(base=base, published=root.as_uri(), queue=False)
 
+    def test_installed_test_edit_uses_published_rpms_without_building(self):
+        recipe = Path('packages/smoke/package.yaml')
+        recipe.write_text('outputs: [{name: smoke, tests: [{name: first}]}]\n')
+        self.git('commit', '-qam', 'smoke: original')
+        self.args.base = self.git('rev-parse', 'HEAD')
+        Path('build-state.json').write_text(json.dumps({'commit': self.args.base}))
+        recipe.write_text(recipe.read_text().replace('first', 'changed'))
+        self.git('commit', '-qam', 'smoke: change test')
+        for queue in (False, True):
+            self.args.queue = queue
+            github.preflight(self.args)
+            self.outputs.assert_called_with(dict(empty=True, test_packages=['smoke'], published_commit=self.args.base))
+        self.outputs.reset_mock()
+        recipe.write_text(recipe.read_text() + 'build: {packages: [gcc]}\n')
+        self.git('commit', '-qam', 'smoke: change build')
+        github.preflight(self.args)
+        self.outputs.assert_not_called()
+
     def test_docs_only_pr_and_queue_defer_status_until_validation(self):
         for queue in (False, True):
             self.args.queue = queue

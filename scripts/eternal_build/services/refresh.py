@@ -12,7 +12,7 @@ from eternal_build.adapters.storage import load_state, readiness_lock
 from eternal_build.domain.model import Published, Transaction
 from eternal_build.evidence import generation
 from eternal_build.domain.requests import Initialise
-from eternal_build.planner.inputs import CHECKPOINT_INPUTS, entries, git, owner
+from eternal_build.planner.inputs import CHECKPOINT_INPUTS, entries, git, owner, tests_only
 from eternal_build.planner.readiness import resolve_targets
 
 
@@ -27,7 +27,9 @@ def queue_baseline(root: Path, url: str, base: str) -> Published:
         git(root, 'merge-base', '--is-ancestor', commit, base)
         paths = entries(git(root, 'diff', '--no-renames', '--name-only', '-z',
                             commit, base, '--', 'packages', '.rpmx-revision'))
-        if not any(path == '.rpmx-revision' or owner(path) for path in paths):
+        if not any(path == '.rpmx-revision' or (name := owner(path)) and
+                   (path != f'packages/{name}/package.yaml' or not tests_only(root, commit, base, name))
+                   for path in paths):
             return manifest
         if attempt < 30:
             print(f'Waiting for rolling publication of {base} (currently {commit})', file=sys.stderr, flush=True)

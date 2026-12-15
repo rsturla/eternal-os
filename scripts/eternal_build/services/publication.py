@@ -12,7 +12,7 @@ import urllib.parse
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters import filtering, repodata, repository as repo
 from eternal_build.evidence import generation
-from eternal_build.planner import graph
+from eternal_build.planner import acceptance, graph
 from eternal_build.domain.requests import Collect, Export, Release, Verify
 from eternal_build.services import artifacts
 
@@ -36,6 +36,15 @@ def collect(args: Collect) -> None:
     print(json.dumps({'matrix': matrix, 'packages': sorted(state['builds'])}, separators=(',', ':')))
 
 
+def check_acceptance(state, arch, record):
+    if 'accepted_by' in record and record.get('acceptance_policy') != acceptance.policy():
+        raise ValueError('stale acceptance policy')
+    if 'accepted_by' in record or 'acceptance_inputs' in record:
+        expected = acceptance.fingerprint(acceptance.inventory(state, arch), set(record.get('installed', [])))
+        if record.get('acceptance_inputs') != expected:
+            raise ValueError('stale acceptance inputs')
+
+
 def stage(args: Export) -> None:
     state = load_state(args.state)
     if state['pending'] or not state.get('repositories'):
@@ -45,6 +54,7 @@ def stage(args: Export) -> None:
         for arch in state.get('arches', ('x86_64', 'aarch64')):
             source = args.artifacts / f'accepted-{package}-{arch}' / package / arch
             record = json.loads((source / 'source-manifest.json').read_text())
+            check_acceptance(state, arch, record)
             if record.get('acceptance_repository') != state['repositories'][arch]:
                 raise ValueError('acceptance used another repository generation')
             destination = args.output / package / arch
@@ -53,7 +63,7 @@ def stage(args: Export) -> None:
                 if Path(name).name != name:
                     raise ValueError('invalid accepted filename')
                 shutil.copy2(source / name, destination / name)
-        artifacts.verify(Verify(bundle=bundle, output=args.output))
+        artifacts.verify(Verify(bundle=bundle, output=args.output), recipe=state['catalog'][package])
     artifacts.write_json(args.output / 'build-state.json', publication_state(state))
 
 
@@ -142,16 +152,17 @@ def verify_candidate(directory, tree, source_sha=None):
         data = artifacts.load_bundle(bundle)
         if data['package'] != package or set(data['targets']) != set(state['arches']):
             raise ValueError('candidate source targets differ')
-        if data['recipe_hash'] != state['catalog'][package]['hash']:
+        if data['recipe_hash'] != build.get('built_recipe', state['catalog'][package]['hash']):
             raise ValueError('source recipe differs from the completed build')
         expected = {*state['arches'], 'src', 'manifest.json', 'test-profile.yaml'}
         if {path.name for path in bundle.iterdir()} != expected:
             raise ValueError('unexpected candidate package files')
         if {path.name for path in (bundle / 'src').iterdir()} != {source['file'] for source in data['sources']}:
             raise ValueError('unexpected candidate source files')
-        artifacts.verify(Verify(bundle=bundle, output=packages))
+        artifacts.verify(Verify(bundle=bundle, output=packages), recipe=state['catalog'][package])
         for arch in state['arches']:
             record = json.loads((bundle / arch / 'source-manifest.json').read_text())
+            check_acceptance(state, arch, record)
             consumed = build['targets'][arch]['consumed']
             target = build['targets'][arch]
             if any(('locked' in target) != ('locked' in other) or target.get('locked') != other.get('locked')

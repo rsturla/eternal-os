@@ -234,19 +234,36 @@ builds. The planner imports all those builds together or discards them together.
 It still checks for new repairs and seals the final repository. A PR with no
 RPM work needs no candidate.
 
-When an automatic restore needs no new builds, CI looks for a successful
-acceptance run on that PR branch and commit. Its verified candidate must name
-the exact checkpoint run. Missing or expired evidence schedules fresh tests.
+### Selective package acceptance
+
+CI looks for a successful acceptance run on the same PR branch and commit
+as the restored checkpoint. Its verified candidate must name that checkpoint.
+Local builds opt in with `execute --previous-candidate PATH` after `resume`.
+Omit the option or explicitly request a CI checkpoint to force fresh tests.
+
+The planner reads rpmx's installed environment locks for each architecture.
+It checks the subject RPMs, recipe, source manifest, execution policy and
+checksums of installed inputs and competing providers. Index timestamps and
+unrelated packages can change. Missing locks widen the comparison to the
+entire RPM inventory. Missing or expired candidate evidence schedules tests.
 A checksum mismatch fails verification.
 
-CI compares each architecture's baseline and candidate RPM checksums, ignoring
-regenerated index timestamps. Until rpmx records exactly which RPMs each test
-installed, changing any available RPM retests that architecture. Each reused
-package must also have the same recipe, source manifest, test profile and
-execution policy. Only a pinned builder using the sealed Eternal repository
-qualifies. The summary lists reused and pending tests. Export always verifies
-the complete candidate and retains the original run and repository digest
-in each reused receipt. Manual checkpoint runs still test everything.
+An edit confined to output tests can use the published packages or the
+original candidate's unchanged SRPM and binaries. Build checks remain build
+inputs. Each native batch receives metadata and fetches candidate RPMs for
+its subjects, tools and dependencies. Rich requirements fall back to all
+native candidates. Export checks every source and binary and preserves
+the original acceptance run and repository digest on reused records.
+
+Run all installed tests against rolling on a native host with the pinned rpmx.
+
+```sh
+./scripts/eternal-build accept-rolling --arch "$(uname -m)" --output .work/rolling-tests
+```
+
+**Test published RPMs** runs this check weekly and on demand on both
+architectures. Require a successful full run before the first production
+promotion. These jobs have read-only access and never sign or publish.
 
 The main queue uses rebase, one concurrent build and one PR per group.
 Keep `Commits`, `Lint / Lint`, `RPM transaction` and `RPM freshness` required.
