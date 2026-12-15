@@ -22,4 +22,16 @@ Document why a release archive is necessary if the Git source cannot build.
 - [Run the native integration suite](tests/fixtures/build-waves/README.md)
 - [Reproduce planner evidence](tests/fixtures/planner/README.md)
 
+## Recipes that need release archives
+
+- `docbook-style-xsl` ships the Slides and WebHelp files. Rebuilding them
+  from Git requires Trang and Java tooling that the build root lacks.
+  [Wolfi's build](https://github.com/wolfi-dev/os/blob/9ab52e8a8964b8331f6fdd38193d4547949a536c/docbook-xml.yaml#L352-L387)
+  generates the other stylesheets and omits those two directories.
+- `libidn2` needs `gengetopt` to generate its command-line parser.
+  Building that tool from Git requires `gengen` and an existing
+  `gengetopt` executable. Neither is packaged here yet.
+- `lua-5.4` installs the Lua compiler and manual pages. The upstream Git
+  tree for 5.4.9 omits `luac.c` and the manual pages.
+
 [MIT license](LICENSE)
