@@ -13,17 +13,21 @@ package:
     vendor: gnu
     product: autoconf
 sources:
-- name: autoconf-2.73.tar.xz
-  kind: archive
-  digest: sha512:be051d542f9bd93752eccbdc9b1f3cf1fa4069a153ef34edd5303bfdf162e24d56e33e70df1b978cebb8d1139a82417bb8299cfe6c38cff8613040a829cc624f
+# Upstream tag v2.73
+- name: autoconf-2.73
+  kind: git
+  digest: sha512:7393bb8e76e7970bbd8e4b91aab59288c824fa8fdd3e0840d8202c512f0b4228abc7cd1701262e8232cad414a0da8cde33a8f88ef70b9d268fa2a5ba4bee78be
   locators:
-  - kind: https
-    url: https://ftp.gnu.org/gnu/autoconf/autoconf-2.73.tar.xz
-  - kind: https
-    url: https://mirrors.kernel.org/gnu/autoconf/autoconf-2.73.tar.xz
+  - kind: git
+    url: https://git.savannah.gnu.org/git/autoconf.git
+    commit: 44d712a26b0e14931bf2df57e2c9b80a2747dfce
+  - kind: git
+    url: https://github.com/autotools-mirror/autoconf.git
+    commit: 44d712a26b0e14931bf2df57e2c9b80a2747dfce
   extract:
-    format: tar.xz
+    format: tar.gz
     strip-components: 1
+
 build:
   root:
     profile: ../../profiles/native.profile.yaml
@@ -33,7 +37,13 @@ build:
   - make
   - m4
   - perl
+  - automake
+  - help2man
+  - texinfo
   pipeline:
+  - runs: |
+      echo "${package.version}" > .tarball-version
+      ./bootstrap
   - uses: autotools/configure
   - uses: make/build
   - uses: make/install
