@@ -12,12 +12,14 @@ package:
   upstream: https://lz4.org/
 
 sources:
-  - name: lz4-1.11.1.tar.gz
-    kind: archive
-    digest: "sha512:1b9ecf6b5d0b53be6a7e28f85c63daeecfbf55dee2759dab5eb4647675975ccfe426152e382c30b8a8adb4038d40b312cceac4c56f348fb0977919869aa24669"
+  # Upstream tag v1.11.1
+  - name: lz4-1.11.1
+    kind: git
+    digest: sha512:0e77af15ca68ea230e918ad3c5a57d0ca78d6e3b7d2ef8ac1bd027f9461fa40b548b2b864b5a75c83efa8a2d6a1fb96c298e1ee5efa6c42351a845b4dd892a48
     locators:
-      - kind: https
-        url: https://github.com/lz4/lz4/archive/refs/tags/v1.11.1.tar.gz
+      - kind: git
+        url: https://github.com/lz4/lz4.git
+        commit: aa4647fad575d01a874aaaadcdbe8e6a40e072f5
     extract:
       format: tar.gz
       strip-components: 1
