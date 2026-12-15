@@ -505,7 +505,9 @@ the builder pinned in `profiles/eternal.profile.yaml` with networking off.
 DNF5 solves only `eternal-base` and its required dependencies, checks RPM
 signatures and replays the transaction in an empty root. The check compares
 the installed RPMs with the transaction, checks dependency closure and
-starts the shell and DNF5 with immediate symbol binding. The container
+runs the [eternal-base startup test](../packages/eternal-base/package.yaml)
+inside the installed root. The recipe owns the command. The runner uses
+the argument list from `rpmx plan` without adding test tools. The container
 is discarded on every exit. Keep `install.log` for diagnostics and require
 `base.json` for successful evidence.
 
