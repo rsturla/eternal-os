@@ -70,7 +70,11 @@ outputs:
         packages: [grep]
         script: |
           fc-pattern -f '%{family}\n' serif | grep -Fx serif
-          fc-conflist
+      - name: list-config
+        packages: [bash-binsh]
+        script: |
+          rules=$(fc-conflist)
+          test -n "$rules"
 
   - name: fontconfig-libs
     files:
@@ -83,7 +87,7 @@ outputs:
       run:
         - fontconfig-config = ${package.version}-${package.release}
     tests:
-      - name: load
+      - name: parse-pattern
         packages: [python3]
         script: |
           python3 - <<'PY'
@@ -118,6 +122,9 @@ outputs:
       - name: default-config
         script: |
           test -s /etc/fonts/fonts.conf
+      - name: rule-files
+        packages: [bash-binsh]
+        script: |
           test -d /etc/fonts/conf.d
           for rule in /etc/fonts/conf.d/*.conf; do
             test -s "$rule"
@@ -135,7 +142,7 @@ outputs:
       run:
         - fontconfig-libs = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
+      - name: pattern-size
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/fontconfig-test.c <<'EOF'
@@ -143,8 +150,10 @@ outputs:
           int main(void) {
               FcPattern *pattern = FcNameParse((const FcChar8 *) "serif:size=12");
               if (!pattern) return 1;
+              double size;
+              FcResult result = FcPatternGetDouble(pattern, FC_SIZE, 0, &size);
               FcPatternDestroy(pattern);
-              return 0;
+              return result != FcResultMatch || size != 12.0;
           }
           EOF
           gcc /tmp/fontconfig-test.c $(pkg-config --cflags --libs fontconfig) -o /tmp/fontconfig-test
