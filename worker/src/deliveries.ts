@@ -14,6 +14,8 @@ type Outcome =
 export class Deliveries extends DurableObject<Bindings> {
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS probes (
+      assignment TEXT PRIMARY KEY, run TEXT UNIQUE NOT NULL, consumed INTEGER NOT NULL)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS observations (
       delivery TEXT PRIMARY KEY, body TEXT UNIQUE NOT NULL,
       pr INTEGER NOT NULL, head TEXT NOT NULL, base TEXT NOT NULL,
@@ -25,6 +27,29 @@ export class Deliveries extends DurableObject<Bindings> {
     if (!columns.some((column) => column.name === "tip")) {
       ctx.storage.sql.exec("ALTER TABLE observations ADD COLUMN tip TEXT");
     }
+  }
+
+  consumed(assignment: string): boolean {
+    return (
+      this.ctx.storage.sql
+        .exec("SELECT 1 FROM probes WHERE assignment=?", assignment)
+        .toArray().length > 0
+    );
+  }
+
+  consume(assignment: string, run: string, expires: number): boolean {
+    const now = Date.now();
+    if (now >= expires * 1000) return false;
+    return (
+      this.ctx.storage.sql
+        .exec(
+          "INSERT INTO probes (assignment,run,consumed) VALUES (?,?,?) ON CONFLICT DO NOTHING RETURNING run",
+          assignment,
+          run,
+          now,
+        )
+        .toArray().length === 1
+    );
   }
 
   async observe(event: Delivery): Promise<Outcome> {

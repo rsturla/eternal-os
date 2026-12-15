@@ -1,0 +1,60 @@
+import { env } from "cloudflare:workers";
+import { generateKeyPair, SignJWT } from "jose";
+import { expect, it } from "vitest";
+import { verifyRunner } from "../src/github/oidc";
+
+it("binds GitHub's signature to the workflow, runner, repository and assignment", async () => {
+  const { privateKey, publicKey } = await generateKeyPair("RS256");
+  const ref = "refs/heads/build-infrastructure";
+  const sha = "a".repeat(40);
+  const assignment = "b".repeat(64);
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    iss: "https://token.actions.githubusercontent.com",
+    aud: "urn:eternal:staging:" + assignment,
+    sub: `repo:${env.REPOSITORY}:ref:${ref}`,
+    jti: "test",
+    iat: now,
+    nbf: now,
+    exp: now + 60,
+    repository: env.REPOSITORY,
+    repository_id: env.REPOSITORY_ID,
+    repository_owner_id: env.OWNER_ID,
+    sha,
+    ref,
+    workflow_ref: `${env.REPOSITORY}/.github/workflows/staging-replay.yml@${ref}`,
+    workflow_sha: sha,
+    event_name: "push",
+    runner_environment: "github-hosted",
+    run_id: "123",
+    run_attempt: "1",
+  };
+  const verify = async (change: Record<string, unknown>) => {
+    const jwt = await new SignJWT({ ...claims, ...change })
+      .setProtectedHeader({ alg: "RS256" })
+      .sign(privateKey);
+    return verifyRunner(
+      jwt,
+      { ...env, WEBHOOK_SECRET: "test" },
+      sha,
+      assignment,
+      async () => publicKey,
+    );
+  };
+  expect(await verify({})).toBe("123");
+  for (const field of Object.keys(claims)) {
+    await expect(verify({ [field]: undefined })).rejects.toThrow();
+  }
+  for (const change of [
+    { run_attempt: "2" },
+    { event_name: "pull_request" },
+    { workflow_sha: "f".repeat(40) },
+    { exp: now - 1 },
+    { aud: "other" },
+    { iss: "other" },
+    { repository_id: "1" },
+    { runner_environment: "self-hosted" },
+  ]) {
+    await expect(verify(change)).rejects.toThrow();
+  }
+});

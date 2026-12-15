@@ -1,3 +1,4 @@
+import { replay } from "./probe";
 import type { Bindings } from "./env";
 import { register } from "./github/register";
 import { webhook } from "./github/webhook";
@@ -7,6 +8,8 @@ export { Deliveries } from "./deliveries";
 export default {
   async fetch(request: Request, env: Bindings) {
     const { pathname } = new URL(request.url);
+    if (request.method === "POST" && pathname === "/staging/replay")
+      return replay(request, env);
     if (request.method === "POST" && pathname === "/github")
       return webhook(request, env);
     if (

@@ -70,8 +70,9 @@ acceptance check stops the release path.
 
 Solid arrows show the **live staging observer**. Dashed arrows show the
 **planned scheduling loop**. The Worker currently records observations only.
-The [R2 replay](#shadow-a-candidate-in-private-storage) runs separately on a
-trusted machine. Neither path can approve a merge or publish a release.
+The [full R2 replay](#shadow-a-candidate-in-private-storage) runs separately on a
+trusted machine. An optional [hosted smoke test](../worker/README.md#one-time-hosted-read)
+reads one manifest through the Worker. Neither can approve a merge or publish a release.
 
 ```mermaid
 flowchart TD
