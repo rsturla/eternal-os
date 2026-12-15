@@ -62,11 +62,23 @@ outputs:
       run:
         - expat-libs = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: version
         packages: [bash-binsh]
         script: |
-          xmlwf -v
+          version=$(xmlwf -v 2>&1)
+          [[ $version == *"expat_${package.version}"* ]]
+      - name: well-formed
+        packages: [bash-binsh]
+        script: |
           printf '<root/>' | xmlwf
+      - name: mismatched-tag
+        packages: [bash-binsh]
+        script: |
+          printf '<root><child></root>' > malformed.xml
+          status=0
+          xmlwf malformed.xml > diagnostic 2>&1 || status=$?
+          test "$status" = 2
+          [[ $(<diagnostic) == *'mismatched tag'* ]]
 
   - name: expat-libs
     summary: Expat runtime library
@@ -77,13 +89,11 @@ outputs:
       license:
         - /usr/share/licenses/expat-libs/COPYING
     tests:
-      - name: installed
-        packages: [bash-binsh]
-        script: |
-          for lib in /usr/lib64/libexpat.so.* /usr/lib/libexpat.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-linkage
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libexpat.so.*"]
 
   - name: expat-devel
     summary: Expat development files
@@ -96,6 +106,52 @@ outputs:
     dependencies:
       run:
         - expat-libs = ${package.version}-${package.release}
+    tests:
+      - name: streaming-events
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <expat.h>
+          static void start(void *data, const char *name, const char **attributes) {
+            (void)attributes;
+            if (!strcmp(name, "item"))
+              ++*(int *)data;
+          }
+          int main(void) {
+            XML_Parser p = XML_ParserCreate(NULL);
+            int count = 0;
+            assert(p);
+            XML_SetUserData(p, &count);
+            XML_SetStartElementHandler(p, start);
+            assert(XML_Parse(p, "<root><item/>", 13, 0) == XML_STATUS_OK);
+            assert(XML_Parse(p, "<item/></root>", 14, 1) == XML_STATUS_OK);
+            assert(count == 2);
+            XML_ParserFree(p);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs expat) -o probe
+          ./probe
+      - name: tag-mismatch-code
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <expat.h>
+          int main(void) {
+            XML_Parser p = XML_ParserCreate(NULL);
+            assert(p);
+            assert(XML_Parse(p, "<root></wrong>", 14, 1) == XML_STATUS_ERROR);
+            assert(XML_GetErrorCode(p) == XML_ERROR_TAG_MISMATCH);
+            XML_ParserFree(p);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs expat) -o probe
+          ./probe
 
   - name: expat-doc
     summary: Expat documentation
