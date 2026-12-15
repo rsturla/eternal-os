@@ -32,7 +32,10 @@ The CI workflow checks that generated types match the configuration.
 2. `github/pull-request.ts` validates GitHub responses and deliveries. It
    requires an open, non-draft PR from the same repository targeting main.
 3. `deliveries.ts` checks the delivery ID and body hash, then asks GitHub
-   for the current head and base. A unique insert in SQLite handles deliveries
+   for the PR head and the live main ref. GitHub can return an older base
+   in the PR response. Store the event base and the independently read tip.
+   Return `replan` when they differ. This records intent only, with no dispatch.
+   A unique insert in SQLite handles deliveries
    that race during that read. A failed read leaves the delivery eligible
    for retry. Redeliver failed events from GitHub during staging.
 4. `identity.ts` defines the execution records for future assignments. An

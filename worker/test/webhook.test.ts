@@ -62,6 +62,19 @@ afterEach(async () => {
   await reset();
 });
 
+function mockGitHub(pull: () => Response, tip = pr.base.sha) {
+  const github = vi.fn(async (url: string) =>
+    url.endsWith("git/ref/heads/main")
+      ? Response.json({
+          ref: "refs/heads/main",
+          object: { type: "commit", sha: tip },
+        })
+      : pull(),
+  );
+  vi.stubGlobal("fetch", github);
+  return github;
+}
+
 describe("staging webhook", () => {
   it("rejects unsigned, malformed and ineligible deliveries before fetching", async () => {
     const github = vi.fn();
@@ -86,30 +99,48 @@ describe("staging webhook", () => {
   });
   it("rechecks head, base and repository and allows transient retries", async () => {
     const id = crypto.randomUUID();
-    const github = vi.fn();
-    vi.stubGlobal("fetch", github);
     for (const current of [
       fork,
       { ...pr, head: { ...pr.head, sha: "c".repeat(40) } },
-      { ...pr, base: { ...pr.base, sha: "d".repeat(40) } },
+      { ...pr, base: { ...pr.base, ref: "feature" } },
     ]) {
-      github.mockImplementationOnce(async () => Response.json(current));
+      mockGitHub(() => Response.json(current));
       expect(await send(payload, id)).toEqual([202, "stale"]);
     }
-    github.mockImplementationOnce(
-      async () =>
+    mockGitHub(
+      () =>
         new Response(null, {
           status: 403,
           headers: { "x-ratelimit-remaining": "0" },
         }),
     );
     expect(await send(payload, id)).toEqual([503, "rate-limited"]);
-    github.mockImplementationOnce(async () => Response.json(pr));
+    mockGitHub(() => Response.json(pr));
     expect(await send(payload, id)).toEqual([200, "observed"]);
   });
+  it("uses the live ref even if both the webhook and PR report an older base", async () => {
+    const tip = "d".repeat(40);
+    mockGitHub(() => Response.json(pr), tip);
+    expect(await send()).toEqual([202, "replan"]);
+    const row = await runInDurableObject(
+      env.DELIVERIES.getByName(env.REPOSITORY_ID),
+      (_, ctx) =>
+        ctx.storage.sql.exec("SELECT base,tip FROM observations").one(),
+    );
+    expect(row).toEqual({ base: pr.base.sha, tip });
+    expect(
+      await send({
+        ...payload,
+        pull_request: { ...pr, base: { ...pr.base, sha: tip } },
+      }),
+    ).toEqual([200, "observed"]);
+  });
+  it("fails closed if the branch ref is malformed", async () => {
+    mockGitHub(() => Response.json(pr), "invalid");
+    expect(await send()).toEqual([503, "unavailable"]);
+  });
   it("commits one observation for racing deliveries and fences both replay keys", async () => {
-    const github = vi.fn(async () => Response.json(pr));
-    vi.stubGlobal("fetch", github);
+    const github = mockGitHub(() => Response.json(pr));
     const id = crypto.randomUUID();
     const results = await Promise.all([send(payload, id), send(payload, id)]);
     expect(results.sort()).toEqual([

@@ -66,6 +66,7 @@ export async function webhook(
   });
   const status = {
     observed: 200,
+    replan: 202,
     duplicate: 200,
     stale: 202,
     unavailable: 503,
