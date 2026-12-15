@@ -57,11 +57,18 @@ outputs:
     license:
     - /usr/share/licenses/libuv/**
   tests:
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libuv.so.[0-9]*"]
   - name: load
-    packages:
-    - python3
+    packages: [bash-binsh, python3]
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libuv.so.1")'
+      python3 -I - <<'PY'
+      import ctypes
+      ctypes.CDLL("libuv.so.1")
+      PY
 - name: libuv-devel
   files:
     include:
@@ -73,18 +80,32 @@ outputs:
     run:
     - libuv = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-    - gcc
-    - glibc-devel
-    - pkgconf
+  - name: one-shot-timer
+    packages: [bash-binsh, glibc-devel, gcc, pkgconf]
+    files: tests
     script: |
-      cat > /tmp/test.c <<'EOF'
-      #include <uv.h>
-      int main(void) { uv_loop_t loop; if (uv_loop_init(&loop)) return 1; return uv_loop_close(&loop); }
-      EOF
-      gcc /tmp/test.c $(pkg-config --cflags --libs libuv) -o /tmp/test
-      /tmp/test
+      gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libuv) -o probe
+      ./probe one-shot-timer
+  - name: file-io
+    packages: [bash-binsh, coreutils, glibc-devel, gcc, pkgconf]
+    files: tests
+    script: |
+      gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libuv) -o probe
+      probe="$PWD/probe"
+      work=$(mktemp -d)
+      trap 'rm -rf "$work"' EXIT
+      cd "$work"
+      "$probe" file-io
+  - name: missing-file
+    packages: [bash-binsh, coreutils, glibc-devel, gcc, pkgconf]
+    files: tests
+    script: |
+      gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libuv) -o probe
+      probe="$PWD/probe"
+      work=$(mktemp -d)
+      trap 'rm -rf "$work"' EXIT
+      cd "$work"
+      "$probe" missing-file
 - name: libuv-static
   files:
     include:
@@ -95,6 +116,18 @@ outputs:
   dependencies:
     run:
     - libuv-devel = ${package.version}-${package.release}
+  tests:
+  - name: static-link
+    packages: [bash-binsh, glibc-devel, gcc, pkgconf, binutils, grep, sed]
+    files: tests
+    script: |
+      pkg-config --exists libuv
+      gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra $(pkg-config --cflags libuv) "$TEST_FILES/behavior.c" \
+        "$(pkg-config --variable=libdir libuv)/libuv.a" \
+        $(pkg-config --static --libs libuv | sed 's/-luv\>/ /g') -o probe
+      ./probe one-shot-timer
+      readelf -d probe > dynamic
+      if grep -F '[libuv.so.' dynamic; then exit 1; fi
 tests:
 - name: hardening
   pipeline:

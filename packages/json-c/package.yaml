@@ -60,13 +60,11 @@ outputs:
       license:
         - /usr/share/licenses/json-c/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
-        script: |
-          for lib in /usr/lib64/libjson-c.so.* /usr/lib/libjson-c.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libjson-c.so.[0-9]*"]
 
   - name: json-c-devel
     summary: Development files for json-c
@@ -80,18 +78,24 @@ outputs:
       run:
         - json-c = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: parse-fields
+        packages: [bash-binsh, glibc-devel, gcc, pkgconf]
+        files: tests
         script: |
-          cat > /tmp/json-test.c <<'EOF'
-          #include <json-c/json.h>
-          int main(void) {
-              struct json_object *obj = json_tokener_parse("{\"ok\":true}");
-              return json_object_get_boolean(json_object_object_get(obj, "ok")) ? 0 : 1;
-          }
-          EOF
-          gcc /tmp/json-test.c $(pkg-config --cflags --libs json-c) -o /tmp/json-test
-          /tmp/json-test
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs json-c) -o probe
+          ./probe parse-fields
+      - name: round-trip
+        packages: [bash-binsh, glibc-devel, gcc, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs json-c) -o probe
+          ./probe round-trip
+      - name: invalid-json
+        packages: [bash-binsh, glibc-devel, gcc, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs json-c) -o probe
+          ./probe invalid-json
 
   - name: json-c-static
     summary: Static json-c library
@@ -104,3 +108,15 @@ outputs:
     dependencies:
       run:
         - json-c-devel = ${package.version}-${package.release}
+    tests:
+      - name: static-link
+        packages: [bash-binsh, glibc-devel, gcc, pkgconf, binutils, grep, sed]
+        files: tests
+        script: |
+          pkg-config --exists json-c
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra $(pkg-config --cflags json-c) "$TEST_FILES/behavior.c" \
+            "$(pkg-config --variable=libdir json-c)/libjson-c.a" \
+            $(pkg-config --static --libs json-c | sed 's/-ljson-c\>/ /g') -o probe
+          ./probe parse-fields
+          readelf -d probe > dynamic
+          if grep -F '[libjson-c.so.' dynamic; then exit 1; fi
