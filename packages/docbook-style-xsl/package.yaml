@@ -49,14 +49,23 @@ outputs:
     - /usr/share/licenses/docbook-style-xsl/**
   arch: noarch
   tests:
-  - name: transform
-    packages:
-      - libxslt
-      - grep
+  - name: html-links
+    packages: [bash-binsh, libxslt, grep]
+    files: tests
     script: |
-      printf '<article><title>Smoke</title><para>payload</para></article>\n' > /tmp/article.xml
-      xsltproc --nonet /usr/share/sgml/docbook/xsl-stylesheets/html/docbook.xsl /tmp/article.xml > /tmp/article.html
-      grep -q payload /tmp/article.html
+      xsltproc --nonet /usr/share/sgml/docbook/xsl-stylesheets/html/docbook.xsl "$TEST_FILES/article.xml" > article.html
+      grep -F 'Eternal test article' article.html
+      grep -F 'Fixture payload' article.html
+      grep -F 'First item' article.html
+      grep -F 'href="#details"' article.html
+  - name: formatting-objects
+    packages: [bash-binsh, libxslt, grep]
+    files: tests
+    script: |
+      xsltproc --nonet /usr/share/sgml/docbook/xsl-stylesheets/fo/docbook.xsl "$TEST_FILES/article.xml" > article.fo
+      grep -F 'http://www.w3.org/1999/XSL/Format' article.fo
+      grep -F 'Fixture payload' article.fo
+      grep -F 'internal-destination="details"' article.fo
 - name: docbook-style-xsl-doc
   files:
     license:
