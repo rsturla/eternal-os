@@ -48,15 +48,32 @@ outputs:
         - tzdata
         - util-linux
         - shadow-utils
-
     tests:
-      - name: startup
+      - name: release-identity
         script: |
-          export LD_BIND_NOW=1
-          /bin/sh -ec '
-            . /etc/os-release
-            test "$ID" = eternal
-            test "$VERSION_ID" = rolling
-            test -x /usr/bin/nologin
-            /usr/bin/dnf5 --version
-          '
+          . /etc/os-release
+          test "$ID" = eternal
+          test "$VERSION_ID" = rolling
+      - name: shell-arithmetic
+        script: |
+          LD_BIND_NOW=1 /bin/sh -ec 'test "$((6 * 7))" = 42'
+      - name: package-manager
+        script: |
+          LD_BIND_NOW=1 /usr/bin/dnf5 --version
+      - name: account-tools
+        script: |
+          command -v useradd
+          test -x /usr/bin/nologin
+      - name: mount-tool
+        script: |
+          command -v mount
+      - name: utc-clock
+        script: |
+          test -f /usr/share/zoneinfo/UTC
+          test "$(TZ=UTC date -d @0 +%F)" = 1970-01-01
+      - name: trust-bundle
+        script: |
+          test -s /etc/ssl/certs/ca-certificates.crt
+      - name: state-directory
+        script: |
+          test -d /var/lib/eternal
