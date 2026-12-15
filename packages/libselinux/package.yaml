@@ -64,13 +64,11 @@ outputs:
       run:
         - libsepol
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
-        script: |
-          for lib in /usr/lib64/libselinux.so.* /usr/lib/libselinux.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libselinux.so.[0-9]*"]
 
   - name: libselinux-utils
     summary: SELinux command-line utilities
@@ -114,12 +112,30 @@ outputs:
       run:
         - libselinux = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: enforcement-mode
         packages: [bash-binsh, coreutils]
         script: |
-          getenforce || true
-          selinuxenabled || true
+          case "$(getenforce)" in
+            Enforcing|Permissive|Disabled) ;;
+            *) exit 1 ;;
+          esac
+      - name: enabled-status
+        packages: [bash-binsh, coreutils]
+        script: |
+          status=0
+          selinuxenabled || status=$?
+          if [ "$(getenforce)" = Disabled ]; then
+            test "$status" = 1
+          else
+            test "$status" = 0
+          fi
+      - name: matchpathcon-installed
+        packages: [bash-binsh, coreutils]
+        script: |
           test -x /usr/bin/matchpathcon
+      - name: setenforce-installed
+        packages: [bash-binsh, coreutils]
+        script: |
           test -x /usr/bin/setenforce
 
   - name: libselinux-devel
@@ -135,6 +151,25 @@ outputs:
         - libselinux = ${package.version}-${package.release}
         - libsepol-devel
         - pcre2-devel
+    tests:
+      - name: edit-context
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/context.c" $(pkg-config --cflags --libs libselinux) -o probe
+          ./probe
+      - name: file-label
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/lookup.c" $(pkg-config --cflags --libs libselinux) -o probe
+          ./probe
+      - name: missing-label
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/missing.c" $(pkg-config --cflags --libs libselinux) -o probe
+          ./probe
 
   - name: libselinux-static
     summary: Static library for libselinux
@@ -147,6 +182,15 @@ outputs:
     dependencies:
       run:
         - libselinux-devel = ${package.version}-${package.release}
+    tests:
+      - name: static-context
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, binutils, grep]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/context.c" "$(pkg-config --variable=libdir libselinux)/libselinux.a" -Wl,--as-needed $(pkg-config --static --libs libselinux) -o probe
+          ./probe
+          readelf -d probe > dynamic
+          if grep -F "[libselinux.so." dynamic; then exit 1; fi
 
   - name: libselinux-doc
     summary: Documentation for libselinux
