@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 from eternal_build.adapters import repository, rpmx
 from eternal_build.domain.model import Surface, Transaction
 from eternal_build.planner.graph import consumer_evidence, locked_inputs
-from eternal_build.planner.impact import affected_inputs, digest, surfaces
+from eternal_build.planner.impact import affected_inputs, digest, shared_library, surfaces
 
 
 def dependency_interfaces(state: Transaction):
@@ -39,7 +39,9 @@ def dependency_interfaces(state: Transaction):
         # Go builds compile the installed standard library from source.
         # A release-only rebuild can keep it, but a source change cannot.
         if any(row[0].endswith('.go') for row in rpm['payload']):
-            sources = [row for row in rpm['payload'] if row[0].endswith(('.go', '.syso', '.s', '.S'))]
+            # Include cgo, assembly and embedded data in the source tree.
+            sources = [row for row in rpm['payload'] if '/src/' in row[0] or
+                       row[0].endswith(('.go', '.syso', '.s', '.S', '.c', '.cc', '.cpp', '.cxx', '.C'))]
             surface['incorporated'] = digest([surface['incorporated'], sources, rpm['evr'][:2]])
         return surface
 
@@ -59,7 +61,13 @@ def changed_packages(planned, comparison):
             continue
         packages = previous[role]['packages']
         for target, entries in root['packages'].items():
-            for left, right in zip(packages.get(target, []), entries):
+            prior = packages.get(target, [])
+            by_name = {item['name']: item for item in entries}
+            if (len(by_name) != len(entries) or len(prior) != len(entries)
+                    or by_name.keys() != {item['name'] for item in prior}):
+                raise ValueError(f'RPM selection changed for {role}/{target}')
+            entries[:] = [by_name[item['name']] for item in prior]
+            for left, right in zip(prior, entries, strict=True):
                 if left != right:
                     yield left, right
 
@@ -103,9 +111,12 @@ def verify_refresh(old, current, name, arch, planned, resolved, before, after):
         if prior is None:
             prior = before(arch, binary, source, original)
         updated = after(arch, binary, source, fresh)
-        changes = affected_inputs({binary: prior}, {binary: updated}, {binary}, set(), consumers, constraints)
         if prior['arch'] != updated['arch']:
             raise ValueError(f'RPM architecture changed for {binary}/{arch}')
+        missing = prior.get('objects', {}).keys() - updated.get('objects', {}).keys()
+        if any(shared_library(path) for path in missing):
+            raise ValueError(f'missing ELF evidence for {binary}/{arch}')
+        changes = affected_inputs({binary: prior}, {binary: updated}, {binary}, set(), consumers, constraints)
         if changes:
             raise ValueError(f'build interface changed for {binary}/{arch}: {sorted(changes)}')
         evidence[original] = {binary: prior}

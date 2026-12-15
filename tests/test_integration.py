@@ -201,11 +201,12 @@ class Integration(unittest.TestCase):
         state = dict(rebuilds={'1': rebuild.copy()})
         pull = dict(number=1, draft=False, head=dict(sha='head', repo=dict(full_name='owner/repo')))
         pr = dict(timelineItems=dict(nodes=[dict(id='event'), None]))
-        with patch.dict('os.environ', GITHUB_REPOSITORY='owner/repo'), \
-                patch.object(queue_rebuild, 'graphql', return_value=dict(node=pr)) as query:
-            queue_rebuild.maintain(state, [pull], queue.outcome)
-        query.assert_called_once()
-        self.assertEqual(state['rebuilds']['1'], rebuild)
+        for node in [pr, None, dict(timelineItems=None)]:
+            with self.subTest(node=node), patch.dict('os.environ', GITHUB_REPOSITORY='owner/repo'), \
+                    patch.object(queue_rebuild, 'graphql', return_value=dict(node=node)) as query:
+                queue_rebuild.maintain(state, [pull], queue.outcome)
+            query.assert_called_once()
+            self.assertEqual(state['rebuilds']['1'], rebuild)
 
     def test_rebuild_cannot_restore_withdrawn_or_changed_intent(self):
         rebuild = dict(head='head', addition='event')
