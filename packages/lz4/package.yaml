@@ -54,6 +54,14 @@ outputs:
           test "$(lz4cat input.lz4)" = eternal
           unlz4 input.lz4 output
           test "$(cat output)" = eternal
+      - name: truncated-frame
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'eternal' > input
+          lz4 input input.lz4
+          lz4 -t input.lz4
+          head -c 8 input.lz4 > truncated.lz4
+          if lz4 -t truncated.lz4; then exit 1; fi
 
   - name: lz4-libs
     files:
