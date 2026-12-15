@@ -15,7 +15,7 @@ else:
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
     from eternal_build.domain.requests import Initialise
-    from eternal_build.services import refresh
+    from eternal_build.services import refresh, transaction
 
 
 class QueueRefresh(unittest.TestCase):
@@ -89,6 +89,52 @@ class QueueRefresh(unittest.TestCase):
         self.record.return_value['binaries'] = {}
         with self.assertRaisesRegex(ValueError, 'checkpoint evidence'):
             self.run_refresh()
+
+
+class QueueAdmission(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        recipes = checkpoint(pending=['app'])['catalog']
+        for name, value in [('catalog', recipes), ('run', None), ('capture', 'tree'),
+                            ('baseline_packages', []), ('emit', None)]:
+            self.enterContext(patch.object(transaction, name, return_value=value))
+        self.enterContext(patch.object(transaction.provenance, 'load', return_value=[]))
+        self.enterContext(patch('yaml.safe_load', return_value={}))
+        self.enterContext(patch.object(refresh, 'queue_baseline', return_value={'hashes': {}}))
+        self.refresh = self.enterContext(patch.object(refresh, 'refresh', return_value=True))
+        self.next = self.enterContext(patch.object(transaction, 'next_packages', return_value={}))
+        self.wave = self.enterContext(patch.object(transaction, 'select_wave', return_value=[]))
+        self.state = self.root / 'state.json'
+
+    def initialise(self, *, previous=True, packages='["app"]'):
+        transaction.initialise(Initialise(state=self.state, cache=self.root, commit='combined',
+                               build_release=100, base_url='base', published='rolling', packages=packages,
+                               arch='x86_64', queue_base='base', checkpoint=self.root / 'old' if previous else None))
+
+    def test_missing_or_stale_checkpoint_cannot_start_a_build(self):
+        with self.assertRaisesRegex(ValueError, 'no complete checkpoint'):
+            self.initialise(previous=False)
+        self.refresh.return_value = False
+        with self.assertRaisesRegex(ValueError, 'checkpoint is stale'):
+            self.initialise()
+        self.wave.assert_not_called()
+        self.assertFalse(self.state.exists())
+
+    def test_new_repairs_and_provider_changes_reject_the_group(self):
+        self.next.return_value = {'app': ['new repair']}
+        with self.assertRaisesRegex(ValueError, 'new builds.*app'):
+            self.initialise()
+        self.wave.assert_not_called()
+        self.next.return_value = {}
+        self.wave.return_value = ['app']
+        with self.assertRaisesRegex(ValueError, 'provider changes.*app'):
+            self.initialise()
+        self.assertFalse(self.state.exists())
+
+    def test_empty_selection_needs_no_checkpoint(self):
+        self.initialise(previous=False, packages='[]')
+        self.assertEqual(json.loads(self.state.read_text())['pending'], [])
+        self.refresh.assert_not_called()
 
 
 class QueueBaseline(unittest.TestCase):
