@@ -9,14 +9,14 @@ package:
   upstream: https://www.gnu.org/software/gperf/
 
 sources:
-  # Savannah rejects the shallow fetch used by rpmx. The Git build also
-  # needs a separate gnulib checkout during bootstrap.
-  - name: gperf-3.3.tar.gz
-    kind: archive
-    digest: sha512:246b75b8ce7d77d6a8725cd15f1cf2e68da404812573af1d5bf32dbe6ad4228f48757baefc77bcb1f5597c2397043c04d31d8a04ab507bfa7a80f85e1ab6045f
+  # Upstream tag v3.3
+  - name: gperf-3.3
+    kind: git
+    digest: sha512:483514556ee4d8131b892fb75d93e04e48507b253a20d407af3811dbd9bd155387dac4c2d56f012c072675b1d86dab77de3ac0856815d67e93677ddf03515a95
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/gperf/gperf-3.3.tar.gz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/gperf.git
+        commit: d2aeec9b9c1fd04dbf747afe4ada8e772d315ccd
     extract:
       format: tar.gz
       strip-components: 1
@@ -24,8 +24,14 @@ sources:
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, pkgconf, gcc-c++]
+  packages: [gnulib, gcc, make, bash, coreutils, pkgconf, gcc-c++, autoconf, automake, perl, python3, texinfo]
   pipeline:
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: 3773db653242ab7165cd300295c27405e4f9cc79
+    - runs: |
+        # Upstream builds a PDF by default but does not install it.
+        sed -i 's/^all : info pdf html man/all : info html man/' doc/Makefile.in
     - uses: autotools/configure
     - uses: make/build
     - uses: make/install
