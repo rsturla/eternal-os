@@ -120,103 +120,235 @@ outputs:
     dependencies:
       run: [ca-certificates]
     tests:
-      - name: compile
-        packages: [gcc, glibc-devel, grep]
-        environment:
-          GOTOOLCHAIN: local
-          GOENV: "off"
-          GOPROXY: "off"
-          GOSUMDB: "off"
+      - name: toolchain-defaults
+        packages: [bash-binsh, coreutils]
+        timeout: 20m
+        files: tests
         script: |
-          go-1.27 version | grep -F 'go1.27.4 '
-          test "$(go-1.27 env GOROOT)" = /usr/lib64/golang-1.27
-          test "$(go-1.27 env GOFIPS140)" = certified
-          test "$(go-1.27 env GOAMD64)" = v2
-          test "$(go-1.27 env GOARM64)" = v8.0
-          test "$(env -u GOTOOLCHAIN go-1.27 env GOTOOLCHAIN)" = local
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          cd "$work"
-          cat > hello.go <<'EOF'
-          package main
-          import "fmt"
-          func main() { fmt.Println("go-ok") }
-          EOF
-          gofmt-1.27 -w hello.go
-          CGO_ENABLED=0 go-1.27 build -o hello hello.go
-          ./hello | grep -qx go-ok
-          cat > cgo.go <<'EOF'
-          package main
-          /*
-          #include <stdlib.h>
-          */
-          import "C"
-          import "fmt"
-          func main() { fmt.Println(C.abs(-42)) }
-          EOF
-          CGO_ENABLED=1 go-1.27 build -buildmode=pie -o cgo cgo.go
-          ./cgo | grep -qx 42
-          CGO_ENABLED=1 go-1.27 build -race -o hello-race hello.go
-          ./hello-race | grep -qx go-ok
-          CGO_ENABLED=0 GOARCH=arm64 go-1.27 build -o hello-arm64 hello.go
-          CGO_ENABLED=0 GOARCH=amd64 go-1.27 build -o hello-amd64 hello.go
-          go-1.27 version -m hello-arm64 | grep -F GOARM64=v8.0
-          go-1.27 version -m hello-amd64 | grep -F GOAMD64=v2
-
-      - name: native-fips
-        packages: [grep]
-        environment:
-          GOTOOLCHAIN: local
-          GOENV: "off"
-          GOPROXY: "off"
-          GOSUMDB: "off"
-          CGO_ENABLED: "0"
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          test "$("$go" env GOROOT)" = "/usr/lib64/golang-$${version%.*}"
+          test "$("$go" env GOFIPS140)" = certified
+          test "$("$go" env GOAMD64)" = v2
+          test "$("$go" env GOARM64)" = v8.0
+          test "$(env -u GOTOOLCHAIN "$go" env GOTOOLCHAIN)" = local
+      - name: module-tests
+        packages: [bash-binsh, coreutils, grep]
+        timeout: 20m
+        files: tests
         script: |
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          cd "$work"
-          cat > fips.go <<'EOF'
-          package main
-          import (
-            "crypto/fips140"
-            "crypto/sha256"
-            "fmt"
-          )
-          func main() {
-            fmt.Printf("enabled=%t sha256=%x\n", fips140.Enabled(), sha256.Sum256([]byte("abc")))
-          }
-          EOF
-          go-1.27 build -o fips fips.go
-          snapshot=$(cat "$(go-1.27 env GOROOT)/lib/fips140/certified.txt")
-          go-1.27 version -m fips | grep -F "GOFIPS140=$snapshot"
-          if [ -r /proc/sys/crypto/fips_enabled ] && [ "$(cat /proc/sys/crypto/fips_enabled)" = 1 ]; then
-            ./fips | grep -F 'enabled=true '
-          else
-            ./fips | grep -F 'enabled=false '
-          fi
-          GOLANG_NATIVE_HOSTFIPS_OVERRIDE=1 ./fips | grep -F 'enabled=true sha256=ba7816bf'
-          GODEBUG=fips140=off ./fips | grep -F 'enabled=false sha256=ba7816bf'
-          GODEBUG=fips140=on ./fips | grep -F 'enabled=true sha256=ba7816bf'
-          GOFIPS140=off go-1.27 build -o nonfips fips.go
-          GOLANG_NATIVE_HOSTFIPS_OVERRIDE=1 GODEBUG=fips140=off ./nonfips | grep -F 'enabled=false '
-          for flag in tag experiment; do
-            if [ "$flag" = tag ]; then
-              go-1.27 build -tags=strictfipsruntime -o guarded fips.go
-            else
-              GOEXPERIMENT=strictfipsruntime go-1.27 build -o guarded fips.go
-            fi
-            GOLANG_NATIVE_HOSTFIPS_OVERRIDE=1 ./guarded | grep -F 'enabled=true '
-            if GOLANG_NATIVE_HOSTFIPS_OVERRIDE=1 GODEBUG=fips140=off ./guarded >out 2>&1; then
-              echo 'strict FIPS guard accepted disabled runtime mode' >&2
-              exit 1
-            fi
-            grep -F 'Host FIPS mode is enabled' out
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          cp -a "$TEST_FILES/module" module
+          cd module
+          "$go" test -count=1 -v ./... >../unit-tests.log
+          for name in TestAlgorithms TestCompressionErrors TestFilesystem TestConcurrency; do
+              grep -F -- "--- PASS: $name " ../unit-tests.log
           done
-
-      - name: coinstall-stream
-        packages: [golang-1.26, grep]
+      - name: module-vet
+        packages: [bash-binsh, coreutils]
+        timeout: 20m
+        files: tests
         script: |
-          go-1.27 version | grep -F 'go1.27.4 '; test "$(go-1.26 env GOROOT)" = /usr/lib64/golang-1.26; test /usr/bin/go-1.27 -ef /usr/lib64/golang-1.27/bin/go
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          cp -a "$TEST_FILES/module" module
+          cd module
+          "$go" vet ./...
+      - name: module-consumer
+        packages: [bash-binsh, coreutils]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          cp -a "$TEST_FILES/module" module
+          cd module
+          "$go" build -trimpath -o ../consumer ./cmd/consumer
+          cd ..
+          test "$(./consumer)" = 'answer=42 sorted=[1 2 3]'
+      - name: formatting
+        packages: [bash-binsh, coreutils, diffutils]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          cp "$TEST_FILES/format.input" formatting.go
+          "$gofmt" -w formatting.go
+          cmp formatting.go "$TEST_FILES/format.expected"
+          test -z "$("$gofmt" -l formatting.go)"
+      - name: undefined-identifier
+        packages: [bash-binsh, coreutils]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          if "$go" build -o invalid "$TEST_FILES/invalid.go" >invalid.stdout 2>invalid.stderr; then
+              echo 'compiler accepted an undefined identifier' >&2; exit 1
+          fi
+          case "$(<invalid.stderr)" in
+              *'undefined: missing_identifier'*) ;;
+              *) echo 'compiler failed without the expected identifier diagnostic' >&2; cat invalid.stderr >&2; exit 1 ;;
+          esac
+          test ! -e invalid
+      - name: invalid-format-argument
+        packages: [bash-binsh, coreutils]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          if "$go" vet "$TEST_FILES/vet-invalid.go" >vet.stdout 2>vet.stderr; then
+              echo 'go vet accepted a mismatched Printf argument' >&2; exit 1
+          fi
+          case "$(<vet.stderr)" in
+              *'fmt.Printf format %d'*'type string'*) ;;
+              *) echo 'go vet failed without the expected format diagnostic' >&2; cat vet.stderr >&2; exit 1 ;;
+          esac
+      - name: cross-compilation
+        packages: [bash-binsh, coreutils, grep]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          # Cross-compilation is pure Go; no foreign GCC or foreign runtime is needed.
+          for arch in arm64 amd64; do
+              CGO_ENABLED=0 GOARCH="$arch" "$go" build -o "consumer-$arch" "$TEST_FILES/hello.go"
+              "$go" version -m "consumer-$arch" >"metadata-$arch.txt"
+              grep -Fx $'\tbuild\tGOARCH='"$arch" "metadata-$arch.txt"
+          done
+          grep -Fx $'\tbuild\tGOARM64=v8.0' metadata-arm64.txt
+          grep -Fx $'\tbuild\tGOAMD64=v2' metadata-amd64.txt
+      - name: cgo-pie
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, grep]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=1 CC=gcc
+          "$go" build -buildmode=pie -o cgo-consumer "$TEST_FILES/cgo.go"
+          test "$(./cgo-consumer)" = 'cgo=42'
+      - name: race-clean
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, grep]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=1 CC=gcc
+          cp -a "$TEST_FILES/module" module
+          (cd module; "$go" test -race -count=1 -v ./...) >race-clean.log
+          for name in TestAlgorithms TestCompressionErrors TestFilesystem TestConcurrency; do
+              grep -F -- "--- PASS: $name " race-clean.log
+          done
+      - name: race-report
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, grep]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=1 CC=gcc
+          "$go" build -race -o race-invalid "$TEST_FILES/race-invalid.go"
+          status=0
+          GORACE='exitcode=66 halt_on_error=1 atexit_sleep_ms=0' ./race-invalid >race.stdout 2>race.stderr || status=$?
+          test "$status" = 66
+          grep -F 'WARNING: DATA RACE' race.stderr
+      - name: certified-snapshot
+        packages: [bash-binsh, coreutils, grep]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          root=$("$go" env GOROOT)
+          "$go" build -o fips "$TEST_FILES/fips.go"
+          snapshot=$(<"$root/lib/fips140/certified.txt")
+          "$go" version -m fips >fips-build-info.txt
+          grep -Fx $'\tbuild\tGOFIPS140='"$snapshot" fips-build-info.txt
+      - name: host-fips
+        packages: [bash-binsh, coreutils, grep]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          "$go" build -o fips "$TEST_FILES/fips.go"
+          expected='sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad aead=ok'
+          # Host-auto must honor the actual procfs policy; the override then exercises
+          # activation deterministically on ordinary non-FIPS test hosts too.
+          host_enabled=false
+          if [[ -r /proc/sys/crypto/fips_enabled && $(</proc/sys/crypto/fips_enabled) = 1 ]]; then
+              host_enabled=true
+          fi
+          test "$(./fips)" = "enabled=$host_enabled $expected"
+          test "$(GOLANG_NATIVE_HOSTFIPS_OVERRIDE=1 ./fips)" = "enabled=true $expected"
+      - name: fips-override
+        packages: [bash-binsh, coreutils, grep]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          "$go" build -o fips "$TEST_FILES/fips.go"
+          expected='sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad aead=ok'
+          test "$(GODEBUG=fips140=off ./fips)" = "enabled=false $expected"
+          test "$(GODEBUG=fips140=on ./fips)" = "enabled=true $expected"
+      - name: nonfips-build
+        packages: [bash-binsh, coreutils, grep]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          expected='sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad aead=ok'
+          GOFIPS140=off "$go" build -o nonfips "$TEST_FILES/fips.go"
+          test "$(GOLANG_NATIVE_HOSTFIPS_OVERRIDE=1 GODEBUG=fips140=off ./nonfips)" = "enabled=false $expected"
+      - name: strict-fips-guard
+        packages: [bash-binsh, coreutils, grep]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          export CGO_ENABLED=0
+          expected='sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad aead=ok'
+          # Host-auto must honor the actual procfs policy; the override then exercises
+          # activation deterministically on ordinary non-FIPS test hosts too.
+          host_enabled=false
+          if [[ -r /proc/sys/crypto/fips_enabled && $(</proc/sys/crypto/fips_enabled) = 1 ]]; then
+              host_enabled=true
+          fi
+          for option in tag experiment; do
+              if [[ $option = tag ]]; then
+                  "$go" build -tags=strictfipsruntime -o guarded "$TEST_FILES/fips.go"
+              else
+                  GOEXPERIMENT=strictfipsruntime "$go" build -o guarded "$TEST_FILES/fips.go"
+              fi
+              test "$(GOLANG_NATIVE_HOSTFIPS_OVERRIDE=1 ./guarded)" = "enabled=true $expected"
+              if [[ $host_enabled = false ]]; then
+                  test "$(GODEBUG=fips140=off ./guarded)" = "enabled=false $expected"
+              fi
+              status=0
+              GOLANG_NATIVE_HOSTFIPS_OVERRIDE=1 GODEBUG=fips140=off ./guarded >"guard-$option.stdout" 2>"guard-$option.stderr" || status=$?
+              test "$status" = 1
+              test ! -s "guard-$option.stdout"
+              test "$(<"guard-$option.stderr")" = 'Host FIPS mode is enabled, but the required GODEBUG=fips140 module is disabled'
+          done
+      - name: coinstall-stream
+        packages: [bash-binsh, coreutils, golang-1.26]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go-1.27 gofmt-1.27 ${package.version}
+          other_go=go-1.26
+          expected_root="/usr/lib64/golang-$${version%.*}"
+          test "$("$go" env GOROOT)" = "$expected_root"
+          test "$("$other_go" env GOROOT)" != "$expected_root"
+          test ! "$(command -v "$other_go")" -ef "$expected_root/bin/go"
+          CGO_ENABLED=0 "$go" build -o subject-consumer "$TEST_FILES/hello.go"
+          CGO_ENABLED=0 "$other_go" build -o other-consumer "$TEST_FILES/hello.go"
+          test "$(./subject-consumer)" = go-ok
+          test "$(./other-consumer)" = go-ok
 
   - name: golang-1.27-default
     summary: Unversioned commands for Go 1.27
@@ -237,10 +369,26 @@ outputs:
         - go = ${package.version}-${package.release}
       conflicts: [golang-1.26-default, golang-bin]
     tests:
-      - name: commands
-        packages: [grep]
+      - name: default-compiler
+        packages: [bash-binsh, coreutils]
+        timeout: 20m
+        files: tests
         script: |
-          go version | grep -F 'go1.27.4 '; test /usr/bin/go -ef /usr/bin/go-1.27; test /usr/bin/gofmt -ef /usr/bin/gofmt-1.27
+          source "$TEST_FILES/environment.sh" go gofmt ${package.version}
+          stream=$${version%.*}
+          test /usr/bin/go -ef "/usr/bin/go-$stream"
+          CGO_ENABLED=0 "$go" build -o selector-consumer "$TEST_FILES/hello.go"
+          test "$(./selector-consumer)" = go-ok
+      - name: default-formatter
+        packages: [bash-binsh, coreutils, diffutils]
+        timeout: 20m
+        files: tests
+        script: |
+          source "$TEST_FILES/environment.sh" go gofmt ${package.version}
+          stream=$${version%.*}
+          test /usr/bin/gofmt -ef "/usr/bin/gofmt-$stream"
+          "$gofmt" "$TEST_FILES/format.input" >formatted.go
+          cmp formatted.go "$TEST_FILES/format.expected"
 
   - name: golang-1.27-doc
     summary: Documentation and examples for Go 1.27
