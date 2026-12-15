@@ -7,7 +7,7 @@ import tempfile
 import time
 
 from eternal_build.adapters import repository, rpmx
-from eternal_build.adapters.storage import load_state
+from eternal_build.adapters.storage import load_state, readiness_lock
 from eternal_build.domain.model import Published, Transaction
 from eternal_build.evidence import generation
 from eternal_build.domain.requests import Initialise
@@ -95,7 +95,7 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
         with tempfile.TemporaryDirectory(prefix='eternal-refresh-') as scratch:
             def probe(name: str, arch: str):
                 wave = old['builds'][name]['wave']
-                lock = previous.parent / 'readiness' / f'wave-{wave}' / name / arch / 'inputs' / f'{arch}.json'
+                lock = previous.parent / readiness_lock(wave, name, arch)
                 if not lock.is_file():
                     return {'reason': 'missing previous input lock'}
                 output = Path(scratch) / name / arch

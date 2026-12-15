@@ -9,6 +9,10 @@ from eternal_build.domain.model import Transaction
 from eternal_build.domain.state import InvalidState, validate
 
 
+def readiness_lock(wave: int, package: str, arch: str) -> Path:
+    return Path('readiness') / f'wave-{wave}' / package / arch / 'inputs' / f'{arch}.json'
+
+
 def unique_fields(pairs: list[tuple[str, object]]) -> dict:
     result = {}
     for key, value in pairs:

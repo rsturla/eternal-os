@@ -789,6 +789,7 @@ class TransactionReuse(unittest.TestCase):
         for name, build in state['builds'].items():
             build.update(wave=3, view=copy.deepcopy(state['interfaces']))
             for arch in TX.ARCHES:
+                TX.write(root / 'previous' / TX.readiness_lock(3, name, arch), {'recipe': name, 'target': arch})
                 directory = TX.binary_directory(root / 'artifacts', name, arch, 3)
                 directory.mkdir(parents=True)
                 path = directory / (name + '.rpm')
@@ -873,9 +874,28 @@ class TransactionReuse(unittest.TestCase):
                     TX.reuse(args)
                 self.assertFalse(args.state.exists())
                 self.assertFalse((args.state.parent / 'baseline').exists())
+                self.assertFalse((args.state.parent / 'readiness').exists())
                 self.assertTrue((args.previous.parent / 'baseline').is_dir())
                 TX.reuse(args)
                 self.assertEqual(TX.load_state(args.state)['builds'], before['builds'])
+
+    def test_resume_preserves_original_locks_and_retries_missing_targets(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            before, args = self.snapshot(Path(temporary))
+            (args.previous.parent / TX.readiness_lock(3, 'z', 'aarch64')).unlink()
+            with (patch.object(TX, 'capture', side_effect=self.capture),
+                  patch.object(TX, 'catalog', return_value=before['catalog']),
+                  patch.object(TX, 'build_inputs', return_value='same'),
+                  patch.object(TX, 'baseline_packages', return_value=[]), patch.object(TX, 'emit'),
+                  patch.object(TX, 'select_wave', side_effect=lambda state, args, waiting, indexes=None: sorted(waiting))):
+                TX.reuse(args)
+            restored = TX.load_state(args.state)
+            self.assertEqual(restored['pending'], ['z'])
+            for arch in TX.ARCHES:
+                self.assertFalse((args.state.parent / TX.readiness_lock(3, 'z', arch)).exists())
+                for package in ('x', 'y', 'unrelated'):
+                    path = TX.readiness_lock(3, package, arch)
+                    self.assertEqual((args.previous.parent / path).read_bytes(), (args.state.parent / path).read_bytes())
 
     def test_tampered_candidate_is_rejected_before_new_state_is_written(self):
         with tempfile.TemporaryDirectory() as temporary:
