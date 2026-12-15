@@ -61,6 +61,11 @@ it("rejects invalid assignments, excess permission, a moved branch and uncertain
   vi.stubGlobal("fetch", github);
   await expect(dispatchFixture(bindings, "prepare")).rejects.toThrow();
   expect(github).not.toHaveBeenCalled();
+  github.mockResolvedValueOnce(new Response(null, { status: 422 }));
+  await expect(dispatchFixture(bindings, assignment)).rejects.toMatchObject({
+    stage: "installation",
+  });
+  github.mockClear();
   github.mockResolvedValueOnce(
     Response.json({
       token: "bad",
@@ -71,7 +76,9 @@ it("rejects invalid assignments, excess permission, a moved branch and uncertain
   github
     .mockResolvedValueOnce(token())
     .mockResolvedValueOnce(branch("c".repeat(40)));
-  await expect(dispatchFixture(bindings, assignment)).rejects.toThrow();
+  await expect(dispatchFixture(bindings, assignment)).rejects.toMatchObject({
+    stage: "branch",
+  });
   expect(github).toHaveBeenCalledTimes(3);
   github
     .mockResolvedValueOnce(token())

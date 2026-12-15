@@ -3,7 +3,7 @@ import fixture from "../../../../tests/fixtures/wave.json";
 import { sha256Hex } from "../sha256";
 import { AssignmentConflict } from "./attempts";
 import type { Bindings } from "../env";
-import { dispatchFixture } from "../github/dispatch";
+import { dispatchFixture, DispatchPreflightError } from "../github/dispatch";
 import { Journal } from "./journal";
 
 const { revision, checkpoint, wave } = fixture;
@@ -52,7 +52,11 @@ export async function launchFixture(sql: SqlStorage, env: Bindings) {
   let dispatched: string;
   try {
     dispatched = await dispatchFixture(env, assignment);
-  } catch {
+  } catch (error) {
+    if (error instanceof DispatchPreflightError) {
+      sql.exec("DELETE FROM launches WHERE assignment=?", assignment);
+      return { assignment, run: null, preflight: error.stage };
+    }
     // The runner may still arrive. Do not expose upstream errors or mint a second run.
     console.warn("Unconfirmed staging dispatch", assignment);
     return { assignment, run: null };

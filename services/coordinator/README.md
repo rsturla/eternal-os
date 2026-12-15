@@ -220,3 +220,8 @@ A participating runner can still claim its assignment. Redelivering the
 launch request consults the stored intent and cannot create a second run
 under that lease. A bound run ID alone proves nothing about its outcome.
 Inspect the child run before disabling the fixture as above.
+
+If installation authentication or branch verification fails before sending
+the dispatch request, the Worker returns HTTP 503 with the failed stage.
+The next request can retry with the saved assignment. Once the dispatch
+request has been sent, a missing response requires reconciliation instead.
