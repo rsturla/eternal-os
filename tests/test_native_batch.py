@@ -17,8 +17,8 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
     from eternal_build.domain import identity
-    from eternal_build.domain.requests import NativeBatch
-    from eternal_build.services import native_batch as worker
+    from eternal_build.domain.requests import NativeBatch, VerifyNative
+    from eternal_build.services import native_batch as worker, native_verify
 
 
 class NativeWorker(unittest.TestCase):
@@ -37,8 +37,13 @@ class NativeWorker(unittest.TestCase):
         for name in ('a', 'b'):
             manifest = self.root / name / 'bundle/manifest.json'
             manifest.parent.mkdir(parents=True)
+            lock = manifest.parent / 'inputs/x86_64.json'
+            lock.parent.mkdir()
+            lock.write_text(json.dumps({'inputs': {'root': {'packages': {'lib': [{'checksum': 'pinned'}]}}}}))
+            target = {'inputs': worker.artifacts.digest(lock), 'locked': {}, 'consumed': []}
             manifest.write_text(json.dumps(dict(package=name, repository_id=worker.artifacts.digest(self.state),
-                                                recipe_hash='recipe', build_release='1', view={}, targets={'x86_64': {}})))
+                                                recipe_hash='recipe', build_release='1', view={},
+                                                sources=[{'file': name + '.src.rpm'}], targets={'x86_64': target})))
             self.items.append(dict(name=name, source=worker.artifacts.digest(manifest)))
         self.enterContext(patch.object(worker.platform, 'machine', return_value='x86_64'))
 
@@ -81,6 +86,53 @@ class NativeWorker(unittest.TestCase):
         with patch.object(worker.artifacts, 'rebuild') as build, self.assertRaisesRegex(ValueError, 'digest'):
             worker.run(self.request())
         build.assert_not_called()
+
+    def test_verify_each_result_against_the_original_lock(self):
+        batch = self.request()
+        args = VerifyNative(package='a', state=batch.state, inputs=batch.inputs, output=batch.output,
+                            batch=batch.batch, assignment=batch.assignment, expected=batch.expected, rpmx=batch.rpmx)
+        result = args.output / 'a/x86_64'
+        result.mkdir(parents=True)
+        rpm = result / 'a.rpm'
+        rpm.write_bytes(b'payload')
+        source = self.items[0]['source']
+        record = dict(schema=1, package='a', arch='x86_64', source_manifest=source, acceptance='pending',
+                      consumed=[], locked={}, view={}, binaries={'a.rpm': worker.artifacts.digest(rpm)})
+        manifest = result / 'source-manifest.json'
+        reference = result / 'target.json'
+
+        def submit():
+            worker.write(manifest, record)
+            worker.write(reference, {'schema': 'native-result/v1', 'batch': args.expected, 'name': 'a',
+                                     'arch': 'x86_64', 'source': source, 'manifest': worker.artifacts.digest(manifest)})
+
+        submit()
+        receipt = dict(roots_complete=True, inputs=[{'root': 'build', 'checksum': 'pinned'}])
+        with patch.object(native_verify.repository, 'capture') as capture:
+            capture.side_effect = ['a\nx86_64\na.src.rpm', json.dumps(receipt)]
+            self.assertEqual(native_verify.verify(args), dict(name='a', platform='x86_64', source=source,
+                                                             receipt=worker.artifacts.digest(reference)))
+            for header in ['a\naarch64\na.src.rpm', 'a\nx86_64\nb.src.rpm']:
+                capture.side_effect = [header]
+                with self.assertRaisesRegex(ValueError, 'architecture or source'):
+                    native_verify.verify(args)
+            capture.side_effect = ['unrelated\nx86_64\na.src.rpm', json.dumps(receipt)]
+            with self.assertRaisesRegex(ValueError, 'planned outputs'):
+                native_verify.verify(args)
+            receipt['inputs'][0]['checksum'] = 'wrong'
+            capture.side_effect = ['a\nx86_64\na.src.rpm', json.dumps(receipt)]
+            with self.assertRaisesRegex(ValueError, 'locked build inputs'):
+                native_verify.verify(args)
+            rpm.write_bytes(b'altered')
+            with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                native_verify.verify(args)
+            record['locked'] = {'unplanned': ['rpm']}
+            submit()
+            with self.assertRaisesRegex(ValueError, 'source inputs'):
+                native_verify.verify(args)
+            reference.write_text('{}')
+            with self.assertRaisesRegex(ValueError, 'assigned batch'):
+                native_verify.verify(args)
 
     def test_partial_result_never_visible(self):
         def rebuild(args):

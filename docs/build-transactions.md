@@ -101,7 +101,7 @@ flowchart TD
 | [Durable Object](../services/coordinator/src/deliveries.ts) | Is this a duplicate, a stale head or a changed base? | A recorded observation or a request to replan. The base in the event can lag behind main. |
 | [Planner](../scripts/eternal_build/planner/handoff.py) | Which sources are ready against this snapshot? | A frozen decision bound to a transaction revision, checkpoint digest and wave number. |
 | [Coordinator fixture](../services/coordinator/src/transactions/journal.ts) | Which attempts may run, retry or expire? | A bounded assignment for work the planner selected. A retry gets a new attempt. |
-| Verifier, planned | Do these outputs match the authorized inputs and job? | Verified references for the planner. Uploading bytes grants no authority. |
+| [Native verifier](../scripts/eternal_build/services/native_verify.py) | Do the RPMs match the assigned source, architecture, output list and locks? | A receipt digest for the journal. Hosted run authentication remains separate. |
 | Publisher | Does the accepted candidate match the integrated tree? | A signed generation for fresh container builds. Signing keys stay with the release job. |
 
 ### Inspect the next handoff
@@ -271,10 +271,21 @@ The worker checks the planner decision, architecture,
 recipe, release and source view. Separate build roots share one job-local
 cache. A successful build atomically adds `NAME/ARCH/` to the output with a
 `target.json` reference to its binary manifest. Collect complete directories
-even if a later build fails. The verifier must check the active run, source,
-locks and RPM contents before recording any result. The hosted fixture
-exercises this interface with a synthetic assignment. Production workflows
-still use individual jobs.
+even if a later build fails. Run the verifier in a trusted checkout with
+the original assignment, checkpoint and source inputs.
+
+```sh
+./scripts/eternal-build worker verify-native --state state.json \
+  --assignment assignment.json --batch batch.json --expected "$BATCH_SHA256" \
+  --inputs staged --output .work/results --package "$NAME"
+```
+
+The verifier checks each RPM header, the complete planned output list and
+the embedded build and sysroot inputs. It returns the source and result
+digests for one native target. The coordinator still needs to authenticate
+the GitHub run and confirm its lease before recording this receipt. The
+fixture exercises this interface with a synthetic assignment. Production
+workflows still use individual jobs.
 
 ## Merge freshness
 

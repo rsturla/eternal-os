@@ -126,13 +126,22 @@ class Release:
 
 
 @dataclass(frozen=True, kw_only=True)
-class NativeBatch:
+class NativeRequest:
     batch: Path
     expected: str
     assignment: Path
     state: Path
     inputs: Path
     output: Path
-    cache: Path
     rpmx: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class VerifyNative(NativeRequest):
+    package: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class NativeBatch(NativeRequest):
+    cache: Path
     payload_store: Path | None = None
