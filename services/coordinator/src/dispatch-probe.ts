@@ -26,6 +26,7 @@ export async function dispatchProbe(
   if (dispatch === "supervise" || dispatch === "workflow") {
     const id = instanceId(sha);
     const workflows = env.STAGING_TRANSACTIONS;
+    if (!workflows) return new Response(null, { status: 404 });
     try {
       if (dispatch === "supervise") {
         // Batch creation reports a duplicate per item. Acknowledge only

@@ -80,16 +80,20 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           STAGING_PROBE: ${{ github.sha == fromJSON(vars.ETERNAL_PROBE || '{}').sha && secrets.STAGING_PROBE || 'disabled' }}
           ACCEPTANCE_SHA: ${{ vars.STAGING_ACCEPTANCE == 'enabled' && github.sha || 'disabled' }}
+          ENABLE_WORKFLOWS: ${{ vars.STAGING_WORKFLOWS == 'enabled' }}
           PROBE_SHA: ${{ vars.STAGING_DISPATCH_PROBE == 'enabled' && github.sha || 'disabled' }}
           RECONCILE_PR: ${{ vars.STAGING_RECONCILE_PR }}
           WRANGLER_SEND_METRICS: 'false'
         run: |
           umask 077
           config=$(mktemp --suffix=.json)
-          trap 'rm -f "$config"' EXIT
+          deployment=$(mktemp ./wrangler-staging-XXXXXXXX.json)
+          trap 'rm -f "$config" "$deployment"' EXIT
+          # Keep relative paths rooted here. Never retry a failed deployment with fewer bindings.
+          jq 'if env.ENABLE_WORKFLOWS == "true" then . else del(.workflows) end' wrangler.jsonc > "$deployment"
           [[ -z "$RECONCILE_PR" || "$RECONCILE_PR" =~ ^[1-9][0-9]{0,9}$ ]]
           jq -n '{ACCEPTANCE_SHA: env.ACCEPTANCE_SHA, STAGING_PROBE: env.STAGING_PROBE, DISPATCH_PROBE_SHA: env.PROBE_SHA, RECONCILE: (env.GITHUB_SHA + ":" + env.RECONCILE_PR)}' > "$config"
-          ./node_modules/.bin/wrangler deploy --no-autoconfig --name eternal-build-staging --secrets-file "$config"
+          ./node_modules/.bin/wrangler deploy --config "$deployment" --no-autoconfig --name eternal-build-staging --secrets-file "$config"
 
   replay:
     needs: deploy
