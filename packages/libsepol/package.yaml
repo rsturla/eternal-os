@@ -78,11 +78,18 @@ outputs:
     license:
     - /usr/share/licenses/libsepol/**
   tests:
-  - name: load
-    packages:
-      - python3
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libsepol.so.[0-9]*"]
+  - name: load-library
+    packages: [bash-binsh, python3]
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libsepol.so.2")'
+      python3 -I - <<'PY'
+      import ctypes
+      ctypes.CDLL("libsepol.so.2")
+      PY
 - name: libsepol-devel
   files:
     license:
@@ -94,17 +101,24 @@ outputs:
     run:
     - libsepol = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc
-      - glibc-devel
+  - name: edit-context
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
     script: |
-      cat > /tmp/test.c <<'EOF'
-      #include <sepol/handle.h>
-      int main(void) { sepol_handle_t *h = sepol_handle_create(); if (!h) return 1; sepol_handle_destroy(h); return 0; }
-      EOF
-      gcc /tmp/test.c -lsepol -o /tmp/test
-      /tmp/test
+      gcc -Wall -Wextra -Werror "$TEST_FILES/context.c" $(pkg-config --cflags --libs libsepol) -o probe
+      ./probe
+  - name: policy-round-trip
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
+    script: |
+      gcc -Wall -Wextra -Werror "$TEST_FILES/policy.c" $(pkg-config --cflags --libs libsepol) -o probe
+      ./probe "$TEST_FILES/minimal.cil"
+  - name: invalid-policy
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
+    script: |
+      gcc -Wall -Wextra -Werror "$TEST_FILES/invalid.c" $(pkg-config --cflags --libs libsepol) -o probe
+      ./probe
 - name: libsepol-static
   files:
     license:
@@ -115,6 +129,23 @@ outputs:
   dependencies:
     run:
     - libsepol-devel = ${package.version}-${package.release}
+  tests:
+  - name: static-context
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, binutils, grep]
+    files: tests
+    script: |
+      gcc -Wall -Wextra -Werror "$TEST_FILES/context.c" "$(pkg-config --variable=libdir libsepol)/libsepol.a" -Wl,--as-needed $(pkg-config --static --libs libsepol) -o probe
+      ./probe
+      readelf -d probe > dynamic
+      if grep -F "[libsepol.so." dynamic; then exit 1; fi
+  - name: static-policy
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, binutils, grep]
+    files: tests
+    script: |
+      gcc -Wall -Wextra -Werror "$TEST_FILES/policy.c" "$(pkg-config --variable=libdir libsepol)/libsepol.a" -Wl,--as-needed $(pkg-config --static --libs libsepol) -o probe
+      ./probe "$TEST_FILES/minimal.cil"
+      readelf -d probe > dynamic
+      if grep -F "[libsepol.so." dynamic; then exit 1; fi
 - name: libsepol-doc
   files:
     license:
