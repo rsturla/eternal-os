@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 # Reference: https://github.com/wolfi-dev/os/blob/bb1330c86b585488efc3b7789af3f03e3557f1c8/libuv.yaml
-# Use upstream CMake support for the release archive. Keep static archives separate.
+# Use upstream CMake support. Keep static archives separate.
 schema: 2
 package:
   name: libuv
@@ -11,12 +11,14 @@ package:
   license: MIT AND ISC
   upstream: https://libuv.org/
 sources:
-- name: libuv-1.53.0.tar.gz
-  kind: archive
-  digest: sha512:751837a07bc92e7938c3ebd94535461e65eec918e6ef9591481063107fc3b103dc0ea63e1192178b5107765492a0feb8012afcd984d98b2514afb7cdb0e4014e
+# Upstream tag v1.53.0
+- name: libuv-1.53.0
+  kind: git
+  digest: sha512:a7d6b8b8e469910b81ac09f3d60766a6658808ad74c3301fc5db40f46ef0d271a72289cc3514ed8ab638962bd67e8f2482dba06267c9b17bd989edbd19e190c0
   locators:
-  - kind: https
-    url: https://dist.libuv.org/dist/v1.53.0/libuv-v1.53.0.tar.gz
+  - kind: git
+    url: https://github.com/libuv/libuv.git
+    commit: 840404ce8ba7cc0204be52389a6cfff9f2c90fb6
   extract:
     format: tar.gz
     strip-components: 1
