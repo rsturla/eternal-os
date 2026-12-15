@@ -65,7 +65,7 @@ outputs:
       run:
         - libxext = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
+      - name: default-error-handler
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
@@ -78,6 +78,22 @@ outputs:
           EOF
           gcc /tmp/test.c $(pkg-config --cflags --libs xext) -o /tmp/test
           /tmp/test
+      - name: replace-error-handler
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <X11/Xlib.h>
+          #include <X11/extensions/Xext.h>
+          static int handler(Display *display, const char *extension, const char *reason) {
+              return 0;
+          }
+          int main(void) {
+              XSetExtensionErrorHandler(handler);
+              return XSetExtensionErrorHandler(0) != handler;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs xext) -o probe
+          ./probe
 
   - name: libxext-doc
     summary: X11 extension library documentation
