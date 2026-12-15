@@ -26,6 +26,7 @@ const run = {
   head_branch: "build-infrastructure",
   path: ".github/workflows/coordinator.yml",
   actor: { login: "eternal-os-build-staging[bot]" },
+  triggering_actor: { login: "eternal-os-build-staging[bot]" },
 };
 const job = { ...common, run_id: 42, name: "Fixture " + assignment };
 const inspect = (
@@ -55,6 +56,7 @@ it("requires a successful fixture claim job with a matching trusted run", async 
     { run_attempt: 2 },
     { event: "push" },
     { actor: { login: "someone" } },
+    { triggering_actor: { login: "someone" } },
     { head_repository: { id: 1 } },
     { path: "other.yml" },
   ]) {

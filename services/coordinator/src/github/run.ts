@@ -38,6 +38,9 @@ export async function inspectFixture(
       head_branch: z.literal("build-infrastructure"),
       path: z.literal(".github/workflows/coordinator.yml"),
       actor: z.object({ login: z.literal("eternal-os-build-staging[bot]") }),
+      triggering_actor: z.object({
+        login: z.literal("eternal-os-build-staging[bot]"),
+      }),
       status: z.string(),
       conclusion: z.string().nullable(),
     })
