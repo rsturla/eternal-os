@@ -10,12 +10,14 @@ package:
   license: MIT AND Apache-2.0 AND (Apache-2.0 OR BSD-2-Clause) AND LGPL-3.0-or-later
   upstream: https://setuptools.pypa.io/
 sources:
-- name: setuptools-84.2.1.tar.gz
-  kind: archive
-  digest: sha512:9e4c9a9ec45c69abe6f8953b6c6490eb1ffe2aea9a666beab45bdd7d5e2acbb2dbfddf6d7797c01c3e5a47b10bee519c029587fb45000ebb5c5b72468498ef0b
+# Upstream tag v84.2.1
+- name: setuptools-84.2.1
+  kind: git
+  digest: sha512:b81e22a53fb5b842d1313a67234428b94220faf5715a53d076d51c0fa707596e8778d8ba82144d46bc68d61dfbbd2c89a0214eb1b2f7bb977a45c319fb49b569
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/70/b3/c19426f783614d625699a4b247faf628ea9ab1db228674491767b417f9e1/setuptools-84.2.1.tar.gz
+  - kind: git
+    url: https://github.com/pypa/setuptools.git
+    commit: 3895f9829fc0e51882981773a823a658eb1d1636
   extract:
     format: tar.gz
     strip-components: 1
