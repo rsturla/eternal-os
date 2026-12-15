@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
 # An implementation of pkg-config. Part of the minimal Eternal userland and the
-# bootstrap tool set. The source is the upstream release tarball.
+# bootstrap tool set.
 schema: 2
 
 package:
@@ -15,21 +15,24 @@ package:
   upstream: https://github.com/pkgconf/pkgconf
 
 sources:
-  - name: pkgconf-3.0.10.tar.xz
-    kind: archive
-    digest: "sha512:7fcc5a9dbb40f2a16b573161d9638649274cdd6b1aa955a22204e7932314880bbbbb8f5960ba118e52efba5e0680a1630ffaa28a43e35c899be95ba1c6c26d68"
+  # Upstream tag pkgconf-3.0.10
+  - name: pkgconf-3.0.10
+    kind: git
+    digest: sha512:2d27c7772d5f59b526b7c395af9908170046d215c23fa4310c359d89d41f919c862e5bdcb00ae441a642ff1cb221bd050ac3540ae0b2a537d9f4a4a499b53951
     locators:
-      - kind: https
-        url: https://github.com/pkgconf/pkgconf/releases/download/pkgconf-3.0.10/pkgconf-3.0.10.tar.xz
+      - kind: git
+        url: https://github.com/pkgconf/pkgconf.git
+        commit: 511e6e6b8c82367e75d02edb56ad98da766e06b6
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gcc, make, bash, coreutils, autoconf, automake, libtool]
   pipeline:
+    - runs: autoreconf -fi
     - uses: autotools/configure
     - uses: make/build
     - uses: make/install
