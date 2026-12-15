@@ -19,13 +19,9 @@ dnf=(dnf5 -y --installroot=/clean --releasever=rolling --setopt=install_weak_dep
 rpmkeys --root /clean --define '_pkgverify_level signature' --checksig /txn/packages/*.rpm >&2
 "${dnf[@]}" replay /txn >&2
 "${dnf[@]}" check >&2
-LD_BIND_NOW=1 chroot /clean /bin/sh -ec '
-    . /etc/os-release
-    test "$ID" = eternal
-    test "$VERSION_ID" = rolling
-    test -x /usr/bin/nologin
-    /usr/bin/dnf5 --version
-' >&2
+# The remaining arguments are the resolved installed test from rpmx plan.
+shift
+chroot /clean "$@" </dev/null >&2
 cat /txn/transaction.json
 printf '\n---inventory---\n'
 inventory | comm -13 /initial -

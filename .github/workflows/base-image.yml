@@ -7,6 +7,7 @@ on:
       - scripts/eternal_build/services/base_image.py
       - scripts/eternal_build/services/check_base.sh
       - tests/stage_base.sh
+      - packages/eternal-base/**
       - packages/shadow-utils/**
       - profiles/eternal.profile.yaml
   workflow_dispatch:

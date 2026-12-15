@@ -1,13 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
-# The definition of the Eternal base system. This is the package an image
-# composes, and it is the checklist for
-# self-hosting: every dependency that still resolves from the bootstrap
-# repositories is a package Eternal does not own yet.
-#
-# Today most of these names come from Fedora 44. As each one gains an in-tree
-# recipe with the same package name, this file does not change; only the
-# repositories in profiles/eternal.profile.yaml do.
+# Images request this metapackage. Its installed test runs with only the
+# dependencies selected for the base system.
 schema: 2
 
 package:
@@ -42,12 +36,10 @@ outputs:
       license:
         - /usr/share/licenses/eternal-base/LICENSE
     dependencies:
-      # A metapackage installs no files, so it needs no layout package.
       exclude: [filesystem]
       run:
         - eternal-release
         - eternal-baselayout
-        # Bootstrap-owned today. Each name becomes an Eternal recipe in time.
         - basesystem
         - bash-binsh
         - coreutils
@@ -56,3 +48,15 @@ outputs:
         - tzdata
         - util-linux
         - shadow-utils
+
+    tests:
+      - name: startup
+        script: |
+          export LD_BIND_NOW=1
+          /bin/sh -ec '
+            . /etc/os-release
+            test "$ID" = eternal
+            test "$VERSION_ID" = rolling
+            test -x /usr/bin/nologin
+            /usr/bin/dnf5 --version
+          '

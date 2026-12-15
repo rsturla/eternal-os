@@ -1,6 +1,7 @@
 """Exercise the signed eternal-base install in a new offline root."""
 
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -31,6 +32,19 @@ def check_inventory(transaction: dict, installed: list[str], arch: str) -> None:
         raise ValueError(f'installed inventory differs from the solver transaction: {set(selected) ^ set(installed)}')
 
 
+def startup(arch: str) -> list[str]:
+    """Use rpmx's expanded command. Never execute a recipe on the host."""
+    recipe = ROOT / 'packages/eternal-base/package.yaml'
+    plan = subprocess.check_output([os.environ.get('RPMX', 'rpmx'), 'plan', str(recipe),
+                                    '--arch', arch, '--json'], cwd=ROOT)
+    matched = [test for cell in json.loads(plan)['plan']['cells'] for test in cell['tests']
+               if test.get('output') == 'eternal-base' and test['name'] == 'startup']
+    if (len(matched) != 1 or matched[0]['mode'] != 'installed' or matched[0]['network']
+            or matched[0]['optional'] or matched[0]['skip'] or not matched[0]['argv']):
+        raise ValueError('expected one required offline eternal-base startup command')
+    return matched[0]['argv']
+
+
 def check(args) -> None:
     import yaml
 
@@ -49,9 +63,10 @@ def check(args) -> None:
     output = args.output
     output.mkdir(parents=True)
     script = Path(__file__).with_name('check_base.sh')
+    probe = startup(arch)
     command = ['podman', 'run', '-i', '--rm', '--network=none',
                '-v', f'{repo}:/candidate:ro,z', '-v', f'{key}:/key:ro,z',
-               image, 'bash', '-s', '--', args.index_sha256]
+               image, 'bash', '-s', '--', args.index_sha256, *probe]
     log = output / 'install.log'
     with log.open('wb') as diagnostics:
         result = subprocess.run(command, input=script.read_bytes(), stdout=subprocess.PIPE, stderr=diagnostics)
@@ -65,5 +80,5 @@ def check(args) -> None:
         'schema': 'base-install/v1', 'arch': arch, 'index': args.index_sha256,
         'builder': image, 'key': repository.digest(key), 'requested': ['eternal-base'],
         'transaction': transaction, 'installed': installed, 'log': repository.digest(log),
-        'probe': repository.digest(script),
+        'runner': repository.digest(script), 'probe': probe,
     })
