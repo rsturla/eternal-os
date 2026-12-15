@@ -1,4 +1,4 @@
-name: Warm pinned rpmx binaries
+name: Optional rpmx cache warming
 
 on:
   push:

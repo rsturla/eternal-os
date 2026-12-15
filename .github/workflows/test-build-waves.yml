@@ -1,7 +1,7 @@
-name: Test dependency waves
+name: Optional native integration
 run-name: >-
-  ${{ github.event.pull_request.number && format('PR #{0} · Test dependency waves', github.event.pull_request.number)
-      || format('{0} · Test dependency waves', github.ref_name) }}
+  ${{ github.event.pull_request.number && format('PR #{0} · Optional native integration', github.event.pull_request.number)
+      || format('{0} · Optional native integration', github.ref_name) }}
 
 on:
   push:
@@ -29,7 +29,6 @@ on:
       - .rpmx-revision
       - scripts/**
       # The native suite builds its own recipes and profiles from this fixture.
-      # The lint job still runs all unit tests on every pull request.
       - tests/test_build_waves_integration.py
       - tests/fixtures/build-waves/**
       - LICENSE

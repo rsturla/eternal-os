@@ -1,6 +1,7 @@
 """Plan, run, inspect and publish Eternal RPM transactions."""
 
 import argparse
+import html
 import json
 import os
 from pathlib import Path
@@ -139,9 +140,16 @@ def github_commands(parser):
     command.set_defaults(function=github.import_pr)
     command = commands.add_parser('status')
     command.add_argument('--sha', required=True)
-    command.add_argument('--result', choices=['success', 'failure'], required=True)
-    command.set_defaults(function=lambda args: github.status(args.sha, args.result,
-                         'RPM closure and acceptance passed' if args.result == 'success' else 'RPM transaction failed'))
+    command.add_argument('--result', choices=['success', 'failure', 'empty'], required=True)
+    command.set_defaults(function=report_status)
+
+
+def report_status(args):
+    if args.result == 'empty':
+        github.status(args.sha, 'success', 'No RPM changes')
+    else:
+        github.status(args.sha, args.result, 'RPM closure and acceptance passed'
+                      if args.result == 'success' else 'RPM transaction failed')
 
 
 def verify(args):
@@ -202,4 +210,6 @@ def main(argv: list[str] | None = None) -> None:
     except subprocess.CalledProcessError as error:
         cli.exit(1, f'{cli.prog} {args.command}: subprocess exited with status {error.returncode}\n')
     except (ValueError, RuntimeError, OSError) as error:
+        if args.command in ('init', 'resume', 'advance', 'seal', 'github'):
+            github.summary(f'### Blocked during {name}\n\n<pre>{html.escape(str(error)[:4000])}</pre>')
         cli.exit(1, f'{cli.prog} {args.command}: {error}\n')

@@ -26,6 +26,8 @@ while (($# > 0)); do
   shift
 done
 
+# Fixture commands must not write into the live job summary.
+unset GITHUB_STEP_SUMMARY
 cd "$root"
 scope=full
 if [[ -n $base ]]; then

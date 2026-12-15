@@ -1,0 +1,152 @@
+name: Plan RPM transaction
+
+on:
+  workflow_call:
+    inputs:
+      base:
+        type: string
+        required: true
+      queue_head:
+        type: string
+      queue_ref:
+        type: string
+      queue_pr:
+        type: string
+      reuse_run:
+        type: string
+        default: ''
+    outputs:
+      empty:
+        value: ${{ jobs.plan.outputs.empty }}
+      wave:
+        value: ${{ jobs.plan.outputs.wave }}
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  plan:
+    name: Resolve dependency closure
+    runs-on: ubuntu-26.04
+    outputs:
+      empty: ${{ steps.selection.outputs.empty }}
+      wave: ${{ steps.plan.outputs.wave }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Check for an empty RPM selection
+        id: selection
+        if: inputs.reuse_run == ''
+        env:
+          BASE_REF: ${{ inputs.base }}
+          PACKAGES_BASE_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
+        run: |
+          args=(--base "$BASE_REF" --published "$PACKAGES_BASE_URL/rolling")
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then args+=(--queue); fi
+          ./scripts/eternal-build github preflight "${args[@]}"
+      - uses: ./.github/actions/setup-rpmx
+        if: steps.selection.outputs.empty != 'true'
+      - name: Restore previous candidates
+        if: steps.selection.outputs.empty != 'true'
+        id: restore
+        env:
+          PACKAGES_BASE_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
+          REUSE_RUN: ${{ inputs.reuse_run }}
+          BASE_REF: ${{ inputs.base }}
+          PREVIOUS_SHA: ${{ github.event.before }}
+          QUEUE_HEAD: ${{ inputs.queue_head }}
+          QUEUE_REF: ${{ inputs.queue_ref }}
+          QUEUE_PR: ${{ inputs.queue_pr }}
+          SOURCE_REF: ${{ github.event.pull_request.head.ref || github.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$QUEUE_HEAD" ]; then
+            ./scripts/eternal-build github restore --queue --ref "$QUEUE_REF" \
+              --previous-sha "$QUEUE_HEAD" --pr-number "$QUEUE_PR"
+            exit 0
+          fi
+          args=(--ref "$SOURCE_REF" --published "$PACKAGES_BASE_URL/rolling")
+          if [ -n "$BASE_REF" ]; then args+=(--base "$BASE_REF"); fi
+          if [ -n "$PR_NUMBER" ]; then args+=(--pr-number "$PR_NUMBER"); fi
+          if [ -n "$REUSE_RUN" ]; then args+=(--run "$REUSE_RUN");
+          elif [ -n "$PREVIOUS_SHA" ]; then args+=(--previous-sha "$PREVIOUS_SHA"); fi
+          ./scripts/eternal-build github restore "${args[@]}"
+      - name: Plan dependency closure
+        if: steps.selection.outputs.empty != 'true'
+        id: plan
+        env:
+          BASE_REF: ${{ inputs.base }}
+          SOURCE_REF: ${{ github.event.pull_request.head.ref || github.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+          PACKAGES_BASE_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
+          GH_TOKEN: ${{ github.token }}
+          RESTORED: ${{ steps.restore.outputs.restored }}
+          QUEUED: ${{ github.event_name == 'merge_group' }}
+        run: |
+          args=(--ref "$SOURCE_REF")
+          if [ -n "$PR_NUMBER" ]; then args+=(--pr-number "$PR_NUMBER"); fi
+          if [ "$RESTORED" = true ] && [ "$QUEUED" != true ]; then
+            ./scripts/eternal-build resume --state .work/transaction/state.json \
+              --previous .work/previous/state.json --artifacts .work/candidates \
+              --build-release "$(date -u +%s)"
+          else
+            selection=(--json)
+            if [ -n "$BASE_REF" ]; then selection+=(--base "$BASE_REF"); fi
+            packages=$(./scripts/affected.sh "${selection[@]}")
+            options=()
+            if [ "$QUEUED" = true ]; then
+              options+=(--queue-base "$BASE_REF")
+              if [ "$RESTORED" = true ]; then options+=(--checkpoint .work/previous/state.json); fi
+            elif [[ -n "$PR_NUMBER" || "$GITHUB_REF" == refs/heads/build-infrastructure ]]; then
+              options+=(--published-base "$BASE_REF")
+            fi
+            ./scripts/eternal-build init "${options[@]}" --state .work/transaction/state.json \
+              --packages "$packages" --base-url "$PACKAGES_BASE_URL" \
+              --published "$PACKAGES_BASE_URL/rolling" --build-release "$(date -u +%s)"
+          fi
+          if jq -e '.reused_from != null' .work/transaction/state.json >/dev/null; then
+            args+=(--previous-context .work/previous/context.json)
+            echo 'reused=true' >> "$GITHUB_OUTPUT"
+          fi
+          ./scripts/eternal-build github init "${args[@]}"
+          if jq -e '.reused_from != null and .pending == [] and (.builds | length > 0)' .work/transaction/state.json >/dev/null; then
+            ./scripts/eternal-build seal --state .work/transaction/state.json \
+              --artifacts .work/candidates --output .work/repository
+            ./scripts/eternal-build github sources --artifacts .work/candidates
+            mv .work/candidates .work/pool
+          fi
+      - name: Upload transaction checkpoint
+        if: steps.selection.outputs.empty != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: transaction-w${{ steps.plan.outputs.wave }}
+          path: .work/transaction/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Upload reused candidate pool
+        if: steps.plan.outputs.reused == 'true' && steps.plan.outputs.packages != '[]'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-pool
+          path: .work/candidates/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Upload reused acceptance inputs
+        if: steps.plan.outputs.reused == 'true' && steps.plan.outputs.packages == '[]'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acceptance-inputs
+          path: |
+            .work/transaction/
+            .work/repository/
+            .work/pool/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

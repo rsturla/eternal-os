@@ -103,12 +103,27 @@ jobs:
     name: Lint
     uses: ./.github/workflows/_lint.yml
 
-  packages:
+  plan:
     if: >-
       (github.event_name != 'workflow_dispatch' || inputs.phase == 'start')
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    name: Plan RPM transaction
+    needs: freshness
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/_plan-transaction.yml
+    with:
+      base: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || 'origin/main' }}
+      queue_head: ${{ needs.freshness.outputs.head }}
+      queue_ref: ${{ needs.freshness.outputs.ref }}
+      queue_pr: ${{ needs.freshness.outputs.number }}
+      reuse_run: ${{ inputs.reuse_run }}
+
+  packages:
     name: Start RPM transaction
-    needs: [lint, commits, freshness]
+    needs: [lint, commits, freshness, plan]
     permissions:
       contents: read
       actions: write
@@ -117,11 +132,28 @@ jobs:
       statuses: write
     uses: ./.github/workflows/_start-transaction.yml
     with:
-      base: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || 'origin/main' }}
-      queue_head: ${{ needs.freshness.outputs.head }}
-      queue_ref: ${{ needs.freshness.outputs.ref }}
-      queue_pr: ${{ needs.freshness.outputs.number }}
-      reuse_run: ${{ inputs.reuse_run }}
+      empty: ${{ needs.plan.outputs.empty == 'true' }}
+      wave: ${{ needs.plan.outputs.wave }}
+
+  blocked:
+    name: Report blocked transaction
+    needs: [lint, commits, freshness, plan, packages]
+    if: >-
+      failure() && !cancelled()
+      && (github.event_name != 'workflow_dispatch' || inputs.phase == 'start')
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-26.04
+    permissions:
+      statuses: write
+    steps:
+      - name: Link the failed checks without running repository code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SOURCE_SHA" -f state=failure \
+            -f context='RPM transaction' -f description='Planning, validation or dispatch failed' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   wave:
     name: RPM wave

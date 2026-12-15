@@ -13,11 +13,27 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
     from eternal_build.adapters import github
     from eternal_build.evidence import provenance
     from eternal_build.services import refresh
+
+
+class WorkflowChecks(unittest.TestCase):
+    def test_only_dispatch_can_approve_a_plan_after_validation(self):
+        workflows = ROOT / '.github/workflows'
+        jobs = yaml.safe_load((workflows / 'ci.yml').read_text())['jobs']
+        self.assertEqual(jobs['plan']['needs'], 'freshness')
+        self.assertEqual(set(jobs['packages']['needs']), {'lint', 'commits', 'freshness', 'plan'})
+        self.assertNotIn('if', jobs['packages'])  # GitHub requires every dependency to succeed.
+        self.assertEqual(jobs['blocked']['permissions'], {'statuses': 'write'})
+        plan = yaml.safe_load((workflows / '_plan-transaction.yml').read_text())
+        self.assertEqual(set(plan['permissions'].values()), {'read'})
+        self.assertNotIn('github dispatch', str(plan))
+        self.assertNotIn('github status', str(plan))
 
 
 class Preflight(unittest.TestCase):
@@ -49,13 +65,12 @@ class Preflight(unittest.TestCase):
         self.git('commit', '-qm', 'docs: update guide')
         self.args = argparse.Namespace(base=base, published=root.as_uri(), queue=False)
 
-    def test_docs_only_pr_and_queue_report_the_checked_out_commit(self):
+    def test_docs_only_pr_and_queue_defer_status_until_validation(self):
         for queue in (False, True):
             self.args.queue = queue
             github.preflight(self.args)
-            self.status.assert_called_with(self.git('rev-parse', 'HEAD'), 'success', 'No RPM changes')
             self.outputs.assert_called_with({'empty': True})
-        self.assertEqual(self.status.call_count, 2)
+        self.status.assert_not_called()
 
     def test_unpublished_pr_falls_back_but_outages_fail(self):
         for code in (404, 503):
