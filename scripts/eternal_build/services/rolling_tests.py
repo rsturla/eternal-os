@@ -49,6 +49,11 @@ def run(args):
             if not target['has_tests']:
                 continue
             subjects = [rpm for rpm in rpms if rpm['source'] in target['sources']]
+            # Scheduled runs check out main, which may be ahead of rolling.
+            if (not subjects and args.packages == 'all' and not args.commit
+                    and package not in manifest['hashes']):
+                print(f'Skip {package}: not yet published in rolling')
+                continue
             releases = {rpm['evr'][2] for rpm in subjects}
             if len(releases) != 1:
                 raise ValueError(f'missing or inconsistent published outputs for {package}')

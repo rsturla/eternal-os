@@ -17,6 +17,12 @@ class AcceptanceInputs(unittest.TestCase):
                      for name, requires in [('app', ['lib']), ('lib', ['app']), ('tool', []), ('other', [])]]
         self.installed = {'app', 'lib', 'tool'}
 
+    def test_unknown_or_unbuilt_subject_is_rejected_before_transfer(self):
+        state = dict(builds={'missing-recipe': {}}, catalog={'unbuilt': {}})
+        for selection in (['missing-recipe'], ['unbuilt'], [], 'unbuilt', [None]):
+            with self.assertRaisesRegex(ValueError, 'built recipes'):
+                acceptance.candidates(state, 'x86_64', selection)
+
     def test_cycle_and_test_tool_transfer_omit_unrelated_builds(self):
         builds = {r['name']: dict(targets={'x86_64': dict(rpms=[r])}) for r in self.rpms}
         catalog = dict(app=dict(targets={'x86_64': dict(test_packages=['tool'])}))
