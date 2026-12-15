@@ -65,7 +65,7 @@ outputs:
       run:
         - libice = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
+      - name: connection-watch
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
@@ -80,6 +80,19 @@ outputs:
           EOF
           gcc /tmp/test.c $(pkg-config --cflags --libs ice) -o /tmp/test
           /tmp/test
+      - name: io-error-handler
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <X11/ICE/ICElib.h>
+          static void handler(IceConn connection) {}
+          int main(void) {
+              IceIOErrorHandler previous = IceSetIOErrorHandler(handler);
+              return IceSetIOErrorHandler(previous) != handler;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs ice) -o probe
+          ./probe
 
 tests:
   - name: hardening
