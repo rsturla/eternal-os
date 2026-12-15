@@ -202,6 +202,15 @@ class WaveTransport(unittest.TestCase):
                     ACTIONS.sources(args)
                 self.assertNotIn('accepted', ACTIONS.read(transaction)[1])
 
+    def test_preparation_reports_stale_without_dispatching_a_build(self):
+        state = dict(commit=SHA, pending=['curl'], builds={})
+        for ref in ('ci/prepare/1/base/head', 'refs/heads/ci/prepare/1/base/head'):
+            with patch.object(ACTIONS, 'read', return_value=(state, dict(source_ref=ref))), \
+                    patch.object(ACTIONS, 'api') as api, patch.object(ACTIONS, 'status') as status:
+                ACTIONS.dispatch(argparse.Namespace(transaction=None))
+                api.assert_not_called()
+                status.assert_called_once_with(SHA, 'failure', ACTIONS.REBUILD_REQUIRED)
+
     def test_empty_transaction_reports_success_without_dispatch(self):
         state = {'commit': SHA, 'pending': [], 'builds': {}}
         with patch.object(ACTIONS, 'read', return_value=(state, {})), patch.object(ACTIONS, 'status') as status:

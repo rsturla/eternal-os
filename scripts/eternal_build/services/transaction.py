@@ -97,7 +97,7 @@ def initialise(args: Initialise) -> None:
     queue_base = getattr(args, 'queue_base', None)
     baseline_url = args.base_url.rstrip('/') + '/rolling'
     indexes = {}
-    if os.getenv('INTEGRATION_URL') and os.getenv('GITHUB_REF_NAME', '').startswith('ci/prepare/'):
+    if os.getenv('INTEGRATION_URL') and os.getenv('GITHUB_REF_NAME', '').startswith(('ci/prepare/', 'ci/rebuild/')):
         from eternal_build.services.integration import baseline as integrated_baseline
         previous, baseline_url, indexes = integrated_baseline(
             args.published, args.published_base, args.state.parent / 'integrated')

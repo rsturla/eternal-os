@@ -129,7 +129,16 @@ sequenceDiagram
     GH->>Q: Main push, CI completion or scheduled reconciliation
     Q->>DO: Read confirmed tree, generation and pending work
     Q->>CI: Construct the merge tree and dispatch CI
-    CI->>CI: Check locks, repair if needed, seal and test
+    CI->>CI: Check locks against the predicted repository
+    opt Confirmed front entry requires compilation
+        Q->>GH: Remove the stale entry
+        Q->>DO: Record PR head and queue history
+        Q->>GH: Run PR CI on a separate rebuild ref
+        GH-->>Q: Report build and acceptance results
+        Q->>GH: Requeue the unchanged PR after success
+        Q->>CI: Validate again against the new queue order
+    end
+    CI->>CI: Seal and test the validated repository
     CI-->>Q: CI completion and accepted artifact IDs
     Q->>DO: Save head, base, tree and evidence digests at expected version
     GH->>DO: Queue CI reads admission for the exact tree
@@ -149,8 +158,8 @@ runs the usual checks. The controller retries dispatch
 once after an hour, provided no wave is active on that preparation ref. A manual Prepare queue run can retry exhausted attempts
 after the same cooldown. The queue itself never dispatches builds. A missing
 preparation can wait up to 45 minutes in the existing entry. GitHub can
-cancel that entry at any point. After removal or timeout there is no bot
-re-enqueue. A new merge request requires new intent.
+cancel that entry at any point. Manual withdrawals, timeouts and ordinary
+CI failures do not trigger automatic re-entry.
 
 ### Production activation and recovery
 
@@ -158,16 +167,30 @@ The controller selects up to three PRs per pass in GitHub queue order.
 For A, B and C it constructs the trees for main + A, main + A + B and
 main + A + B + C. It fetches each PR head and checks both parents locally.
 Each preparation starts against the latest available RPM snapshot. The
-controller can dispatch B and C while A still builds. A conflict or an
+controller can dispatch B and C while A is still validating. A conflict or an
 infrastructure change stops the prediction.
 
-When A supplies an accepted repository, the controller lets B finish any
-active build. It then starts a fresh plan on that repository. Only a
-checkpoint for the same PR head and combined tree can supply provisional
-binaries. The planner checks dependency locks on both architectures. It
-rebuilds packages with changed inputs and any affected consumers. Missing
-evidence or incompatible plans can require a complete rebuild. The same
-checks apply to C as its predecessors finish.
+When A supplies an accepted repository, B can validate its dependency
+locks again on both architectures. A provisional checkpoint must match the
+same PR head and combined tree. The same checks apply to C as its predecessors
+finish. A prediction that needs compilation cannot remove a PR from the queue.
+
+When the first entry needs compilation against confirmed main, the controller
+checks the live head, position and base. It saves the queue entry and rebuild
+ref in the Cloudflare coordinator before it removes the entry. GitHub Actions
+runs CI on `ci/rebuild/<PR>/<base>/<source>/<head>`. This temporary ref
+combines the confirmed base with the unchanged PR head. CI reuses compatible
+packages and rebuilds invalidated packages and affected consumers. Missing
+evidence or incompatible plans can require a complete rebuild.
+
+After CI and acceptance succeed, the controller checks that its removal is
+still the latest queue event for that entry. It requests the back of the
+queue for the exact head. The rebuilt checkpoint must pass normal preparation
+again, including checks against any newer base. A new head, draft, closure,
+retargeting or later change to queue intent cancels automatic re-entry.
+The controller permits one recovery per base and at most two per PR head.
+Recovery expires after 24 hours. After failure or exhaustion, inspect the
+rebuild run, refresh the PR against main and enqueue the new head.
 
 The merge group never dispatches an RPM build. It waits for independent
 preparation CI and rejects a confirmed failure for its current base and
@@ -249,19 +272,17 @@ URL. The existing release workflow remains responsible for public rolling.
 ## Merge freshness
 
 An unrelated change on main can leave a PR's RPMs valid. The merge queue
-checks the exact combined tree before GitHub merges it. **Package builds
-run on the PR branch only.** If the group needs a build, CI fails the required
-`RPM transaction` status and GitHub removes the PR from the queue. Rebase
-onto main, let PR CI finish and enqueue again. If only the artifacts expired,
-rerun PR CI for the current head. There is no automatic re-entry.
+checks the exact combined tree before GitHub merges it. Only PR CI can
+compile packages, on a PR branch or an off-queue rebuild ref. Infrastructure
+changes use the original merge group checks and require manual recovery.
 
 | Change since the PR build | Queue action |
 | --- | --- |
 | Both branches changed the same recipe, even in different files | Stop and ask the author to rebase. A package's top-level README does not count. |
 | Only unrelated documentation changed | Reuse verified RPMs if the transaction still matches. |
 | Another package was published | Resolve the original builds again on each architecture. Reuse the set only if the locked inputs still match. |
-| An input lock, worker input, recipe plan or requested set changed, or the checkpoint expired | Reject the group. Refresh the build on the PR branch. |
-| A new consumer repair or provider switch needs a build | Reject the group and rebuild on the PR branch. |
+| An input lock, worker input, recipe plan or requested set changed, or the checkpoint expired | Run fresh PR CI outside the queue for a confirmed stale entry. |
+| A new consumer repair or provider switch needs a build | Remove the confirmed stale entry and rebuild outside the queue. |
 | A candidate checksum or manifest disagrees with its checkpoint | Stop and investigate the inconsistent evidence. |
 
 The queue accepts one open, same-repository PR targeting main. CI fetches
@@ -270,7 +291,7 @@ current base. If a prior package merge has yet to reach rolling, planning waits
 up to 15 minutes. If publication is still behind, fix the release and requeue.
 
 A reusable checkpoint must belong to that PR head and contain completed
-builds. The planner imports all those builds together or discards them together.
+builds. The planner rechecks locks before it reuses binaries.
 It still checks for new repairs and seals the final repository. A PR with no
 RPM work needs no candidate.
 

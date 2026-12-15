@@ -13,7 +13,7 @@ jobs:
     name: Lint
     runs-on: ubuntu-26.04
     env:
-      BASE: ${{ startsWith(github.ref_name, 'ci/prepare/') && 'HEAD^1' || github.event.merge_group.base_sha || github.event.pull_request.base.sha || 'origin/main' }}
+      BASE: ${{ (startsWith(github.ref_name, 'ci/prepare/') || startsWith(github.ref_name, 'ci/rebuild/')) && 'HEAD^1' || github.event.merge_group.base_sha || github.event.pull_request.base.sha || 'origin/main' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
