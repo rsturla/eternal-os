@@ -30,7 +30,8 @@ def live(node):
     }''', id=node)['node']
     # GitHub can briefly return a null event immediately after dequeue.
     # Reconcile again before deciding who removed the entry.
-    if pr and any(event is None for event in pr['timelineItems']['nodes']):
+    events = ((pr or {}).get('timelineItems') or {}).get('nodes')
+    if not isinstance(events, list) or any(not isinstance(event, dict) for event in events):
         raise ValueError('incomplete merge queue timeline')
     return pr
 

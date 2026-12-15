@@ -247,6 +247,42 @@ class DependencyRefresh(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not identify'):
             self.verify()
 
+    def test_removed_symbol_only_rebuilds_its_user(self):
+        library = dict(target=['ELF64'], soname='libexample.so.1', needed=[], exports={'keep': 'FUNC'})
+        self.rpms['old']['objects'] = {self.library: dict(library, exports={'keep': 'FUNC', 'lost': 'FUNC'})}
+        self.rpms['new']['objects'] = {self.library: library}
+        self.rpms['new']['exports'][self.library] = 'changed'
+        app = dict(target=['ELF64'], needed=['libexample.so.1'], imports=['keep'], exports={}, dynamic=False)
+        self.old['surfaces']['one']['app']['objects'] = {'/usr/bin/app': app}
+        self.verify()
+        app['imports'] = ['lost']
+        with self.assertRaisesRegex(ValueError, 'changed symbol lost'):
+            self.verify()
+        self.rpms['new']['objects'] = {}
+        with self.assertRaisesRegex(ValueError, 'missing ELF evidence'):
+            self.verify()
+
+    def test_cgo_source_is_incorporated_even_if_go_files_match(self):
+        for url, rpm in self.rpms.items():
+            rpm['payload'] = [['/usr/lib64/golang/src/runtime/cgo.go', 'same', '644', ''],
+                              ['/usr/lib64/golang/src/runtime/cgo/abi.c', url, '644', '']]
+        with self.assertRaisesRegex(ValueError, 'incorporated input'):
+            self.verify()
+
+    def test_package_order_can_change_but_membership_cannot(self):
+        other = dict(name='other', checksum='unchanged')
+        self.planned['inputs']['root']['packages'][self.arch].append(other)
+        self.resolved['inputs']['root']['packages'][self.arch].insert(0, other)
+        self.verify()
+        self.resolved['inputs']['root']['packages'][self.arch].pop(0)
+        with self.assertRaisesRegex(ValueError, 'RPM selection changed'):
+            self.verify()
+
+    def test_architecture_switch_requires_a_build(self):
+        self.rpms['new']['arch'] = 'noarch'
+        with self.assertRaisesRegex(ValueError, 'architecture changed'):
+            self.verify()
+
     def test_unrelated_payload_or_role_change_is_stale(self):
         self.resolved['payloads'].append('unrelated')
         with self.assertRaises(ValueError):
@@ -257,9 +293,10 @@ class DependencyRefresh(unittest.TestCase):
             self.verify()
 
     def test_explicit_policy_and_missing_evidence_require_fresh_builds(self):
-        self.now['policy']['lib'] = ['app']
-        with self.assertRaises(ValueError):
-            self.verify()
+        for consumer in ['app', '*']:
+            self.now['policy']['lib'] = [consumer]
+            with self.subTest(consumer=consumer), self.assertRaises(ValueError):
+                self.verify()
         self.now['policy'].clear()
         self.now['baseline'][self.arch] = []
         with self.assertRaises(ValueError):
