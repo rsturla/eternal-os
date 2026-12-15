@@ -22,7 +22,7 @@ it("binds GitHub's signature to the workflow, runner, repository and assignment"
     repository_owner_id: env.OWNER_ID,
     sha,
     ref,
-    workflow_ref: `${env.REPOSITORY}/.github/workflows/staging-replay.yml@${ref}`,
+    workflow_ref: `${env.REPOSITORY}/.github/workflows/coordinator.yml@${ref}`,
     workflow_sha: sha,
     event_name: "push",
     runner_environment: "github-hosted",

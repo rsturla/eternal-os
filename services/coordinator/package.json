@@ -10,7 +10,7 @@
     "types": "wrangler types --include-runtime=false && prettier --write worker-configuration.d.ts",
     "check": "tsc --noEmit && prettier --check src test vitest.config.ts",
     "test": "vitest run",
-    "deploy:staging": "wrangler deploy --no-autoconfig"
+    "bundle": "wrangler deploy --no-autoconfig --dry-run"
   },
   "dependencies": {
     "jose": "6.3.1",

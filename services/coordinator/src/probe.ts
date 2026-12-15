@@ -20,7 +20,8 @@ export async function replay(
   env: Bindings,
 ): Promise<Response> {
   const config = env.STAGING_PROBE;
-  if (!config) return new Response(null, { status: 404 });
+  if (!config || config === "disabled")
+    return new Response(null, { status: 404 });
   const bearer = request.headers
     .get("authorization")
     ?.match(/^Bearer ([\w.-]+)$/)?.[1];
