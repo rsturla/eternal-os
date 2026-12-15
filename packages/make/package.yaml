@@ -64,6 +64,58 @@ outputs:
     files:
       license:
         - /usr/share/licenses/make/COPYING
+    tests:
+      - name: version
+        argv: [make, --version]
+      - name: parallel-build
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          cp "$TEST_FILES/Makefile" .
+          printf source > input
+          make -j4 all
+          [[ $(<result) == 'source suffix' && $(<count) == x ]]
+      - name: up-to-date
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          cp "$TEST_FILES/Makefile" .
+          printf source > input
+          make all
+          make -q result
+          make all
+          [[ $(<count) == x ]]
+      - name: changed-prerequisite
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          cp "$TEST_FILES/Makefile" .
+          printf source > input
+          make all
+          printf changed > input
+          touch -d @0 result
+          touch -d @1 input
+          make -j4 all
+          [[ $(<result) == 'changed suffix' && $(<count) == xx ]]
+      - name: delete-on-error
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          cp "$TEST_FILES/Makefile" .
+          printf source > input
+          status=0
+          LC_ALL=C make expected-failure 2> err || status=$?
+          [[ $status == 2 && ! -e broken && $(<err) == *"Deleting file 'broken'"* ]]
+      - name: clean-target
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          cp "$TEST_FILES/Makefile" .
+          printf source > input
+          make all
+          test -s result
+          make clean
+          [[ ! -e result && ! -e count ]]
 
   - name: make-devel
     summary: GNU Make development files
@@ -73,6 +125,15 @@ outputs:
         - /usr/share/licenses/make-devel/COPYING
       license:
         - /usr/share/licenses/make-devel/COPYING
+    tests:
+      - name: plugin-function
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, make]
+        files: tests
+        script: |
+          export LC_ALL=C
+          gcc -Wall -Wextra -Werror -fPIC -shared "$TEST_FILES/make-api.c" -o eternal.so
+          printf 'load ./eternal.so\nall:\n\t@test "$(eternal )" = 42\n' > Makefile
+          make --no-print-directory
 
   - name: make-doc
     summary: GNU Make documentation
@@ -85,9 +146,6 @@ outputs:
         - /usr/share/licenses/make-doc/COPYING
 
 tests:
-  - name: installed
-    argv: [make, --version]
-
   - name: hardening
     pipeline:
       - uses: test/hardening-check
