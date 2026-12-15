@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from fnmatch import fnmatchcase
 
-from eternal_build.domain.model import Provider, Published, Repository, Transaction
+from eternal_build.domain.model import Provider, Published, Repository, Surface, Transaction
 
 
 def input_history(state: Transaction) -> Published:
@@ -19,16 +19,20 @@ def previous_inputs(state: Transaction, package: str, arch: str) -> list[str]:
     return sorted({p for p in providers if p in state['catalog']})
 
 
-def intermediate_offers(state: Transaction, package: str, arch: str) -> Iterator[tuple[str, set[str] | None]]:
+def intermediate_views(state: Transaction, package: str, arch: str
+                       ) -> Iterator[tuple[str, dict[str, Surface] | None]]:
     """Only the consumer's own frozen view can attest to an intermediate provider."""
     history = state.get('surfaces', {})
     for name, view in state['builds'][package]['view'].items():
         key = view.get(arch)
         if name == package or not key or key == state['interfaces'][name][arch]:
             continue
-        surfaces = history.get(key)
-        yield name, (None if surfaces is None else
-                     {offer for record in surfaces.values() for offer in record['provides']})
+        yield name, history.get(key)
+
+
+def sonames(records: Iterable[Surface]) -> set[str]:
+    return {obj['soname'] for record in records
+            for obj in record.get('objects', {}).values() if obj.get('soname')}
 
 
 class DependencyIndex:
@@ -38,6 +42,16 @@ class DependencyIndex:
         self.state = state
         self.arch = arch
         self.baseline: dict[str, list[Provider]] = defaultdict(list)
+        self.libraries: dict[str, set[str]] = defaultdict(set)
+        self.needed: dict[str, set[str]] = {}
+        history = state.get('surfaces', {})
+        for name in state['catalog']:
+            baseline = state.get('baseline_interfaces', {}).get(name, {}).get(arch, '')
+            current = state.get('interfaces', {}).get(name, {}).get(arch, baseline)
+            for library in sonames(history.get(baseline, {}).values()):
+                self.libraries[library].add(name)
+            self.needed[name] = {library for record in history.get(current, {}).values()
+                                 for obj in record.get('objects', {}).values() for library in obj['needed']}
         self.policy: dict[str, set[str]] = defaultdict(set)
         # Keep the binary name for per-consumer repository exclusions.
         self.offers: dict[str, set[tuple[str, str]]] = defaultdict(set)
@@ -104,14 +118,18 @@ class DependencyIndex:
             requires.update(build['targets'][self.arch]['requires'])
         result = self.providers(requires, target['candidate_repository'], include_removed=True)
         result.update(self.policy.get(package, ()), self.policy.get('*', ()))
+        needed = self.needed[package]
+        result.update(name for library in needed for name in self.libraries.get(library, ()))
         if build:
             result.update(build['targets'][self.arch]['consumed'])
             # Generated runtime requirements may have no build lock. Never
             # advertise superseded capabilities to the readiness solver.
             runtime = self.runtime(package)
-            if runtime:
-                result.update(name for name, offers in intermediate_offers(self.state, package, self.arch)
-                              if offers is None or not runtime.isdisjoint(offers))
+            if runtime or needed:
+                for name, records in intermediate_views(self.state, package, self.arch):
+                    if (records is None or (needed and not needed.isdisjoint(sonames(records.values())))
+                            or any(not runtime.isdisjoint(rpm['provides']) for rpm in records.values())):
+                        result.add(name)
         else:
             result.update(previous_inputs(self.state, package, self.arch))
         return result - {package}
