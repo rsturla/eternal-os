@@ -18,15 +18,29 @@ package:
     product: pcre2
 
 sources:
-  - name: pcre2-10.49.tar.gz
-    kind: archive
-    digest: "sha512:6cfd9f824837078bea959ea89c1494950987892ec9b8546691b1aa94fde37c60429c4711c55f9a629c8a6a86bb6ebae738b3a0ebf6e42c70ab008ec6c394aca0"
+  # Upstream tag pcre2-10.49
+  - name: pcre2-10.49
+    kind: git
+    digest: sha512:e5e081b56ddff1542655ab7159261c5524b59bdaa6fbf411ef45bd0d7f3749aedbaa331768a3821da1a8a9798a0081ea80a8f952c9bcab4a8bc7d22ec5adbddb
     locators:
-      - kind: https
-        url: https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.gz
+      - kind: git
+        url: https://github.com/PCRE2Project/pcre2.git
+        commit: 6f9d7c1373262c541324a16a358785b33ef116cf
     extract:
       format: tar.gz
       strip-components: 1
+  # Pin the submodule at the commit recorded by upstream.
+  - name: sljit
+    kind: git
+    digest: sha512:efef063b25698ad01aaae5b115dc899e22cf8e698344f1a8eb01a2c417ba7ede0233a7ebb8c1473d7210e648abf679d3affea46960cf030aa6430809ad1d3df4
+    locators:
+      - kind: git
+        url: https://github.com/zherczeg/sljit.git
+        commit: de0259c7aaf36aa40cba8014f3fad3edde9307f9
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: deps/sljit
 
 build:
   root:
