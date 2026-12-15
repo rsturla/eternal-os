@@ -81,11 +81,12 @@ build:
         # rpmx does not permit setuid/setgid payloads in packages.  Account
         # tools are expected to rely on PAM and file capabilities instead.
         find "$STAGE" -type f -perm /6000 -exec chmod 0755 {} +
-        # Fedora and Wolfi put login, su, chfn and chsh in util-linux.
-        for f in login sulogin chfn chsh; do
+        # util-linux owns these commands in the base image.
+        for f in login sulogin chfn chsh nologin; do
           rm -f "$STAGE/usr/bin/$f"
         done
         rm -f "$STAGE"/usr/share/man/man1/{login,sulogin,chfn,chsh}.1*
+        rm -f "$STAGE"/usr/share/man/man8/nologin.8*
         rm -f "$STAGE"/etc/pam.d/{login,su,chfn,chsh}
     - uses: license/copy
       with:
