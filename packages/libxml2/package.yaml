@@ -69,11 +69,31 @@ outputs:
         - xz-libs
         - zlib
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: runtime-linkage
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libxml2.so.*"]
+      - name: xpath-text
+        packages: [bash-binsh]
         script: |
-          printf '<root><item>ok</item></root>\n' > /tmp/libxml2-test.xml
-          xmllint --xpath 'string(/root/item)' /tmp/libxml2-test.xml | grep -Fx ok
+          printf '<root><item>ok</item></root>' > input.xml
+          test "$(xmllint --nonet --xpath 'string(/root/item)' input.xml)" = ok
+      - name: xpath-sum
+        packages: [bash-binsh]
+        script: |
+          printf '<root><item>19</item><item>23</item></root>' > input.xml
+          xmllint --nonet --noout input.xml
+          test "$(xmllint --nonet --xpath 'sum(/root/item)' input.xml)" = 42
+      - name: mismatched-tag
+        packages: [bash-binsh]
+        script: |
+          printf '<root></wrong>' > bad.xml
+          status=0
+          xmllint --nonet --noout bad.xml 2> error || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
+          [[ $(<error) == *mismatch* ]]
 
   - name: libxml2-devel
     summary: Development files for libxml2
@@ -87,12 +107,75 @@ outputs:
       run:
         - libxml2 = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: sum-nodes
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
         script: |
-          printf '#include <libxml/parser.h>\nint main(void){return 0;}\n' > /tmp/xml.c
-          gcc /tmp/xml.c $(pkg-config --cflags --libs libxml-2.0) -o /tmp/xml-test
-          /tmp/xml-test
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <libxml/parser.h>
+          #include <libxml/xpath.h>
+          int main(void) {
+            const char *xml = "<root><item id='a'>42</item><item id='b'>7</item></root>";
+            xmlDocPtr d =
+                xmlReadMemory(xml, strlen(xml), "test.xml", NULL, XML_PARSE_NONET);
+            assert(d);
+            xmlXPathContextPtr c = xmlXPathNewContext(d);
+            assert(c);
+            xmlXPathObjectPtr v = xmlXPathEvalExpression(BAD_CAST "sum(/root/item)", c);
+            assert(v && v->floatval == 49.0);
+            xmlXPathFreeObject(v);
+            xmlXPathFreeContext(c);
+            xmlFreeDoc(d);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libxml-2.0) -o probe
+          ./probe
+      - name: select-attribute
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <libxml/parser.h>
+          #include <libxml/xpath.h>
+          int main(void) {
+            const char *xml = "<root><item id='a'>42</item><item id='b'>7</item></root>";
+            xmlDocPtr d =
+                xmlReadMemory(xml, strlen(xml), "test.xml", NULL, XML_PARSE_NONET);
+            assert(d);
+            xmlXPathContextPtr c = xmlXPathNewContext(d);
+            assert(c);
+            xmlXPathObjectPtr v = xmlXPathEvalExpression(BAD_CAST "/root/item[@id='a']/text()", c);
+            assert(v && v->nodesetval && v->nodesetval->nodeNr == 1);
+            assert(!xmlStrcmp(v->nodesetval->nodeTab[0]->content, BAD_CAST "42"));
+            xmlXPathFreeObject(v);
+            xmlXPathFreeContext(c);
+            xmlFreeDoc(d);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libxml-2.0) -o probe
+          ./probe
+      - name: reject-malformed-document
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <libxml/parser.h>
+          #include <libxml/xpath.h>
+          int main(void) {
+            assert(!xmlReadMemory("<root></wrong>", 14, "bad.xml", NULL,
+                                 XML_PARSE_NONET | XML_PARSE_NOERROR |
+                                     XML_PARSE_NOWARNING));
+            xmlCleanupParser();
+            return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libxml-2.0) -o probe
+          ./probe
 
   - name: libxml2-doc
     summary: Documentation for libxml2

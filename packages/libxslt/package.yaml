@@ -72,6 +72,38 @@ outputs:
       <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="text"/><xsl:template match="/"><xsl:value-of select="root"/></xsl:template></xsl:stylesheet>
       EOF
       test "$(xsltproc --nonet /tmp/style.xsl /tmp/input.xml)" = ok
+  - name: sum
+    packages: [bash-binsh, coreutils]
+    script: |
+      cat > style.xsl <<'EOF'
+      <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="text"/><xsl:template match="/"><xsl:value-of select="sum(/root/n)"/></xsl:template></xsl:stylesheet>
+      EOF
+      printf '<root><n>19</n><n>23</n></root>' > input.xml
+      test "$(xsltproc --nonet style.xsl input.xml)" = 42
+  - name: exslt-math
+    packages: [bash-binsh, coreutils]
+    script: |
+      cat > style.xsl <<'EOF'
+      <xsl:stylesheet version="1.0"
+                      xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                      xmlns:math="http://exslt.org/math">
+        <xsl:output method="text"/>
+        <xsl:template match="/">
+          <xsl:value-of select="math:abs(-sum(/root/n))"/>
+        </xsl:template>
+      </xsl:stylesheet>
+      EOF
+      printf '<root><n>19</n><n>23</n></root>' > input.xml
+      test "$(xsltproc --nonet style.xsl input.xml)" = 42
+  - name: reject-non-stylesheet
+    packages: [bash-binsh]
+    script: |
+      printf '<root/>' > input.xml
+      status=0
+      xsltproc --nonet input.xml input.xml > out 2> err || status=$?
+      test "$status" -gt 0
+      test "$status" -lt 126
+      [[ $(<err) == *stylesheet* ]]
 - name: libxslt-libs
   files:
     license:
@@ -89,6 +121,11 @@ outputs:
       - python3
     script: |
       python3 -c 'import ctypes; ctypes.CDLL("libxslt.so.1")'
+  - name: runtime-linkage
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libxslt.so.*", "libexslt.so.*"]
 - name: libxslt-devel
   files:
     license:
@@ -102,18 +139,52 @@ outputs:
     run:
     - libxslt-libs = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc
-      - glibc-devel
-      - pkgconf
+  - name: exslt-transform
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
     script: |
-      cat > /tmp/test.c <<'EOF'
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <string.h>
+      #include <libexslt/exslt.h>
+      #include <libxml/parser.h>
       #include <libxslt/xslt.h>
-      int main(void) { xsltInit(); xsltCleanupGlobals(); return 0; }
+      #include <libxslt/transform.h>
+      #include <libxslt/xsltutils.h>
+      int main(void) {
+        xsltInit();
+        exsltRegisterAll();
+        const char *style =
+            "<xsl:stylesheet version='1.0' "
+            "xmlns:xsl='http://www.w3.org/1999/XSL/Transform' "
+            "xmlns:math='http://exslt.org/math'><xsl:output "
+            "method='text'/><xsl:template match='/'><xsl:value-of "
+            "select='math:abs(-sum(/root/n))'/></xsl:template></xsl:stylesheet>";
+        xmlDocPtr sd =
+            xmlReadMemory(style, strlen(style), "style.xsl", NULL, XML_PARSE_NONET);
+        assert(sd);
+        xsltStylesheetPtr s = xsltParseStylesheetDoc(sd);
+        assert(s);
+        const char *input = "<root><n>19</n><n>23</n></root>";
+        xmlDocPtr d =
+            xmlReadMemory(input, strlen(input), "input.xml", NULL, XML_PARSE_NONET);
+        assert(d);
+        xmlDocPtr result = xsltApplyStylesheet(s, d, NULL);
+        assert(result);
+        xmlChar *text = NULL;
+        int length = 0;
+        assert(xsltSaveResultToString(&text, &length, result, s) == 0);
+        assert(length == 2 && !memcmp(text, "42", 2));
+        xmlFree(text);
+        xmlFreeDoc(result);
+        xmlFreeDoc(d);
+        xsltFreeStylesheet(s);
+        xsltCleanupGlobals();
+        xmlCleanupParser();
+        return 0;
+      }
       EOF
-      gcc /tmp/test.c $(pkg-config --cflags --libs libxslt) -o /tmp/test
-      /tmp/test
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libxslt libexslt) -o probe
+      ./probe
 - name: libxslt-doc
   files:
     license:
