@@ -64,14 +64,7 @@ jobs:
       - name: Setup rpmx
         if: steps.lint.outputs.scope != 'docs' && steps.lint.outputs.scope != 'prepared'
         uses: ./.github/actions/setup-rpmx
-        with:
-          host-tools: ${{ steps.lint.outputs.scope == 'full' }}
 
       - name: Run unit tests and lint recipes
         if: steps.lint.outputs.scope != 'docs' && steps.lint.outputs.scope != 'prepared'
-        run: |
-          if [[ "${{ steps.lint.outputs.scope }}" == recipes ]]; then
-            # The static tools environment already contains PyYAML.
-            export PATH="$RUNNER_TEMP/pre-commit/bin:$PATH"
-          fi
-          ./scripts/lint-all.sh --base "$BASE"
+        run: ./scripts/lint-all.sh --base "$BASE"
