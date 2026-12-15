@@ -10,6 +10,7 @@ const { revision, checkpoint, wave } = fixture;
 const encode = (text: string) => new TextEncoder().encode(text);
 
 export async function prepareFixture(sql: SqlStorage) {
+  sql.exec("CREATE TABLE IF NOT EXISTS launches(assignment TEXT PRIMARY KEY)");
   const journal = new Journal(sql);
   const text = JSON.stringify(fixture);
   const plan = await sha256Hex(encode(text));
@@ -41,7 +42,6 @@ export function claimFixture(sql: SqlStorage, assignment: string, run: string) {
 export async function launchFixture(sql: SqlStorage, env: Bindings) {
   const { assignment, run } = await prepareFixture(sql);
   if (run) return { assignment, run };
-  sql.exec("CREATE TABLE IF NOT EXISTS launches(assignment TEXT PRIMARY KEY)");
   const inserted = sql
     .exec(
       "INSERT INTO launches(assignment) VALUES(?) ON CONFLICT DO NOTHING RETURNING assignment",
@@ -64,4 +64,11 @@ export async function launchFixture(sql: SqlStorage, env: Bindings) {
   if (!claimFixture(sql, assignment, dispatched))
     throw new AssignmentConflict("Unexpected dispatched run");
   return { assignment, run: dispatched };
+}
+
+export function wasLaunched(sql: SqlStorage, assignment: string) {
+  return (
+    sql.exec("SELECT 1 FROM launches WHERE assignment=?", assignment).toArray()
+      .length === 1
+  );
 }

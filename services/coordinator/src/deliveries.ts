@@ -1,8 +1,14 @@
 import {
+  wasLaunched,
   prepareFixture,
   claimFixture,
   launchFixture,
 } from "./transactions/fixture";
+import {
+  review,
+  scheduleReview,
+  verifyReview,
+} from "./transactions/verification";
 import { DurableObject } from "cloudflare:workers";
 import type { Bindings } from "./env";
 import { checkRevision } from "./github/pull-request";
@@ -45,11 +51,38 @@ export class Deliveries extends DurableObject<Bindings> {
     return (await prepareFixture(this.ctx.storage.sql)).assignment;
   }
 
-  launchFixture() {
-    return launchFixture(this.ctx.storage.sql, this.env);
+  async launchFixture() {
+    const result = await launchFixture(this.ctx.storage.sql, this.env);
+    if (result.run && this.env.DISPATCH_PROBE_SHA)
+      await scheduleReview(
+        this.ctx.storage,
+        result.assignment,
+        result.run,
+        this.env.DISPATCH_PROBE_SHA,
+      );
+    return result;
   }
-  claimFixture(assignment: string, run: string) {
-    return claimFixture(this.ctx.storage.sql, assignment, run);
+
+  async fixtureReview() {
+    return (await review(this.ctx.storage)) ?? null;
+  }
+  async claimFixture(assignment: string, run: string) {
+    const storage = this.ctx.storage;
+    const accepted = claimFixture(storage.sql, assignment, run);
+    // The child can arrive even if GitHub lost the dispatch response.
+    if (
+      accepted &&
+      this.env.DISPATCH_PROBE_SHA &&
+      wasLaunched(storage.sql, assignment)
+    ) {
+      await scheduleReview(
+        storage,
+        assignment,
+        run,
+        this.env.DISPATCH_PROBE_SHA,
+      );
+    }
+    return accepted;
   }
 
   consumed(assignment: string): boolean {
@@ -76,6 +109,8 @@ export class Deliveries extends DurableObject<Bindings> {
   }
 
   async alarm() {
+    const pending = await review(this.ctx.storage);
+    if (pending) return verifyReview(this.ctx.storage, this.env, pending);
     if (this.env.SHADOW_CHECKS === true) await this.reports.drain(this.env);
   }
 
