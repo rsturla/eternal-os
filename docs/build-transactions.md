@@ -267,9 +267,16 @@ Run all installed tests against rolling on a native host with the pinned rpmx.
 architectures. Each scheduled or manual job records the current rolling commit
 in `generation.json` and rejects a change during the run. These sweeps log
 and skip recipes absent from both the published hashes and RPM inventory.
-Missing published RPMs still fail. PR checks require the commit selected
-during planning and all requested subjects. Require a successful full run before the first production
-promotion. These jobs have read-only access and never sign or publish.
+Missing published RPMs still fail. These jobs have read-only access and
+never sign or publish. Require a successful full run before the first
+production promotion.
+
+PR and merge-group checks require every requested subject from the rolling
+generation selected during planning. If rolling changes before or during
+testing, CI rejects the result because the new generation can change which
+packages need testing. Once publication finishes, rerun the full PR workflow
+or re-enqueue the PR if the merge group failed. Retrying only the test job
+keeps the stale generation pin.
 
 The main queue uses rebase, one concurrent build and one PR per group.
 Keep `Commits`, `Lint / Lint`, `RPM transaction` and `RPM freshness` required.
