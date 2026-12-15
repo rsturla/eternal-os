@@ -67,6 +67,8 @@ outputs:
     files:
       include: [/usr/lib*/lib*.so.*, /usr/share/licenses/jq-libs/**]
       license: [/usr/share/licenses/jq-libs/**]
+    dependencies:
+      run: [oniguruma]
     tests:
       - name: soname
         packages: [patchelf, grep]
