@@ -12,12 +12,14 @@ package:
   upstream: https://gitlab.com/OldManProgrammer/unix-tree
 
 sources:
-  - name: tree-2.3.2.tar.gz
-    kind: archive
-    digest: "sha512:88b1834a1a9eb0e0f4b86a03ab3f62cb879ea5fe60e773d3d6d073f9a4cb1152dc932635c20b76bf286f7027f287b8cf0704fb86645a4a86b01585d8e608c7bf"
+  # Upstream tag 2.3.2
+  - name: tree-2.3.2
+    kind: git
+    digest: sha512:ed17642e882d5017bb9347c7b8ccd4b7d0a6f539f98cdf5383290b4ebefcf5e2723ebab714319b94f9d92d42da7006735379187fffb274cbfd3faa848b32dbee
     locators:
-      - kind: https
-        url: https://gitlab.com/OldManProgrammer/unix-tree/-/archive/1a41b51bea1cec4109eb9f726370449b384b4576/unix-tree-1a41b51bea1cec4109eb9f726370449b384b4576.tar.gz
+      - kind: git
+        url: https://gitlab.com/OldManProgrammer/unix-tree.git
+        commit: 1a41b51bea1cec4109eb9f726370449b384b4576
     extract:
       format: tar.gz
       strip-components: 1
