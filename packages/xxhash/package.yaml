@@ -59,6 +59,14 @@ outputs:
             "$tool" input > checksums
             xxhsum --check checksums
           done
+      - name: modified-file
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'original' > input
+          xxh64sum input > checksums
+          xxhsum --check checksums
+          printf 'changed' > input
+          if xxhsum --check checksums; then exit 1; fi
 
   - name: xxhash-libs
     files:
