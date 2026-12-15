@@ -16,7 +16,7 @@ else:
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
     from eternal_build.domain.requests import Initialise
-    from eternal_build.services import refresh, transaction
+    from eternal_build.services import lock_refresh, refresh, transaction
 
 
 class QueueRefresh(unittest.TestCase):
@@ -34,7 +34,7 @@ class QueueRefresh(unittest.TestCase):
         for arch in self.old['arches']:
             self.write(self.root / 'readiness/wave-0/app' / arch, arch)
         self.git = self.enterContext(patch.object(refresh, 'git', side_effect=[b'tree', b'']))
-        self.enterContext(patch.object(refresh.repository, 'frozen_view', return_value=self.root))
+        self.frozen = self.enterContext(patch.object(refresh.repository, 'frozen_view', return_value=self.root))
         self.record = self.enterContext(patch.object(refresh.repository, 'checked_binaries', return_value={
             'view': {}, 'consumed': [], 'binaries': {'app.rpm': 'a' * 64}}))
         self.resolve = self.enterContext(patch.object(refresh.rpmx, 'resolve', side_effect=self.probe))
@@ -64,6 +64,28 @@ class QueueRefresh(unittest.TestCase):
         for arch in self.old['arches']:
             lock = refresh.readiness_lock(0, 'app', arch)
             self.assertEqual((self.args.state.parent / lock).read_bytes(), (self.root / lock).read_bytes())
+
+    def test_refresh_replays_pre_build_views_once_per_wave(self):
+        arches = ('x86_64', 'aarch64')
+        waves = {'gzip': 0, 'zlib': 0, 'app': 1}
+        self.old = checkpoint(completed=waves, wave=2, arches=arches)
+        self.now = checkpoint(pending=list(waves), arches=arches, commit='combined')
+        self.now.update(tree='new', published={'hashes': {'other': 'new'}})
+        app = self.old['builds']['app']
+        app['view'] = {p: self.old['interfaces'][p] for p in ('gzip', 'zlib')}
+        for name, wave in waves.items():
+            for arch in arches:
+                self.write(self.root / f'readiness/wave-{wave}' / name / arch, arch)
+        self.record.side_effect = lambda directory, name, arch: {
+            'view': self.old['builds'][name]['view'], 'consumed': [], 'binaries': {name + '.rpm': 'a' * 64}}
+        self.frozen.side_effect = lambda state, *a, **kw: self.root / ('-'.join(state['builds']) or 'baseline')
+        self.assertTrue(self.run_refresh())
+        self.assertEqual(self.frozen.call_count, 2)
+        self.assertEqual({(call.args[1].parent.name, call.args[2]): call.args[3]
+                          for call in self.resolve.call_args_list},
+                         {(name, arch): (self.root / ('gzip-zlib' if wave else 'baseline')).as_uri()
+                          for name, wave in waves.items() for arch in arches})
+        self.assertEqual(self.now['builds'], self.old['builds'])
 
     def test_dependency_change_discards_checkpoint_atomically(self):
         self.changed = 'new'
@@ -132,6 +154,119 @@ class QueueRefresh(unittest.TestCase):
         self.record.return_value['binaries'] = {}
         with self.assertRaisesRegex(ValueError, 'checkpoint evidence'):
             self.run_refresh()
+
+
+class DependencyRefresh(unittest.TestCase):
+    def setUp(self):
+        self.arch = 'x86_64'
+        self.old = checkpoint(completed={'app': 0}, wave=1)
+        self.old['catalog'].update(checkpoint(pending=['lib'])['catalog'])
+        self.old['builds']['app']['targets'][self.arch].update(consumed=['lib'], locked={'lib': ['lib']})
+        self.old['baseline'][self.arch] = [dict(name='lib', source='lib', url='old')]
+        self.now = copy.deepcopy(self.old)
+        self.now['baseline'][self.arch][0]['url'] = 'new'
+        self.old['surfaces'] = {'one': {'app': {'clauses': [], 'objects': {}}}}
+        self.now['surfaces'] = copy.deepcopy(self.old['surfaces'])
+        self.planned = self.lock('1')
+        self.resolved = self.lock('2')
+        self.library = '/usr/lib64/libexample.so.1'
+        self.rpms = {url: dict(name='lib', source='lib', arch=self.arch, sha512=version * 128,
+                               evr=['0', '1', version], payload=[[self.library, version, '755', '']],
+                               exports={self.library: 'abi'},
+                               provides=['lib'], contract=[['PROVIDE', 'lib', '8', '1']])
+                     for url, version in [('old', '1'), ('new', '2')]}
+        self.enterContext(patch.object(refresh.repository, 'baseline_rpm', side_effect=lambda e, d: e['url']))
+        self.inspect = self.enterContext(patch.object(refresh.repository, 'inspect_rpm', side_effect=self.rpms.get))
+
+    def lock(self, version):
+        checksum = 'sha512:' + version * 128
+        package = dict(name='lib', origin=dict(kind='repository', repository='eternal'),
+                       checksum=checksum, evr='1-' + version, srpm=f'lib-1-{version}.src.rpm', size=int(version))
+        root = dict(repositories=[], packages={self.arch: [package]}, closure_digest=version)
+        return dict(document='rpmx-build-inputs', version=1, target=self.arch, recipe='app',
+                    inputs=dict(root=root, sysroot=copy.deepcopy(root), tests={'suite': copy.deepcopy(root)}),
+                    payloads=[checksum])
+
+    def verify(self):
+        lock_refresh.verify_refresh(self.old, self.now, 'app', self.arch, self.planned, self.resolved,
+                                    lock_refresh.dependency_interfaces(self.old),
+                                    lock_refresh.dependency_interfaces(self.now))
+
+    def test_release_and_payload_change_preserve_original_worker_locks(self):
+        self.verify()
+        self.assertEqual(self.inspect.call_count, 2)
+        self.assertEqual(self.planned, self.lock('1'))
+        self.assertEqual(self.resolved, self.lock('2'))
+        with self.assertRaises(ValueError):
+            refresh.rpmx.verify_resolution(self.planned, self.resolved, self.arch)
+        self.old = copy.deepcopy(self.now)
+        self.rpms.pop('old')
+        self.verify()
+        self.rpms['new']['exports'][self.library] = 'changed'
+        with self.assertRaisesRegex(ValueError, 'interface changed'):
+            self.verify()
+
+    def test_compatible_library_version_bump_but_not_an_exact_consumer_pin(self):
+        for root in lock_refresh.roots(self.resolved).values():
+            root['packages'][self.arch][0].update(evr='2-1', srpm='lib-2-1.src.rpm')
+        self.rpms['new'].update(evr=['0', '2', '1'], contract=[['PROVIDE', 'lib', '8', '2']])
+        self.verify()
+        self.old['surfaces']['one']['app']['clauses'] = [['REQUIRE', 'lib', '8', '1-1']]
+        with self.assertRaisesRegex(ValueError, 'RPM contract'):
+            self.verify()
+
+    def test_go_source_change_requires_a_build_even_with_no_shared_library_change(self):
+        for url in self.rpms:
+            self.rpms[url]['payload'] = [['/usr/lib64/golang/src/runtime/proc.go', url, '644', '']]
+        with self.assertRaisesRegex(ValueError, 'incorporated input'):
+            self.verify()
+
+    def test_same_release_rebuild_still_checks_the_abi(self):
+        for root in lock_refresh.roots(self.resolved).values():
+            root['packages'][self.arch][0].update(evr='1-1', srpm='lib-1-1.src.rpm')
+        self.rpms['new']['evr'] = ['0', '1', '1']
+        self.verify()
+        self.rpms['new']['exports'][self.library] = 'changed'
+        with self.assertRaisesRegex(ValueError, 'interface changed'):
+            self.verify()
+
+    def test_headers_and_static_archives_are_build_inputs(self):
+        for path in ('/usr/include/lib.h', '/usr/lib64/libexample.a'):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'interface changed'):
+                self.rpms['new']['payload'] = [[self.library, '2', '755', ''], [path, 'new', '644', '']]
+                self.verify()
+
+    def test_provider_switch_or_unverified_bytes_cannot_reuse_a_build(self):
+        for root in lock_refresh.roots(self.resolved).values():
+            root['packages'][self.arch][0]['srpm'] = 'other-1-2.src.rpm'
+        with self.assertRaises(ValueError):
+            self.verify()
+        self.inspect.assert_not_called()
+        self.resolved = self.lock('2')
+        self.rpms['new']['sha512'] = 'f' * 128
+        with self.assertRaisesRegex(ValueError, 'does not identify'):
+            self.verify()
+
+    def test_unrelated_payload_or_role_change_is_stale(self):
+        self.resolved['payloads'].append('unrelated')
+        with self.assertRaises(ValueError):
+            self.verify()
+        self.resolved = self.lock('2')
+        del self.resolved['inputs']['tests']['suite']
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_explicit_policy_and_missing_evidence_require_fresh_builds(self):
+        self.now['policy']['lib'] = ['app']
+        with self.assertRaises(ValueError):
+            self.verify()
+        self.now['policy'].clear()
+        self.now['baseline'][self.arch] = []
+        with self.assertRaises(ValueError):
+            self.verify()
+        del self.old['builds']['app']['targets'][self.arch]['locked']
+        with self.assertRaises(ValueError):
+            self.verify()
 
 
 class QueueAdmission(unittest.TestCase):

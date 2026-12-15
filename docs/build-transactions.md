@@ -111,10 +111,21 @@ stage. An earlier revision of that recipe cannot supply the tool.
 When rolling advances between PR updates, CI checks a completed build from
 the previous head of the same PR against the new baseline. It compares
 the selection, recipe plans, policy, RPM evidence and resolved inputs on
-both architectures. A match keeps the RPMs and original locks for the next
-queue check. A changed or missing lock makes the PR planner start fresh
-for the selected recipes. Corrupt RPM evidence stops the run. Acceptance
-still runs on the resulting candidate.
+both architectures. Each build sees the new baseline and the candidates
+available before its wave. It cannot resolve against itself or a later build.
+
+A change to a dependency version, release or checksum alone does not require
+a new build. CI verifies the old and new RPMs and applies the repair rules
+above to the binary that the recipe used. For example, a compatible shared
+library update can keep a consumer. A lost symbol that the consumer uses,
+an unsatisfied version constraint or a changed static archive requires a
+new build. CI also checks Go source files and their package version because
+the Go compiler builds the standard library into executables. A change of
+provider, a missing RPM or missing lock evidence requires a fresh build.
+
+CI retains the original locks and records the verified interfaces by RPM
+checksum for later queue checks. Workers still require exact inputs.
+Acceptance still checks the resulting candidate.
 
 Use `./scripts/affected.sh --base origin/main` to preview the recipes selected
 by the Git diff. With no common ancestor it selects all recipes. To see why
@@ -287,8 +298,8 @@ changes use the original merge group checks and require manual recovery.
 | --- | --- |
 | Both branches changed the same recipe, even in different files | Stop and ask the author to rebase. A package's top-level README does not count. |
 | Only unrelated documentation changed | Reuse verified RPMs if the transaction still matches. |
-| Another package was published | Resolve the original builds again on each architecture. Reuse the set only if the locked inputs still match. |
-| An input lock, worker input, recipe plan or requested set changed, or the checkpoint expired | Run fresh PR CI outside the queue for a confirmed stale entry. |
+| Another package was published | Resolve the original builds again on each architecture. Reuse builds with matching locks or verified compatible dependency releases. |
+| A lock is incompatible, worker inputs or the recipe selection changed, or the checkpoint expired | Run fresh PR CI outside the queue for a confirmed stale entry. |
 | A new consumer repair or provider switch needs a build | Remove the confirmed stale entry and rebuild outside the queue. |
 | A candidate checksum or manifest disagrees with its checkpoint | Stop and investigate the inconsistent evidence. |
 

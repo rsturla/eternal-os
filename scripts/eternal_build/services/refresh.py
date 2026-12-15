@@ -15,6 +15,7 @@ from eternal_build.domain.requests import Initialise
 from eternal_build.planner.checkpoint import invalidate
 from eternal_build.planner.inputs import CHECKPOINT_INPUTS, entries, git, owner, tests_only
 from eternal_build.planner.readiness import resolve_targets
+from eternal_build.services.lock_refresh import dependency_interfaces, verify_refresh
 
 
 def covers(root: Path, commit: str, base: str) -> bool:
@@ -52,6 +53,24 @@ def compatible(old: Transaction, current: Transaction) -> bool:
                 and old['requirements'] == current['requirements']
                 and all(old['catalog'][name] == current['catalog'].get(name)
                         for name in old['builds']))
+
+
+def build_views(state: Transaction, args: Initialise, tool: str) -> dict[str, str]:
+    """Replay each distinct pre-build candidate set on top of the new baseline."""
+    snapshots: dict[tuple[str, ...], str] = {}
+    views = {}
+    for name, build in state['builds'].items():
+        providers = tuple(sorted(p for p, key in build['view'].items()
+                                 if p in state['builds'] and state['builds'][p]['wave'] < build['wave']
+                                 and state['interfaces'][p] == key))
+        if providers not in snapshots:
+            view = state.copy()
+            view['builds'] = {p: state['builds'][p] for p in providers}
+            view['interfaces'] = {p: state['interfaces'][p] for p in providers}
+            path = repository.frozen_view(view, args.state, args.artifacts, args.cache, tool=tool)
+            snapshots[providers] = path.resolve().as_uri()
+        views[name] = snapshots[providers]
+    return views
 
 
 def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) -> bool:
@@ -108,7 +127,8 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
                     if arch not in baseline:
                         baseline[arch] = repository.baseline_interface(trial, name, arch, Path(directory))
         tool = rpmx.executable()
-        snapshot = repository.frozen_view(trial, args.state, artifacts, args.cache, tool=tool).resolve().as_uri()
+        snapshots = build_views(trial, args, tool)
+        before, after = dependency_interfaces(old), dependency_interfaces(trial)
         with tempfile.TemporaryDirectory(prefix='eternal-refresh-') as scratch:
             def probe(name: str, arch: str):
                 wave = old['builds'][name]['wave']
@@ -117,13 +137,13 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
                     return {'reason': 'missing previous input lock'}
                 output = Path(scratch) / name / arch
                 failure = rpmx.resolve(tool, root / 'packages' / name / 'package.yaml',
-                                       arch, snapshot, args.cache, output, old['build_release'] + wave)
+                                       arch, snapshots[name], args.cache, output, old['build_release'] + wave)
                 if failure is not None:
                     return failure
                 planned = json.loads(lock.read_text())
                 resolved = json.loads((output / 'inputs' / lock.name).read_text())
                 try:
-                    rpmx.verify_resolution(planned, resolved, arch)
+                    verify_refresh(old, trial, name, arch, planned, resolved, before, after)
                 except ValueError as error:
                     return {'reason': str(error)}
                 return None
