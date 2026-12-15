@@ -33,24 +33,116 @@ package:
     product: gettext
 
 sources:
-  - name: gettext-1.0.tar.xz
-    kind: archive
-    digest: "sha512:fa657faf5685dae7121a9b0293d3308a3910a72b90943a7a493b88cf88e95f29c5758e1573320169fe9beac6f101ef76f4165a279a7f3294155d7a773e2fa09f"
+  # Upstream tag v1.0
+  - name: gettext-1.0
+    kind: git
+    digest: sha512:0a9901df8a9f2e2bc7bdce231bf3960374ba67781a25c6334e7f05bb4109d3af699cc94038dbc8d2fe2e4c9e6e4a22af0123895278ca80fc09454f619bfbd680
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/gettext/gettext-1.0.tar.xz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/gettext.git
+        commit: 53bcae93fbd26e0e816f0e8e6dd3524ebdc67618
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
+  # v0.23.2 from autopull.sh
+  - name: tree-sitter
+    kind: git
+    digest: sha512:126acb6716edad8763fd53562a6dd914d19961ae41b13e335b58a34949c850b19891d5064f5328e3f67fa669d0a9b2b58b22a9c926578ba94753500b99a7e40e
+    locators:
+      - kind: git
+        url: https://github.com/tree-sitter/tree-sitter.git
+        commit: d97db6d63507eb62c536bcb2c4ac7d70c8ec665e
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: tree-sitter
+  # v0.23.4 from autopull.sh
+  - name: tree-sitter-go
+    kind: git
+    digest: sha512:218899157c85e2e97638a763112867a1ff01d547339bc68c97d2ba1c42a0205c2127d9837d7acd7f665dae4f06ee48e9c157282065139d86717a0f695be3da0e
+    locators:
+      - kind: git
+        url: https://github.com/tree-sitter/tree-sitter-go.git
+        commit: 3c3775faa968158a8b4ac190a7fda867fd5fb748
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: tree-sitter-go
+  # v0.23.2 from autopull.sh
+  - name: tree-sitter-rust
+    kind: git
+    digest: sha512:4a0472d94ff2b033bdf60cfdb6d222b91ecb787fdd7a2558003d4b79859d59c27b547886793927a83e66a65a0e0cfefc254577ebdacdcacf1ecf07e7ed0b4b8a
+    locators:
+      - kind: git
+        url: https://github.com/tree-sitter/tree-sitter-rust.git
+        commit: cad8a206f2e4194676b9699f26f6560d07130d3f
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: tree-sitter-rust
+  # v0.23.2 from autopull.sh
+  - name: tree-sitter-typescript
+    kind: git
+    digest: sha512:55edcc2a5fdc652ad422f381598358e014dc13c56d9d691f60c88a1cd0ad32448790697e9120199770b0060cc28a01d118e111ecd17596fc1180e6c3aa38321b
+    locators:
+      - kind: git
+        url: https://github.com/tree-sitter/tree-sitter-typescript.git
+        commit: f975a621f4e7f532fe322e13c4f79495e0a7b2e7
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: tree-sitter-typescript
+  # v0.23.2 from autopull.sh
+  - name: tree-sitter-ocaml
+    kind: git
+    digest: sha512:5dc1cf2da4299243fe47c4394f5ced607175cd4fbc2b49874a62247b8327992684c7e01bab7853f0cc348cba51dcd5c4583813a82729a5e5188c8781275b8e76
+    locators:
+      - kind: git
+        url: https://github.com/tree-sitter/tree-sitter-ocaml.git
+        commit: 26bc61c206e7820f9f804b206f7765ffc55cd039
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: tree-sitter-ocaml
+  # v0.8.2 from autopull.sh
+  - name: tree-sitter-d
+    kind: git
+    digest: sha512:928dc0991f86460195663c3202ccc840e6b22de863ddf66d5cb3a543bdff9b98d1bf0525d7ca18f21c3ff50d340e88c5c51e26773643d9a90f7bc5b33d68e984
+    locators:
+      - kind: git
+        url: https://github.com/gdamore/tree-sitter-d.git
+        commit: 45e5f1e9d6de2c68591bc8e5ec662cf18e950b4a
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: tree-sitter-d
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, gcc-c++, make, bash, coreutils, perl, sed, grep, diffutils, findutils, tar, gzip]
+  packages: [gnulib, gcc, gcc-c++, make, bash, coreutils, perl, sed, grep, diffutils, findutils, tar, gzip, autoconf, automake, python3, libtool, texinfo, bison, flex, gperf, patch, xz]
   sysroot: [libunistring-devel, libxml2-devel, ncurses-devel]
   pipeline:
+    - runs: |
+        # Keep the man pages. Their extra HTML copies require groff.
+        sed -i '/^all-local: html-local$/d; /^install-data-local: install-html$/d' \
+          gettext-runtime/man/Makefile.am gettext-tools/man/Makefile.am
+        # Apply upstream's portability patches and stage the pinned parsers offline.
+        sed -n '/^TREE_SITTER_VERSION=/,/^EOF$/p' autopull.sh |
+          sed '/^  func_git_clone_shallow /d' > prepare-parsers.sh
+        sh -e prepare-parsers.sh
+        test -s gettext-tools/tree-sitter.cfg
+        # Generate English man pages without Perl's optional Locale::gettext.
+        sed -i '/Locale::gettext/d; s/\$gettext->get(\([^)]*\))/\1/g' \
+          gettext-runtime/man/help2man gettext-tools/man/help2man
+        # help2man only needs spit --help and --version, which make no HTTP requests.
+        sed -i '/^import requests$/d; /^def do_request(/a\    import requests' gettext-tools/src/spit.py.in
+        # Rebuilding example translations needs the full set of example compilers.
+        sed -i 's/^SUBDIRS = po$/SUBDIRS =/' gettext-tools/examples/Makefile.am
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: 7d75436a1bc196a4f3dc968169471f787e2d794c
+        tarball-version: ${package.version}
     - uses: autotools/configure
       with:
         args:
