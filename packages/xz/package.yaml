@@ -68,7 +68,7 @@ outputs:
       run:
         - xz-libs = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: file-roundtrip
         packages: [bash-binsh, coreutils]
         script: |
           printf 'hello\n' > /tmp/file
@@ -76,6 +76,46 @@ outputs:
           test -f /tmp/file.xz
           unxz /tmp/file.xz
           test "$(cat /tmp/file)" = hello
+      - name: known-stream
+        packages: [bash-binsh, coreutils, diffutils]
+        files: tests
+        script: |
+          xz -d -c "$TEST_FILES/vectors/known.xz" > known.output
+          cmp "$TEST_FILES/vectors/payload.bin" known.output
+      - name: binary-roundtrip
+        packages: [bash-binsh, coreutils, diffutils]
+        script: |
+          for i in {1..200}; do printf 'repeated payload %04d\000binary\377\n' "$i"; done > original
+          xz -c original > compressed
+          xz -t compressed
+          xz -d -c compressed > restored
+          cmp original restored
+      - name: empty-stream
+        packages: [bash-binsh, coreutils]
+        script: |
+          : > empty
+          xz -c empty > empty.compressed
+          xz -d -c empty.compressed > empty.restored
+          [[ ! -s empty.restored ]]
+      - name: invalid-stream
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'not a compressed stream' > corrupt
+          status=0
+          xz -d -c corrupt > invalid.out 2> invalid.log || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
+          test -s invalid.log
+      - name: truncated-stream
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          head -c 12 "$TEST_FILES/vectors/known.xz" > truncated
+          status=0
+          xz -d -c truncated > partial.out 2> truncated.log || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
+          test -s truncated.log
 
   - name: xz-libs
     summary: XZ runtime library
@@ -92,13 +132,16 @@ outputs:
         - /usr/share/licenses/xz-libs/COPYING.GPLv2
         - /usr/share/licenses/xz-libs/COPYING.LGPLv2.1
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["liblzma.so.[0-9]*"]
+      - name: runtime-roundtrip
+        packages: [python3.14]
+        files: tests
         script: |
-          for lib in /usr/lib64/liblzma.so.* /usr/lib/liblzma.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3.14 -I "$TEST_FILES/runtime.py"
 
   - name: xz-devel
     summary: XZ development files
@@ -117,6 +160,13 @@ outputs:
     dependencies:
       run:
         - xz-libs = ${package.version}-${package.release}
+    tests:
+      - name: devel-api
+        packages: [gcc, glibc-devel]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/compression-api.c" -llzma -o probe
+          ./probe
 
   - name: xz-doc
     summary: XZ documentation
