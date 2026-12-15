@@ -89,17 +89,51 @@ outputs:
     - openssl3
     - openssl < 4
   tests:
-  - name: cli
-    packages:
-    - grep
+  - name: version
+    packages: [bash-binsh, grep]
     script: |
-      openssl version | grep -F 'OpenSSL 4.1.0'
-      printf abc | openssl dgst -sha256 > /tmp/digest
-      grep -q ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad /tmp/digest
-      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
-        -noenc -subj /CN=eternal-test -days 1 \
-        -keyout /tmp/key.pem -out /tmp/cert.pem
-      openssl verify -CAfile /tmp/cert.pem /tmp/cert.pem
+      openssl version | grep -F 'OpenSSL ${package.version}'
+  - name: digest
+    packages: [bash-binsh, grep]
+    script: |
+      printf abc | openssl dgst -sha256 > digest
+      grep -q ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad digest
+  - name: verify-signature
+    packages: [bash-binsh]
+    script: |
+      printf 'signed payload\n' > payload
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+      openssl pkey -in key.pem -pubout -out public.pem
+      openssl dgst -sha256 -sign key.pem -out signature payload
+      openssl dgst -sha256 -verify public.pem -signature signature payload
+  - name: reject-tampered-payload
+    packages: [bash-binsh]
+    script: |
+      printf 'signed payload\n' > payload
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem
+      openssl pkey -in key.pem -pubout -out public.pem
+      openssl dgst -sha256 -sign key.pem -out signature payload
+      openssl dgst -sha256 -verify public.pem -signature signature payload
+      printf 'tampered payload\n' > payload
+      status=0
+      openssl dgst -sha256 -verify public.pem -signature signature payload || status=$?
+      test "$status" -eq 1
+  - name: verify-certificate
+    packages: [bash-binsh]
+    script: |
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc \
+        -subj /CN=eternal-test -addext subjectAltName=DNS:eternal-test -days 1 -keyout key.pem -out certificate.pem
+      openssl verify -CAfile certificate.pem -verify_hostname eternal-test certificate.pem
+  - name: reject-wrong-host
+    packages: [bash-binsh]
+    script: |
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc \
+        -subj /CN=eternal-test -addext subjectAltName=DNS:eternal-test -days 1 -keyout key.pem -out certificate.pem
+      openssl verify -CAfile certificate.pem -verify_hostname eternal-test certificate.pem
+      status=0
+      openssl verify -CAfile certificate.pem -verify_hostname wrong.example certificate.pem > output 2>&1 || status=$?
+      test "$status" -eq 2
+      test -s output
 - name: openssl4-libs
   files:
     license:
@@ -144,6 +178,9 @@ outputs:
           assert ctx
           ssl.SSL_CTX_free(ctx)
       PY
+  - name: trust-bundle
+    packages: [bash-binsh]
+    script: |
       test -s /etc/ssl4/cert.pem
 - name: openssl4-devel
   files:
@@ -161,39 +198,109 @@ outputs:
     - openssl3-devel
     - openssl-devel < 4
   tests:
-  - name: compile-and-run
-    packages:
-    - gcc
-    - glibc-devel
-    - pkgconf
+  - name: sha256-vector
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
     script: |
-      cat > /tmp/test.c <<'EOF_C'
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <string.h>
       #include <openssl/ssl.h>
       #include <openssl/evp.h>
+      int main(void) {
+        const unsigned char expected[] = {
+            0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40,
+            0xde, 0x5d, 0xae, 0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17,
+            0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad};
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int size = 0;
+        assert(EVP_Digest("abc", 3, digest, &size, EVP_sha256(), NULL) == 1);
+        assert(size == 32 && !memcmp(digest, expected, 32));
+        return 0;
+      }
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs openssl) -o probe
+      ./probe
+  - name: authenticated-encryption
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <assert.h>
       #include <string.h>
+      #include <openssl/ssl.h>
+      #include <openssl/evp.h>
+      int main(void) {
+        EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+        assert(ctx);
+        unsigned char key[32] = {0}, iv[12] = {0}, encrypted[32], plain[32], tag[16];
+        int length, total;
+        assert(EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, key, iv) == 1);
+        assert(EVP_EncryptUpdate(ctx, encrypted, &length,
+                                (const unsigned char *)"payload", 7) == 1);
+        total = length;
+        assert(EVP_EncryptFinal_ex(ctx, encrypted + total, &length) == 1);
+        total += length;
+        assert(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag) == 1);
+        assert(EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, key, iv) == 1);
+        assert(EVP_DecryptUpdate(ctx, plain, &length, encrypted, total) == 1);
+        assert(length == 7 && !memcmp(plain, "payload", 7));
+        assert(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16, tag) == 1);
+        assert(EVP_DecryptFinal_ex(ctx, plain + length, &total) == 1);
+        tag[0] ^= 1;
+        assert(EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, key, iv) == 1);
+        assert(EVP_DecryptUpdate(ctx, plain, &length, encrypted, 7) == 1);
+        assert(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16, tag) == 1);
+        assert(EVP_DecryptFinal_ex(ctx, plain + length, &total) == 0);
+        EVP_CIPHER_CTX_free(ctx);
+        return 0;
+      }
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs openssl) -o probe
+      ./probe
+  - name: tls-context
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <string.h>
+      #include <openssl/ssl.h>
+      #include <openssl/evp.h>
+      int main(void) {
+        SSL_CTX *tls = SSL_CTX_new(TLS_method());
+        assert(tls);
+        assert(SSL_CTX_set_min_proto_version(tls, TLS1_2_VERSION) == 1);
+        SSL_CTX_free(tls);
+        return 0;
+      }
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs openssl) -o probe
+      ./probe
+  - name: compression-disabled
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <openssl/ssl.h>
       #ifndef OPENSSL_NO_COMP
       #error OpenSSL compression APIs must be disabled
       #endif
+      int main(void) { return 0; }
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs openssl) -o probe
+      ./probe
+  - name: major-version
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <string.h>
+      #include <openssl/ssl.h>
+      #include <openssl/evp.h>
       int main(void) {
-        static const unsigned char expected[] = {
-          0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,
-          0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
-          0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,
-          0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad
-        };
-        unsigned char digest[EVP_MAX_MD_SIZE];
-        unsigned int size = 0;
-        if (OPENSSL_VERSION_MAJOR != 4 || OPENSSL_version_major() != 4) return 1;
-        if (!EVP_Digest("abc", 3, digest, &size, EVP_sha256(), NULL)) return 1;
-        if (size != sizeof(expected) || memcmp(digest, expected, size)) return 1;
-        SSL_CTX *ctx = SSL_CTX_new(TLS_method());
-        if (!ctx) return 1;
-        SSL_CTX_free(ctx);
+        assert(OPENSSL_VERSION_MAJOR == 4 && OPENSSL_version_major() == 4);
         return 0;
       }
-      EOF_C
-      gcc /tmp/test.c $(pkg-config --cflags --libs openssl) -o /tmp/test
-      /tmp/test
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs openssl) -o probe
+      ./probe
 tests:
 - name: hardening
   pipeline:
