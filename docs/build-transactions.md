@@ -488,6 +488,38 @@ The audit compares these inputs independently of runner paths and timings.
 Release checks the case results and installed subjects again. Older bundles without a plan need a
 fresh run. These receipts alone do not authorize reuse across generations.
 
+### Compare full acceptance runs in staging
+
+Run the audit against two accepted candidates and their expected Git trees.
+
+```sh
+scripts/eternal-build candidate compare-tests \
+  --before "$previous" --before-tree "$previous_tree" \
+  --after "$current" --after-tree "$current_tree"
+```
+
+The planner compares native results per package and architecture. It reports
+changes to binaries, sources, test definitions, profiles, execution policy
+and the actual installed providers. A changed repository timestamp alone
+does not change the comparison. Both inputs must pass candidate verification.
+This audit runs **after** full acceptance and cannot skip a release test.
+
+To try an installed-test edit, start with the candidate's checkout and
+change only a recipe's top-level tests or an output's tests. Keep the sealed
+repository from that run, including the directory for the native architecture.
+
+```sh
+scripts/eternal-build candidate retest --candidate "$previous" \
+  --tree "$previous_tree" --package "$package" \
+  --repository "$sealed" --output "$fresh_directory"
+```
+
+The command runs the edited tests against the original binaries and records
+`retest.json` separately. It leaves the candidate and source RPM intact.
+Source tests, build steps, shared YAML aliases, changed context files and
+execution policy changes require the normal pipeline. A failed retest
+leaves diagnostics without a successful receipt.
+
 ### Rehearse a private generation switch
 
 The [staging channel](../scripts/eternal_build/services/staging_channel.py)

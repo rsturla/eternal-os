@@ -38,6 +38,7 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
         'schema': 2, 'package': 'probe', 'recipe_hash': 'recipe', 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
         'sources': [{'file': srpm.name, 'sha256': ARTIFACTS.digest(srpm)}],
         'targets': dict.fromkeys(ARCHES, {'consumed': ['tool']}), 'test_profile': ARTIFACTS.digest(profile),
+        'acceptance_policy': ARTIFACTS.acceptance_policy(),
         'acceptance_plans': dict.fromkeys(ARCHES, acceptance.selection(ACCEPTANCE_PLAN)),
     })
     identity = (subprocess.check_output(['rpm', '-qp', '--qf', '%{NAME}\n%{EPOCHNUM}\n%{VERSION}\n%{RELEASE}', str(binary)], text=True).splitlines()

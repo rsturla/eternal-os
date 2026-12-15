@@ -12,7 +12,7 @@ from eternal_build.domain.requests import Advance, Collect, Execute, Export, Ini
 from eternal_build.planner import graph, retirements
 from eternal_build.planner.report import report
 from eternal_build.planner.handoff import handoff
-from eternal_build.services import base_image, execution, publication, transaction
+from eternal_build.services import acceptance_audit, base_image, execution, publication, transaction
 from eternal_build.worker_cli import worker_commands
 
 
@@ -69,6 +69,18 @@ def transaction_commands(operations):
 
 def publication_commands(parser):
     commands = parser.add_subparsers(dest='operation', required=True)
+    retest = commands.add_parser('retest', help='stage an installed-test edit against unchanged native RPMs')
+    retest.add_argument('--candidate', type=Path, required=True)
+    retest.add_argument('--tree', required=True)
+    retest.add_argument('--repository', type=Path, required=True)
+    retest.add_argument('--package', required=True)
+    retest.add_argument('--output', type=Path, required=True)
+    retest.set_defaults(function=acceptance_audit.retest)
+    audit = commands.add_parser('compare-tests', help='compare installed test inputs after full acceptance')
+    for side in ('before', 'after'):
+        audit.add_argument('--' + side, type=Path, required=True)
+        audit.add_argument('--' + side + '-tree', required=True)
+    audit.set_defaults(function=acceptance_audit.report)
     base = commands.add_parser('check-base', help='verify a signed native eternal-base install offline')
     base.add_argument('--repository', type=Path, required=True)
     base.add_argument('--public-key', type=Path, required=True)

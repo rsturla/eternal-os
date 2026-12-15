@@ -249,6 +249,41 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
                 '--output', work / 'candidate', '--cache', self.cache, '--rpmx', self.rpmx)
         self.assertEqual(json.loads(state.read_text())['builds'], before['builds'])
         self.verify_candidate_recovery(project, work)
+        audit = json.loads(subprocess.check_output([
+            'scripts/eternal-build', 'candidate', 'compare-tests',
+            '--before', previous / 'candidate', '--before-tree', before['tree'],
+            '--after', work / 'candidate', '--after-tree', planned['tree'],
+        ], cwd=project))
+        self.assertEqual({item['package'] for item in audit['decisions']}, set(before['builds']))
+        for item in audit['decisions']:
+            self.assertIn(item['action'], ('equivalent', 'not-required'), item)
+
+    def replay_test_edit(self, project, work):
+        recipe = project / 'packages/abi-app/package.yaml'
+        original = recipe.read_bytes()
+        state = json.loads((work / 'transaction/state.json').read_text())
+        candidate = work / 'candidate'
+        index = (candidate / 'candidate.json').read_bytes()
+        retest = ['scripts/eternal-build', 'candidate', 'retest', '--candidate', candidate,
+                  '--tree', state['tree'], '--package', 'abi-app', '--repository', work / 'rolling']
+        try:
+            data = yaml.safe_load(original)
+            case = data['outputs'][0]['tests'][0]
+            case['script'] += '\ntest -x /usr/bin/abi-app'
+            recipe.write_text(yaml.safe_dump(data, sort_keys=False))
+            command(project, *retest, '--output', work / 'retest')
+            receipt = json.loads((work / 'retest/retest.json').read_text())
+            previous = json.loads((candidate / 'packages/abi-app' / self.arch / 'source-manifest.json').read_text())
+            for field in ('binaries', 'source_manifest'):
+                self.assertEqual(receipt[field], previous[field])
+            self.assertNotEqual(receipt['plan']['sha256'], previous['acceptance_evidence']['plan'])
+            case['script'] = 'exit 1'
+            recipe.write_text(yaml.safe_dump(data, sort_keys=False))
+            command(project, *retest, '--output', work / 'failed-retest', success=False)
+            self.assertFalse((work / 'failed-retest/retest.json').exists())
+            self.assertEqual(index, (candidate / 'candidate.json').read_bytes())
+        finally:
+            recipe.write_bytes(original)
 
     def test_clean_abi_transition(self):
         project = self.project('abi', chain=False)
@@ -284,6 +319,7 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
             result['elapsed_s'] = round(time.monotonic() - start, 3)
             if scenario == 'cascade':
                 result['restored_bytes'] = self.replay_app_acceptance(project, work)
+                self.replay_test_edit(project, work)
             results[scenario] = result
             print(scenario, result, flush=True)
 
