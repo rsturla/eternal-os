@@ -23,7 +23,6 @@ class ReleaseGate(unittest.TestCase):
                 inventory[name] = 'sha256:' + hashlib.sha256(f'{name}-{version}'.encode()).hexdigest()
             results[case] = dict(waves=waves, build_count=len(waves), inventory=inventory,
                                  clean_install='passed')
-        results['cascade']['restored_bytes'] = 1024
         self.x86 = dict(event='complete', base='g0', arch='x86_64', attempt=1,
                         results=results, expected=EXPECTED)
         self.arm = dict(self.x86, arch='aarch64')
@@ -61,9 +60,6 @@ class ReleaseGate(unittest.TestCase):
 
         for result, reason in [
             (dict(self.arm, event='blocked', reason='abi-b needs fixture_legacy'), 'abi-b needs'),
-            (altered(restored_bytes=None), 'incomplete acceptance restore'),
-            (altered(restored_bytes=True), 'incomplete acceptance restore'),
-            (altered(restored_bytes=0), 'incomplete acceptance restore'),
             (altered(clean_install='failed'), 'incomplete'),
             (altered(waves={'abi-a': 0}), 'unexpected builds'),
             (altered(inventory={**cascade['inventory'], 'abi-app': None}), 'invalid RPM checksum'),

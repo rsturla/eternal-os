@@ -7,16 +7,8 @@
   "vars": {
     "REPOSITORY": "rsturla/eternal-os",
     "OWNER_ID": "112133344",
-    "SHADOW_CHECKS": true,
     "REPOSITORY_ID": "1449535699"
   },
-  "workflows": [
-    {
-      "binding": "STAGING_TRANSACTIONS",
-      "name": "eternal-build-staging-transactions",
-      "class_name": "StagingTransaction"
-    }
-  ],
   "durable_objects": {
     "bindings": [{ "name": "DELIVERIES", "class_name": "Deliveries" }]
   },

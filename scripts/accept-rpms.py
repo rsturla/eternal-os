@@ -9,7 +9,24 @@ from pathlib import Path
 import subprocess
 import sys
 
-from eternal_build.evidence.acceptance import check_report, selection
+
+def test_identity(cell, test):
+    return cell, test.get('output') or '', test['name']
+
+
+def check_report(report, expected, arch):
+    if (not isinstance(report, dict) or report.get('document') != 'rpmx-run-report'
+            or type(report.get('version')) is not int or report['version'] != 1
+            or report.get('operation') != 'accept' or report.get('outcome') != 'passed'
+            or report.get('acceptance') != 'completed'):
+        raise ValueError('incomplete acceptance report')
+    actual = []
+    for test in report['tests']:
+        if test['status'] != 'passed' or test['target_arch'] != arch or test['execution_arch'] != arch:
+            raise ValueError(f"{test['name']} did not pass natively on {arch}")
+        actual.append(test_identity(test['cell_id'], test))
+    if sorted(actual) != sorted(expected):
+        raise ValueError(f'expected {expected}, received {actual}')
 
 
 def main():
@@ -40,8 +57,9 @@ def main():
     planned = subprocess.check_output(plan_command, text=True)
     (args.output / "plan.json").write_text(planned)
     plan = json.loads(planned)["plan"]
-    expected = selection(plan, args.include_optional_tests)
-    if not expected['cases']:
+    expected = [test_identity(cell['id'], test) for cell in plan['cells'] for test in cell['tests']
+                if args.include_optional_tests or not test.get('optional')]
+    if not expected:
         print(f"acceptance not requested: {args.recipe} has no selected package tests", file=sys.stderr)
         return
     command = [rpmx, "test", str(args.recipe), "--install-dir", str(args.install_dir),

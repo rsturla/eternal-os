@@ -18,8 +18,6 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 
 from eternal_build.adapters import rpmx as recipe_inputs
-from eternal_build.services import native_inputs
-from eternal_build.evidence import acceptance
 from eternal_build.adapters.events import operation, identity
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters.repository import frozen_view
@@ -29,17 +27,6 @@ from eternal_build.domain.requests import Accept, Acceptance, Prepare, Rebuild, 
 def digest(path, algorithm='sha256'):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, algorithm).hexdigest()
-
-
-def acceptance_policy() -> str:
-    """Invalidate comparisons on changes to installed-test execution and verification."""
-    scripts = Path(__file__).resolve().parents[2]
-    files = ['accept-rpms.py', 'eternal_build/services/artifacts.py',
-             'eternal_build/evidence/acceptance.py', 'eternal_build/evidence/test_roots.py',
-             'eternal_build/worker_cli.py']
-    policy = {name: digest(scripts / name) for name in files}
-    policy['rpmx'] = (scripts.parent / '.rpmx-revision').read_text().strip()
-    return hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()
 
 
 def run(*args):
@@ -222,18 +209,18 @@ def prepare_source(args: Prepare, transaction) -> None:
     if transaction and set(targets) != set(transaction['arches']):
         raise ValueError(f"prepared targets {sorted(targets)} differ from transaction "
                          f"architectures {sorted(transaction['arches'])}")
-    plans = {}
+    has_tests = {}
     for arch in targets:
         plan_command = [args.rpmx, 'plan', str(recipe), '--arch', arch, '--json']
         if build_release:
             plan_command += ['--build-release', build_release]
         plan = json.loads(subprocess.check_output(plan_command, text=True))['plan']
-        plans[arch] = acceptance.selection(plan)
+        has_tests[arch] = any(not test.get('optional') for cell in plan['cells'] for test in cell['tests'])
     write_json(bundle / 'manifest.json', {
         'schema': 2, 'package': args.package, 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
-        'sources': sources, 'targets': targets, 'acceptance_plans': plans, 'recipe_hash': recipe_hash,
+        'sources': sources, 'targets': targets, 'has_tests': has_tests, 'recipe_hash': recipe_hash,
         'dist_tag': profile.get('dist-tag'), 'build_release': build_release,
-        'test_profile': digest(bundle / 'test-profile.yaml'), 'acceptance_policy': acceptance_policy(),
+        'test_profile': digest(bundle / 'test-profile.yaml'),
         'view': transaction['interfaces'] if transaction else {},
         'repository_id': digest(args.transaction) if transaction else None,
         'repository_path': str(repository_path) if transaction else None,
@@ -288,21 +275,17 @@ def rebuild(args: Rebuild) -> None:
     if data.get('repository_id'):
         if not args.transaction or digest(args.transaction) != data['repository_id']:
             raise ValueError('binary build needs the original transaction state')
-    # The verified archive or batch cache contains the locked CAS closure.
+    # The verified input archive contains the complete locked CAS closure.
     # Rebuilding does not resolve repositories or need the source worker's
     # filesystem. A fresh worker may use a different cache location.
     target = data['targets'][args.arch]
     if target['file'] != f'{args.arch}.tar.gz':
         raise ValueError('invalid target input filename')
+    archive = args.inputs / target['file']
+    verify_file(archive, target['sha256'])
     record = args.bundle / 'inputs' / f'{args.arch}.json'
-    if args.inputs is None:
-        for key in native_inputs.locked(record, target['inputs']):
-            native_inputs.verify(args.cache, key)
-    else:
-        archive = args.inputs / target['file']
-        verify_file(archive, target['sha256'])
-        verify_file(record, target['inputs'])
-        import_inputs(archive, args.cache)
+    verify_file(record, target['inputs'])
+    import_inputs(archive, args.cache)
     output = args.output / data['package'] / args.arch
     if output.exists():
         raise ValueError(f'output already exists: {output}')
@@ -330,28 +313,10 @@ def rebuild(args: Rebuild) -> None:
     })
 
 
-def installed_tests(args: Accept, data: dict, evidence: Path) -> None:
+def accept(args: Accept) -> None:
     import yaml
 
-    profile = yaml.safe_load((args.bundle / 'test-profile.yaml').read_text())
-    for repository in profile['repositories']:
-        if repository['id'] == 'eternal':
-            repository['baseurl'] = args.repository.resolve().as_uri() + '/$basearch'
-    selected = args.output / 'test-profile.yaml'
-    selected.write_text(yaml.safe_dump(profile, sort_keys=False))
-    command = [ROOT / 'scripts/accept-rpms.py', ROOT / 'packages' / data['package'] / 'package.yaml',
-               '--install-dir', args.repository / args.arch, '--output', evidence,
-               '--arch', args.arch, '--test-profile', selected]
-    if data['build_release']:
-        command += ['--build-release', data['build_release']]
-    subprocess.run(command, check=True, cwd=ROOT,
-                   env=dict(os.environ, RPMX=args.rpmx) if args.rpmx else None)
-
-
-def accept(args: Accept) -> None:
     data = load_bundle(args.bundle)
-    if data.get('acceptance_policy') != acceptance_policy():
-        raise ValueError('acceptance execution policy differs from prepared inputs')
     source = args.binaries / data['package'] / args.arch
     record = json.loads((source / 'source-manifest.json').read_text())
     if record['source_manifest'] != digest(args.bundle / 'manifest.json'):
@@ -365,12 +330,22 @@ def accept(args: Accept) -> None:
         # The subject's bytes in the full candidate pool must be the bytes
         # being accepted, even if a sibling declares the same output name.
         verify_file(args.repository / args.arch / name, expected)
-    installed_tests(args, data, output / 'acceptance')
+    profile = yaml.safe_load((args.bundle / 'test-profile.yaml').read_text())
+    for repository in profile['repositories']:
+        if repository['id'] == 'eternal':
+            repository['baseurl'] = args.repository.resolve().as_uri() + '/$basearch'
+    selected = args.output / 'test-profile.yaml'
+    selected.write_text(yaml.safe_dump(profile, sort_keys=False))
+    command = [ROOT / 'scripts/accept-rpms.py', ROOT / 'packages' / data['package'] / 'package.yaml',
+               '--install-dir', args.repository / args.arch, '--output', output / 'acceptance',
+               '--arch', args.arch, '--test-profile', selected]
+    if data['build_release']:
+        command += ['--build-release', data['build_release']]
+    subprocess.run(command, check=True, cwd=ROOT,
+                   env=dict(os.environ, RPMX=args.rpmx) if args.rpmx else None)
     for name, expected in record['binaries'].items():
         verify_file(output / name, expected)
-    expected_plan = data['acceptance_plans'][args.arch]
-    record['acceptance_evidence'] = acceptance.receipt(output / 'acceptance', expected_plan, args.arch)
-    record['acceptance'] = 'passed' if expected_plan['cases'] else 'not-required'
+    record['acceptance'] = 'passed' if data['has_tests'][args.arch] else 'not-required'
     record['acceptance_repository'] = digest(args.repository / args.arch / 'repodata/repomd.xml')
     write_json(output / 'source-manifest.json', record)
 
@@ -402,14 +377,15 @@ def verify(args: Verify) -> None:
             data['package'], arch, digest(args.bundle / 'manifest.json')
         ):
             raise ValueError(f'build source differs for {arch}')
+        expected_acceptance = 'passed' if data['has_tests'][arch] else 'not-required'
+        if record['acceptance'] != expected_acceptance:
+            raise ValueError(f'package acceptance did not pass for {arch}')
         if not record['binaries'] or set(record['binaries']) != {rpm.name for rpm in directory.glob('*.rpm')}:
             raise ValueError(f'incomplete binary artifact for {arch}')
         for name, expected in record['binaries'].items():
             if Path(name).name != name:
                 raise ValueError('invalid binary filename')
             verify_file(directory / name, expected)
-        acceptance.verify(record, data['acceptance_plans'][arch], arch,
-                          [directory / name for name in record['binaries']])
     sources = args.output / data['package'] / 'src'
     sources.mkdir(exist_ok=True)
     for source in data['sources']:

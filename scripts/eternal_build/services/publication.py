@@ -11,9 +11,8 @@ import urllib.parse
 
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters import filtering, repodata, repository as repo
-from eternal_build.evidence import acceptance, generation
+from eternal_build.evidence import generation
 from eternal_build.planner import graph
-from eternal_build.domain.model import replaced_sources
 from eternal_build.domain.requests import Collect, Export, Release, Verify
 from eternal_build.services import artifacts
 
@@ -43,15 +42,11 @@ def stage(args: Export) -> None:
         raise ValueError('transaction has not reached acceptance')
     for package, build in state['builds'].items():
         bundle = args.artifacts / f'source-w{build["wave"]}-{package}'
-        plans = artifacts.load_bundle(bundle)['acceptance_plans']
         for arch in state.get('arches', ('x86_64', 'aarch64')):
             source = args.artifacts / f'accepted-{package}-{arch}' / package / arch
             record = json.loads((source / 'source-manifest.json').read_text())
             if record.get('acceptance_repository') != state['repositories'][arch]:
                 raise ValueError('acceptance used another repository generation')
-            evidence = acceptance.receipt(source / 'acceptance', plans[arch], arch)
-            if record.get('acceptance_evidence') != evidence:
-                raise ValueError('acceptance evidence differs from the worker report')
             destination = args.output / package / arch
             destination.mkdir(parents=True)
             for name in [*record['binaries'], 'source-manifest.json']:
@@ -205,7 +200,8 @@ def prepare_release(args: Release) -> None:
         raise ValueError('release requires every production architecture')
     if args.output.exists():
         raise ValueError('release destination must be a new directory')
-    replaced = replaced_sources(state)
+    replaced = {rpm['source'] for build in state['builds'].values()
+                for target in build['targets'].values() for rpm in target['rpms']}
     base = args.base_url.rstrip('/') + '/rolling'
     incremental = args.incremental
     prior = {}

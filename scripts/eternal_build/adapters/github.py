@@ -16,6 +16,8 @@ import stat
 import subprocess
 import tempfile
 import urllib.error
+import urllib.parse
+import urllib.request
 import zipfile
 
 from eternal_build.adapters.storage import load_state, read_json, write
@@ -379,19 +381,6 @@ def sources(args):
         download(run, name, args.artifacts / name, indexes=indexes)
 
 
-def acceptance(args):
-    """The runner receives one sealed architecture and just its assigned SRPMs."""
-    from eternal_build.services.acceptance_inputs import restore_native
-
-    state, context = read(args.directory / 'transaction')
-    indexes: dict[int, list[dict]] = {}
-
-    def source(wave: int, name: str, destination: Path) -> None:
-        download(context['runs'][str(wave)], name, destination, indexes)
-
-    restore_native(args.directory, state, args.arch, args.packages, source)
-
-
 def record(args):
     state, context = read(args.transaction)
     # advance has succeeded; its preceding generation was built in this run.
@@ -419,6 +408,21 @@ def status(sha, result, description, url=None):
                           'target_url': url or f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'})
 
 
+def staging_dispatch(root, phase, wave):
+    audience = urllib.parse.quote(f'urn:eternal:wave:{root}:{phase}:{wave}', safe='')
+    identity = urllib.request.Request(
+        os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'] + '&audience=' + audience,
+        headers={'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
+    with urllib.request.urlopen(identity, timeout=10) as response:
+        token = json.load(response)['value']
+    request = urllib.request.Request(
+        'https://eternal-build-staging.robertsturla.workers.dev/next',
+        data=json.dumps({'root': str(root), 'phase': phase, 'wave': wave}).encode(),
+        headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
 def dispatch(args):
     state, context = read(args.transaction)
     if not state['pending'] and not state['builds']:
@@ -431,11 +435,15 @@ def dispatch(args):
     remote = subprocess.check_output(['git', 'ls-remote', 'origin', context['source_ref']], text=True).split()
     if len(remote) != 2 or remote[0] != state['commit']:
         raise ValueError('source ref moved; start a transaction for the new commit')
-    response = api('actions/workflows/ci.yml/dispatches', {
-        'ref': context['source_ref'],
-        'inputs': {'phase': 'build' if state['pending'] else 'accept',
-                   'snapshot_run': os.environ['GITHUB_RUN_ID'], 'wave': str(state['wave']),
-                   'source_sha': state['commit'], 'pr_number': str(context.get('pr_number') or '')}})
+    phase = 'build' if state['pending'] else 'accept'
+    if (os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+            and os.environ.get('GITHUB_REF') == 'refs/heads/build-infrastructure'):
+        response = staging_dispatch(context['root_run'], phase, state['wave'])
+    else:
+        response = api('actions/workflows/ci.yml/dispatches', {
+            'ref': context['source_ref'],
+            'inputs': {'phase': phase, 'snapshot_run': os.environ['GITHUB_RUN_ID'], 'wave': str(state['wave']),
+                       'source_sha': state['commit'], 'pr_number': str(context.get('pr_number') or '')}})
     if not response or not response.get('workflow_run_id'):
         raise ValueError('GitHub did not return the dispatched workflow run')
     status(state['commit'], 'pending', f'RPM {"build" if state["pending"] else "acceptance"} wave {state["wave"]}',

@@ -9,23 +9,13 @@ import subprocess
 from eternal_build.adapters import github
 from eternal_build.adapters.events import operation
 from eternal_build.domain.requests import Advance, Collect, Execute, Export, Initialise, Release, Report, Resume
-from eternal_build.planner import graph, retirements
+from eternal_build.planner import graph
 from eternal_build.planner.report import report
-from eternal_build.planner.handoff import handoff
-from eternal_build.services import acceptance_audit, base_image, execution, publication, transaction
+from eternal_build.services import execution, publication, transaction
 from eternal_build.worker_cli import worker_commands
 
 
 def transaction_commands(operations):
-    retirement = operations.add_parser('retirement-plan', help='preview withdrawals without modifying the repository')
-    retirement.add_argument('--state', type=Path, required=True)
-    retirement.add_argument('--intent', type=Path)
-    retirement.add_argument('--root', action='append', help='image package to trace (default: eternal-base)')
-    retirement.set_defaults(function=retirements.report)
-    export = operations.add_parser('handoff', help='export a frozen wave for the staging coordinator')
-    export.add_argument('--state', type=Path, required=True)
-    export.add_argument('--revision', required=True, help='trusted transaction revision digest')
-    export.set_defaults(function=handoff)
     for name in ('plan', 'dry-run', 'explain'):
         command = operations.add_parser(name, help='inspect a saved decision without dispatching builds')
         command.add_argument('--state', type=Path, required=True)
@@ -69,24 +59,6 @@ def transaction_commands(operations):
 
 def publication_commands(parser):
     commands = parser.add_subparsers(dest='operation', required=True)
-    retest = commands.add_parser('retest', help='stage an installed-test edit against unchanged native RPMs')
-    retest.add_argument('--candidate', type=Path, required=True)
-    retest.add_argument('--tree', required=True)
-    retest.add_argument('--repository', type=Path, required=True)
-    retest.add_argument('--package', required=True)
-    retest.add_argument('--output', type=Path, required=True)
-    retest.set_defaults(function=acceptance_audit.retest)
-    audit = commands.add_parser('compare-tests', help='compare installed test inputs after full acceptance')
-    for side in ('before', 'after'):
-        audit.add_argument('--' + side, type=Path, required=True)
-        audit.add_argument('--' + side + '-tree', required=True)
-    audit.set_defaults(function=acceptance_audit.report)
-    base = commands.add_parser('check-base', help='verify a signed native eternal-base install offline')
-    base.add_argument('--repository', type=Path, required=True)
-    base.add_argument('--public-key', type=Path, required=True)
-    base.add_argument('--index-sha256', required=True)
-    base.add_argument('--output', type=Path, required=True)
-    base.set_defaults(function=base_image.check)
     collect_parser = commands.add_parser('collect')
     collect_parser.add_argument('--states', type=Path, required=True)
     collect_parser.set_defaults(function=publication.collect, request=Collect)
@@ -142,11 +114,6 @@ def github_commands(parser):
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
         if name == 'sources':
             command.add_argument('--artifacts', type=Path, default=Path('.work/candidates'))
-    command = commands.add_parser('acceptance', help='restore a sealed native batch')
-    command.add_argument('--directory', type=Path, required=True)
-    command.add_argument('--arch', choices=graph.ARCHES, required=True)
-    command.add_argument('--packages', type=json.loads, required=True)
-    command.set_defaults(function=github.acceptance)
     command = commands.add_parser('preflight')
     command.add_argument('--base', required=True)
     command.add_argument('--published', required=True)
