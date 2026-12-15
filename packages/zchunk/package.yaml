@@ -19,12 +19,14 @@ package:
     product: zchunk
 
 sources:
-  - name: zchunk-1.5.5.tar.gz
-    kind: archive
-    digest: "sha512:ed5de3f950a5af9b36a6da536a4db1a6ea96a3be235627d8406905b74bbe70eedfd9714305a7143c03b68136d490d2b54cf5deafe2b0178a6f8be897f280a114"
+  # Upstream tag 1.5.5
+  - name: zchunk-1.5.5
+    kind: git
+    digest: sha512:4a79d94a350e57a26c067a72a5d751b7f8b956bed5b9ecc9ae1f0d007994b126a374ee24a2e855d985952538933c4b013a2a6036e386443086de87623576fea7
     locators:
-      - kind: https
-        url: https://github.com/zchunk/zchunk/archive/refs/tags/1.5.5.tar.gz
+      - kind: git
+        url: https://github.com/zchunk/zchunk.git
+        commit: ae8e9f5b1e820a906c39f7eaf231e71bef72a3a6
     extract:
       format: tar.gz
       strip-components: 1
