@@ -168,6 +168,10 @@ def initialise(args):
     state = load_state(args.transaction / 'state.json')
     context = {'root_run': int(os.environ['GITHUB_RUN_ID']), 'runs': {},
                'source_ref': args.ref.removeprefix('refs/heads/'), 'source_sha': state['commit'], 'pr_number': args.pr_number}
+    # Follow the transport that started this transaction. PR continuations
+    # are workflow_dispatch events too, even on the staging branch.
+    context['staging'] = (os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+                          and os.getenv('GITHUB_REF') == 'refs/heads/build-infrastructure')
     previous = getattr(args, 'previous_context', None)
     if previous:
         context['runs'] = json.loads(previous.read_text())['runs']
@@ -557,8 +561,7 @@ def dispatch(args):
     if len(remote) != 2 or remote[0] != state['commit']:
         raise ValueError('source ref moved; start a transaction for the new commit')
     phase = 'build' if state['pending'] else 'accept'
-    if (os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
-            and os.environ.get('GITHUB_REF') == 'refs/heads/build-infrastructure'):
+    if context.get('staging'):
         response = staging_dispatch(context['root_run'], phase, state['wave'])
     else:
         response = api('actions/workflows/ci.yml/dispatches', {

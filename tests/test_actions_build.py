@@ -180,6 +180,8 @@ class WaveTransport(unittest.TestCase):
     def test_staging_sends_only_the_next_step_to_the_coordinator(self):
         with tempfile.TemporaryDirectory() as temporary:
             transaction = self.snapshot(Path(temporary))
+            _, context = ACTIONS.read(transaction)
+            ACTIONS.save(transaction, dict(context, staging=True))
             with (patch.object(ACTIONS.subprocess, 'check_output', return_value=SHA + ' refs/heads/build-infrastructure'),
                   patch.object(ACTIONS, 'staging_dispatch', return_value={'workflow_run_id': 15, 'html_url': 'url'}) as send,
                   patch.object(ACTIONS, 'status'), patch.object(ACTIONS, 'api') as api):
@@ -187,7 +189,7 @@ class WaveTransport(unittest.TestCase):
                 send.assert_called_once_with(9, 'build', 4)
                 api.assert_not_called()
 
-    @patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/topic')
+    @patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/build-infrastructure')
     def test_dispatch_uses_the_saved_ref_and_snapshot_generation(self):
         with tempfile.TemporaryDirectory() as temporary:
             transaction = self.snapshot(Path(temporary))
