@@ -9,12 +9,14 @@ package:
   license: MIT
   upstream: https://pluggy.readthedocs.io/
 sources:
-- name: pluggy-1.7.0.tar.gz
-  kind: archive
-  digest: sha512:945b352d9a5562764830ac7b7199d8801f4486638bf0b1630f61d7a102b466119af2c1e168cb457bcedf1212be1c5ebcb0848f05c76e91db34951f43c48ae466
+# Upstream tag 1.7.0
+- name: pluggy-1.7.0
+  kind: git
+  digest: sha512:7d7936995b20deab3718c4956502a551daa67e985e00f35b987bb182473d76e54c40ae8a621f90666fcabb66260e77cf0783d8e6d6183c91373ee1480d8de218
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/bf/db/7fc19e6f2dc92a966727031389fc2e08b558f0f25eb7403c1119ad4713cd/pluggy-1.7.0.tar.gz
+  - kind: git
+    url: https://github.com/pytest-dev/pluggy.git
+    commit: 4c7f6365f2dde09c11e72db67d0f615231d64c19
   extract:
     format: tar.gz
     strip-components: 1
@@ -54,6 +56,9 @@ build:
   - python-3.14-setuptools
   - python-3.14-setuptools-scm
   pipeline:
+  - runs: |
+      # Supply the release version without a Git checkout or build-time date.
+      printf 'Version: %s\n' "${package.version}" > PKG-INFO
   - uses: python/build-wheel
     with:
       python: python3.14
