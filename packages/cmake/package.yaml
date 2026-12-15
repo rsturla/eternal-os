@@ -103,19 +103,32 @@ outputs:
     - rhash
     - libstdc++
   tests:
-  - name: build-project
-    packages:
-      - gcc
-      - glibc-devel
-      - make
+  - name: registered-test
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, make]
+    files: tests
     script: |
-      mkdir /tmp/cmake-test
-      cd /tmp/cmake-test
-      printf 'cmake_minimum_required(VERSION 3.20)\nproject(smoke C)\nadd_executable(smoke main.c)\n' > CMakeLists.txt
-      printf 'int main(void) { return 0; }\n' > main.c
-      cmake -S . -B build
-      cmake --build build
-      ./build/smoke
+      cmake -S "$TEST_FILES" -B build -G 'Unix Makefiles' -DCMAKE_INSTALL_PREFIX=/usr
+      cmake --build build --parallel 2
+      ctest --test-dir build --output-on-failure --no-tests=error
+  - name: staged-install
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, make]
+    files: tests
+    script: |
+      cmake -S "$TEST_FILES" -B build -G 'Unix Makefiles' -DCMAKE_INSTALL_PREFIX=/usr
+      cmake --build build --parallel 2
+      DESTDIR="$PWD/dest" cmake --install build
+      LD_LIBRARY_PATH="$PWD/dest/usr/lib" ./dest/usr/bin/probe
+  - name: clean-rebuild
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, make]
+    files: tests
+    script: |
+      cmake -S "$TEST_FILES" -B build -G 'Unix Makefiles' -DCMAKE_INSTALL_PREFIX=/usr
+      cmake --build build --parallel 2
+      test -x build/probe
+      cmake --build build --target clean
+      test ! -e build/probe
+      cmake --build build --parallel 2
+      ./build/probe
 - name: cmake-doc
   files:
     license:
