@@ -453,15 +453,20 @@ def status(sha, result, description, url=None):
 
 
 def staging_dispatch(root, phase, wave):
-    audience = urllib.parse.quote(f'urn:eternal:wave:{root}:{phase}:{wave}', safe='')
+    return coordinator_post('https://eternal-build-staging.robertsturla.workers.dev/next',
+                            f'urn:eternal:wave:{root}:{phase}:{wave}',
+                            json.dumps({'root': str(root), 'phase': phase, 'wave': wave}).encode())
+
+
+def coordinator_post(url, audience, body):
+    audience = urllib.parse.quote(audience, safe='')
     identity = urllib.request.Request(
         os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'] + '&audience=' + audience,
         headers={'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
     with urllib.request.urlopen(identity, timeout=10) as response:
         token = json.load(response)['value']
     request = urllib.request.Request(
-        'https://eternal-build-staging.robertsturla.workers.dev/next',
-        data=json.dumps({'root': str(root), 'phase': phase, 'wave': wave}).encode(),
+        url, data=body,
         headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'User-Agent': 'eternal-build'})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:

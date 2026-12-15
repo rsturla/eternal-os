@@ -57,3 +57,22 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           WRANGLER_SEND_METRICS: 'false'
         run: ./node_modules/.bin/wrangler deploy --no-autoconfig --name eternal-build-staging
+
+  verify:
+    needs: deploy
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the pinned staging baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INTEGRATION_URL: https://eternal-build-staging.robertsturla.workers.dev/integration
+          ROLLING_URL: https://packages.eternal.sturla.tech/rolling
+          PYTHONPATH: scripts
+        run: python3 -m eternal_build.services.integration
