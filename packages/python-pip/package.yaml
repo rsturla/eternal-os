@@ -9,41 +9,49 @@ package:
   license: MIT AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MPL-2.0 AND PSF-2.0
   upstream: https://pip.pypa.io/
 sources:
-- name: pip-26.2.2.tar.gz
-  kind: archive
-  digest: sha512:82278769f49df3f1c0f60c8cceda25e879f0792cec91d55a252c697169688e0114628f2a18b7dcf266804c8645224fc42409b0d0f18625fa5d78d9603533bdcf
+# Upstream tag 26.2.2
+- name: pip-26.2.2
+  kind: git
+  digest: sha512:2d1cc3336a4d6a55d7fcfcbff8d0a4b4ea65fef3febd278cf6d802d0eafa4a6fcf15b7e39ea3a40ba71b509bbcb705ed8d8a7c2a9fe30f34376f2a31c720732d
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/fa/e8/0842d757e483e895e670f655084cfe8b8c72580c6769a76b30b2789a0608/pip-26.2.2.tar.gz
+  - kind: git
+    url: https://github.com/pypa/pip.git
+    commit: b3b696fe2122f2339d782517559bfade2cb6b879
   extract:
     format: tar.gz
     strip-components: 1
-- name: urllib3-2.8.0.tar.gz
-  kind: archive
-  digest: sha512:3104f0b89b9d7421b0b13ff34c9e68a315772f2e1271c8b02da516b7dc4108676e632145ab9b390c3d9033019253f36a48ca44c5b89269058eebb0d21f472383
+# Upstream tag 2.8.0
+- name: urllib3-2.8.0
+  kind: git
+  digest: sha512:2e78b0d9a36c4215f025286704745f57833ea01f8567795777bec6d5a38c407e4610013d5c92bbf5fc6a80d8ef9d903458ba6a613fc4567ff48b4f9207458339
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/e3/05/b17359e1cefb4f909b5e40b1b90a496d987258916dbbf88e842c729f510e/urllib3-2.8.0.tar.gz
+  - kind: git
+    url: https://github.com/urllib3/urllib3.git
+    commit: b1d30ab61fe0db8f11092805e8c5ac43e091064a
   extract:
     format: tar.gz
     strip-components: 1
     destination: vendor-updates/urllib3
-- name: msgpack-1.2.3.tar.gz
-  kind: archive
-  digest: sha512:eb18277932ef589b7e3024ae2eeabc0bbf6c6cb13b576838c325c4acd0d040e5378ede8dd334748a0840c0b5a67631cc14dbc52359167fc85e513e37aeee6a5e
+# Upstream tag v1.2.3
+- name: msgpack-1.2.3
+  kind: git
+  digest: sha512:b7c3fb7dbcd6ee7a9353badabaa18aff6931f43cfd6e16abf9310f741201afb949bdac7b8e65e2fd3b724c24f33dd97a10f27edf8c1ff56e5ffd675d6f416494
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/0a/e7/bb605a7bab2d8425a64b3fa762b39dc1bf1c7e3f11ba6fb5413d6db0ff8c/msgpack-1.2.3.tar.gz
+  - kind: git
+    url: https://github.com/msgpack/msgpack-python.git
+    commit: 742cb6d7ad141343edcccc829b5b06d0c6f8fcb5
   extract:
     format: tar.gz
     strip-components: 1
     destination: vendor-updates/msgpack
-- name: certifi-2026.10.23.tar.gz
-  kind: archive
-  digest: sha512:0ea25800d79530c297a9bcea5febfb4e790baacaf19283aa66e5272ce947ab464670328eb3cbb8c49dfecbc31074534d7136bc79bb55e2e857819c032d9bf9d7
+# Upstream tag 2026.10.23
+- name: certifi-2026.10.23
+  kind: git
+  digest: sha512:f4f2b2d687060ee783f1e39b8bcaabe9b26586524773a0b3308fa102798b5e9219d77bf0b9d61e0dbdbc76c65d22f4053fcf1e91608a5d7f48d2e369b098a722
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/fd/11/b524cbd9bbdaca58608e4cf4053fd463417549e1959fa8d3aa18319f9555/certifi-2026.10.23.tar.gz
+  - kind: git
+    url: https://github.com/certifi/python-certifi.git
+    commit: b60466c9f2882d9cf088943c650b0faac06c080c
   extract:
     format: tar.gz
     strip-components: 1
@@ -87,6 +95,8 @@ build:
       # Apply the same vendored-library updates as the pinned Wolfi recipe.
       rm -rf src/pip/_vendor/urllib3 src/pip/_vendor/msgpack
       cp -a vendor-updates/urllib3/src/urllib3 src/pip/_vendor/urllib3
+      # The urllib3 wheel build normally generates this module from Git.
+      printf '%s\n' '__version__ = version = "2.8.0"' > src/pip/_vendor/urllib3/_version.py
       mkdir -p src/pip/_vendor/msgpack
       for file in __init__.py exceptions.py ext.py fallback.py; do
         cp "vendor-updates/msgpack/msgpack/$file" src/pip/_vendor/msgpack/
