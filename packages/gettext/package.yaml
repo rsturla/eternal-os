@@ -84,26 +84,59 @@ outputs:
         - gettext-libs = ${package.version}-${package.release}
         - xz
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, grep]
+      - name: version
+        packages: [bash-binsh]
         script: |
-          test -f /usr/share/gettext/m4/gettext.m4
-          test -f /usr/share/aclocal/nls.m4
-          msgfmt --version > msgfmt-version.txt
-          grep -Fx 'msgfmt (GNU gettext-tools) ${package.version}' msgfmt-version.txt
-          cat > hello.po <<'EOF'
-          msgid ""
-          msgstr ""
-          "Content-Type: text/plain; charset=UTF-8\n"
-
-          msgid "hello"
-          msgstr "hallo"
-          EOF
-          msgfmt --check -o hello.mo hello.po
-          msgunfmt hello.mo | grep -x 'msgstr "hallo"' > /dev/null
-          xgettext --version
-          echo 'hello world' | envsubst | grep -x 'hello world' > /dev/null
-          N=eternal sh -c 'echo "hello $N"' | envsubst | grep -x 'hello eternal' > /dev/null
+          msgfmt --version > version
+          IFS= read -r line < version
+          [[ $line == *' ${package.version}' ]]
+      - name: autoconf-macros
+        packages: [bash-binsh, coreutils]
+        script: |
+          [[ -f /usr/share/gettext/m4/gettext.m4 ]]
+          [[ -f /usr/share/aclocal/nls.m4 ]]
+      - name: catalog-round-trip
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          msgfmt --check -o messages.mo "$TEST_FILES/messages.po"
+          msgunfmt messages.mo > restored.po
+          [[ $(<restored.po) == *'msgstr "bonjour"'* ]]
+      - name: filter-obsolete
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          msgattrib --no-obsolete "$TEST_FILES/messages.po" > clean.po
+          [[ $(<clean.po) == *'msgstr "bonjour"'* && $(<clean.po) != *retired* ]]
+          msgfmt --check -o clean.mo clean.po
+      - name: invalid-catalog
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'msgid "broken"\nmsgstr\n' > invalid.po
+          status=0
+          msgfmt --check -o invalid.mo invalid.po 2>err || status=$?
+          [[ $status == 1 && -s err ]]
+      - name: untranslated
+        packages: [bash-binsh, coreutils]
+        script: |
+          [[ $(TEXTDOMAIN=missing TEXTDOMAINDIR="$PWD" gettext 'untranslated') == untranslated ]]
+      - name: extract-message
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'const char *message = gettext("fixture message");\n' > message.c
+          xgettext --language=C --keyword=gettext --omit-header --no-location -o extracted.po message.c
+          [[ $(<extracted.po) == *'msgid "fixture message"'* ]]
+      - name: substitution
+        packages: [bash-binsh, coreutils]
+        script: |
+          # Pass literal shell variables to envsubst, which performs the substitution.
+          # shellcheck disable=SC2016
+          [[ $(NAME=eternal envsubst <<< 'hello $${NAME}') == 'hello eternal' ]]
+      - name: selective-substitution
+        packages: [bash-binsh, coreutils]
+        script: |
+          # shellcheck disable=SC2016
+          [[ $(NAME=eternal OTHER=retained envsubst '$${NAME}' <<< '$${NAME} $${OTHER}') == 'eternal $${OTHER}' ]]
 
   - name: gettext-libs
     summary: Runtime libraries for gettext
@@ -121,6 +154,12 @@ outputs:
     dependencies:
       run:
         - ncurses-libs
+    tests:
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libasprintf.so.[0-9]*", "libgettextpo.so.[0-9]*"]
 
   - name: gettext-devel
     summary: Development files for gettext
@@ -144,23 +183,24 @@ outputs:
       run:
         - gettext-libs = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [gcc, glibc-devel, pkgconf, grep, bash-binsh, coreutils, perl]
+      - name: read-message
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
         script: |
-          test -f /usr/include/gettext-po.h
-          cat > /tmp/po.c <<'EOF'
-          #include <gettext-po.h>
-          #include <libintl.h>
-          /* Take the address of a gettext-po entry point so the link proves
-             the library is present, without opening a catalogue first. */
-          int main(void) {
-            po_message_iterator_t (*iterator)(po_file_t, const char *) =
-              po_message_iterator;
-            return iterator == 0 || gettext("eternal") == 0;
-          }
-          EOF
-          gcc /tmp/po.c -lgettextpo -o /tmp/po
-          /tmp/po
+          export LC_ALL=C
+          gcc -Wall -Wextra -Werror "$TEST_FILES/gettext-api.c"  -lgettextpo -o probe
+          ./probe "$TEST_FILES/messages.po"
+      - name: diagnostic
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          export LC_ALL=C
+          gcc -Wall -Wextra -Werror "$TEST_FILES/gettext-api.c"  -lgettextpo -o probe
+          if ./probe "$TEST_FILES/invalid.po" >invalid.out 2>&1; then
+            printf 'libgettextpo accepted an invalid catalog\n' >&2
+            exit 1
+          fi
+          [[ $(<invalid.out) == *'gettext diagnostic:'* ]]
 
   - name: gettext-doc
     summary: Documentation for gettext
