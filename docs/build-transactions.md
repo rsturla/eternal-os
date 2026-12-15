@@ -249,3 +249,36 @@ The local ledger serializes writers and refuses to open missing databases.
 Never reset it after a failure. The production coordinator must enforce
 the same transitions in durable storage before it replaces the current
 wave-based allocator.
+
+### Shadow a candidate in private storage
+
+Use `scripts/shadow-candidate.py` on a trusted machine with an isolated copy
+of an accepted candidate. Supply the expected tree and commit from the
+trusted run. Never use a PR job with storage credentials.
+
+```sh
+./scripts/shadow-candidate.py "$candidate" --tree "$tree" --commit "$commit" \
+  --local "$store"
+```
+
+For staging, install `boto3` (tested with 1.44.4). Use a private R2 bucket
+such as `eternal-build-staging`. Set `R2_STAGING_ACCESS_KEY_ID` and
+`R2_STAGING_SECRET_ACCESS_KEY` from a [bucket-scoped R2 token](https://developers.cloudflare.com/r2/api/tokens/)
+with Object Read & Write. Keep release credentials separate.
+
+```sh
+./scripts/shadow-candidate.py "$candidate" --tree "$tree" --commit "$commit" \
+  --r2 "$account_id" "$staging_bucket"
+```
+
+The command verifies the candidate, stores each file by SHA-256 under
+`shadow/v1/`, then writes the manifest last. It repeats the writes to test
+conflict handling, downloads into an empty directory and runs the existing
+candidate verifier again. Compare the returned manifest digest and size
+with the local run. Keep this reference outside the bucket. The count and
+byte totals describe candidate files, excluding the shadow manifest and
+duplicate transfers. Staging retains objects for recovery tests.
+
+This comparison uses one conditional PUT per file. It does not support
+multipart uploads or cleanup. It does not grant permission to publish, replace
+GitHub artifacts or establish the identity of an untrusted producer.
