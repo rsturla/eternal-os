@@ -19,12 +19,14 @@ package:
     product: librepo
 
 sources:
-  - name: librepo-1.22.0.tar.gz
-    kind: archive
-    digest: "sha512:1a2c1753721196753ebb4af5eef483fba28b06a26ebff764accaee3e5b153327c181f04869e98fccc9b9a085f171e367f129511616549a25efd4530d38e9bedf"
+  # Upstream tag 1.22.0
+  - name: librepo-1.22.0
+    kind: git
+    digest: sha512:75be1c2a26431cce0e9366bf458102409ffeb53810c1153ec33cb8aec46e8e19b7b2fa64cbdb84749f7938bdf87fb2d3a5e198d0a823fea4dbaf98064f998b2e
     locators:
-      - kind: https
-        url: https://github.com/rpm-software-management/librepo/archive/refs/tags/1.22.0.tar.gz
+      - kind: git
+        url: https://github.com/rpm-software-management/librepo.git
+        commit: d665398754be6fe270d0a70c3db2ea5c3b917e68
     extract:
       format: tar.gz
       strip-components: 1
