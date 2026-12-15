@@ -49,13 +49,29 @@ outputs:
       exclude: [/usr/share/pkgconfig/printproto.pc, /usr/share/pkgconfig/trapproto.pc]
       license: [/usr/share/licenses/xorgproto-devel/**]
     tests:
-      - name: pkg-config
-        packages: [pkgconf, gcc, glibc-devel]
+      - name: core-metadata
+        packages: [pkgconf]
         script: |
           pkg-config --cflags xproto
+      - name: extension-metadata
+        packages: [pkgconf]
+        script: |
           pkg-config --cflags xextproto xf86miscproto
-          printf '%s\n' '#include <X11/Xproto.h>' '#include <X11/extensions/XI2proto.h>' > /tmp/proto.c
-          gcc -fsyntax-only /tmp/proto.c
+      - name: wire-layout
+        packages: [bash-binsh, gcc, glibc-devel]
+        script: |
+          gcc -x c -fsyntax-only - <<'EOF'
+          #include <X11/Xproto.h>
+          _Static_assert(sizeof(xReq) == 4, "request header");
+          _Static_assert(sizeof(xEvent) == 32, "core event");
+          EOF
+      - name: input-header
+        packages: [bash-binsh, gcc, glibc-devel]
+        script: |
+          gcc -x c -fsyntax-only - <<'EOF'
+          #include <X11/Xproto.h>
+          #include <X11/extensions/XI2proto.h>
+          EOF
 
   # These two metadata files require Xau and Xt, which need the core headers.
   - name: xorgproto-legacy-devel
@@ -67,7 +83,11 @@ outputs:
     dependencies:
       run: ['xorgproto-devel = ${package.version}-${package.release}']
     tests:
-      - name: legacy-protocols
+      - name: print-metadata
         packages: [pkgconf]
         script: |
-          pkg-config --exists printproto trapproto
+          pkg-config --exists printproto
+      - name: trap-metadata
+        packages: [pkgconf]
+        script: |
+          pkg-config --exists trapproto
