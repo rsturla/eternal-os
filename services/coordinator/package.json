@@ -19,7 +19,7 @@
     "@cloudflare/workers-types": "5.20261214.1",
     "@types/node": "24.19.5",
     "prettier": "3.10.3",
-    "typescript": "6.0.3",
+    "typescript": "7.0.2",
     "wrangler": "4.173.1"
   }
 }
