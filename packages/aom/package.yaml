@@ -65,7 +65,7 @@ outputs:
         packages: [coreutils]
         script: |
           dd if=/dev/zero of=/tmp/input.yuv bs=384 count=1
-          aomenc --width=16 --height=16 --fps=1/1 --limit=1 --cpu-used=6 --passes=1 --ivf -o /tmp/out.ivf /tmp/input.yuv
+          aomenc --i420 --width=16 --height=16 --fps=1/1 --limit=1 --cpu-used=6 --passes=1 --ivf -o /tmp/out.ivf /tmp/input.yuv
           aomdec --rawvideo -o /tmp/output.yuv /tmp/out.ivf
           test "$(wc -c < /tmp/output.yuv)" = 384
 
@@ -76,14 +76,17 @@ outputs:
         - /usr/share/licenses/aom-libs/**
       license: [/usr/share/licenses/aom-libs/**]
     tests:
-      - name: load
-        packages: [python3, binutils, grep]
+      - name: elf-properties
+        packages: [bash-binsh, binutils, grep]
         script: |
           # The NASM exception below applies only to x86_64.
           if [ "$RPMX_TARGET_ARCH" = aarch64 ]; then
             readelf -nW /usr/lib*/libaom.so.3 | grep -w BTI
           fi
-          python3 -c 'import ctypes; ctypes.CDLL("libaom.so.3")'
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -I -c 'import ctypes; ctypes.CDLL("libaom.so.3")'
 
   - name: aom-devel
     files:
@@ -95,31 +98,39 @@ outputs:
       run:
         - aom-libs = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
-        packages: [gcc, glibc-devel, pkgconf]
+      - name: encoder-init
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
         script: |
-          cat > /tmp/test.c <<'EOF'
+          cat > probe.c <<'EOF'
           #include <aom/aomcx.h>
-          #include <aom/aomdx.h>
           #include <aom/aom_encoder.h>
-          #include <aom/aom_decoder.h>
-          #include <aom/aom_codec.h>
           int main(void) {
-              aom_codec_iface_t *enc = aom_codec_av1_cx();
-              aom_codec_iface_t *dec = aom_codec_av1_dx();
-              if (!enc || !dec) return 1;
-              aom_codec_ctx_t ctx;
+              aom_codec_iface_t *encoder = aom_codec_av1_cx();
               aom_codec_enc_cfg_t cfg;
-              if (aom_codec_enc_config_default(enc, &cfg, 0)) return 4;
-              if (aom_codec_enc_init(&ctx, enc, &cfg, 0)) return 2;
-              aom_codec_destroy(&ctx);
-              if (aom_codec_dec_init(&ctx, dec, NULL, 0)) return 3;
-              aom_codec_destroy(&ctx);
-              return 0;
+              aom_codec_ctx_t ctx;
+              if (!encoder || aom_codec_enc_config_default(encoder, &cfg, 0)) return 1;
+              if (aom_codec_enc_init(&ctx, encoder, &cfg, 0)) return 2;
+              return aom_codec_destroy(&ctx) != AOM_CODEC_OK;
           }
           EOF
-          gcc /tmp/test.c $(pkg-config --cflags --libs aom) -o /tmp/test
-          /tmp/test
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs aom) -o probe
+          ./probe
+      - name: decoder-init
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <stddef.h>
+          #include <aom/aomdx.h>
+          #include <aom/aom_decoder.h>
+          int main(void) {
+              aom_codec_iface_t *decoder = aom_codec_av1_dx();
+              aom_codec_ctx_t ctx;
+              if (!decoder || aom_codec_dec_init(&ctx, decoder, NULL, 0)) return 1;
+              return aom_codec_destroy(&ctx) != AOM_CODEC_OK;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs aom) -o probe
+          ./probe
 
   - name: aom-static
     files:
