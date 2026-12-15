@@ -1,3 +1,4 @@
+import type { AcceptanceGrant } from "./acceptance";
 import {
   wasLaunched,
   prepareFixture,
@@ -108,7 +109,37 @@ export class Deliveries extends DurableObject<Bindings> {
     );
   }
 
+  async offerAcceptance(grant: AcceptanceGrant) {
+    const storage = this.ctx.storage;
+    return storage.transaction(async (tx) => {
+      if (grant.expires <= Date.now() || (await tx.get("offered")))
+        return false;
+      await tx.put("offered", true);
+      await tx.put("grant", grant);
+      await tx.setAlarm(grant.expires);
+      return true;
+    });
+  }
+
+  async claimAcceptance(assignment: string) {
+    return this.ctx.storage.transaction(async (tx) => {
+      const grant = await tx.get<AcceptanceGrant>("grant");
+      if (
+        !grant ||
+        grant.assignment !== assignment ||
+        grant.expires <= Date.now()
+      )
+        return null;
+      await tx.delete("grant");
+      return grant.urls;
+    });
+  }
+
   async alarm() {
+    if (await this.ctx.storage.get("offered")) {
+      await this.ctx.storage.delete("grant");
+      return;
+    }
     const pending = await review(this.ctx.storage);
     if (pending) return verifyReview(this.ctx.storage, this.env, pending);
     if (this.env.SHADOW_CHECKS === true) await this.reports.drain(this.env);

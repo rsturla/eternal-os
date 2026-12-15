@@ -13,15 +13,30 @@ export function bearerToken(request: Request) {
   return request.headers.get("authorization")?.match(/^Bearer ([\w.-]+)$/)?.[1];
 }
 
+type RunnerTarget =
+  | string
+  | { dispatch: string }
+  | { acceptance: "offer" | "claim"; assignment: string };
+
 export async function verifyRunner(
   jwt: string,
   env: Bindings,
   sha: string,
-  target: string | { dispatch: string },
+  target: RunnerTarget,
   keys: JWTVerifyGetKey = githubKeys,
 ): Promise<string> {
   const dispatch = typeof target !== "string";
-  const audience = dispatch ? "fixture:" + target.dispatch : target;
+  const acceptance = dispatch && "acceptance" in target;
+  const signer = acceptance && target.acceptance === "offer";
+  const audience = !dispatch
+    ? target
+    : acceptance
+      ? `acceptance:${target.acceptance}:${target.assignment}`
+      : "fixture:" + target.dispatch;
+  const path = acceptance
+    ? ".github/workflows/acceptance-storage.yml"
+    : workflow;
+  const subject = signer ? "environment:acceptance-staging" : `ref:${ref}`;
   const { payload } = await jwtVerify(jwt, keys, {
     issuer,
     audience: `urn:eternal:staging:${audience}`,
@@ -34,15 +49,18 @@ export async function verifyRunner(
   const claims = z
     .object({
       sub: z.enum([
-        `repo:${env.REPOSITORY}:ref:${ref}`,
-        `repo:${immutable}:ref:${ref}`,
+        `repo:${env.REPOSITORY}:${subject}`,
+        `repo:${immutable}:${subject}`,
       ]),
+      environment: signer
+        ? z.literal("acceptance-staging")
+        : z.undefined().optional(),
       repository: z.literal(env.REPOSITORY),
       repository_id: z.literal(env.REPOSITORY_ID),
       repository_owner_id: z.literal(env.OWNER_ID),
       ref: z.literal(ref),
       sha: z.literal(sha),
-      workflow_ref: z.literal(`${env.REPOSITORY}/${workflow}@${ref}`),
+      workflow_ref: z.literal(`${env.REPOSITORY}/${path}@${ref}`),
       workflow_sha: z.literal(sha),
       event_name: z.literal(dispatch ? "workflow_dispatch" : "push"),
       runner_environment: z.literal("github-hosted"),
