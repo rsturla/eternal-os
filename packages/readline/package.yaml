@@ -81,13 +81,11 @@ outputs:
       run:
         - ncurses-libs
     tests:
-      - name: installed
-        packages: [bash-binsh]
-        script: |
-          for lib in /usr/lib64/libreadline.so.* /usr/lib/libreadline.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libreadline.so.[0-9]*", "libhistory.so.[0-9]*"]
 
   - name: readline-devel
     summary: Development files for readline
@@ -102,24 +100,34 @@ outputs:
         - readline = ${package.version}-${package.release}
         - ncurses-devel
     tests:
-      - name: link
-        packages: [gcc, glibc-devel, pkgconf, grep, bash-binsh, coreutils]
+      - name: history-lookup
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, ncurses-base]
+        files: tests
         script: |
-          test -f /usr/include/readline/readline.h
-          cat > /tmp/hist.c <<'EOF'
-          #include <stdio.h>
-          #include <readline/readline.h>
-          #include <readline/history.h>
-          int main(void) {
-            add_history("eternal");
-            printf("%d\n", history_length);
-            return 0;
-          }
-          EOF
-          # --no-as-needed proves libreadline itself records its terminfo
-          # dependency instead of relying on the program's link line.
-          gcc /tmp/hist.c -Wl,--no-as-needed -lreadline -o /tmp/hist
-          test "$(/tmp/hist)" = 1
+          export TERM=xterm
+          gcc -Wall -Wextra $(pkg-config --cflags readline) "$TEST_FILES/behavior.c" -Wl,--no-as-needed -lreadline -o probe
+          ./probe history-lookup
+      - name: history-expand
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, ncurses-base]
+        files: tests
+        script: |
+          export TERM=xterm
+          gcc -Wall -Wextra $(pkg-config --cflags readline) "$TEST_FILES/behavior.c" -Wl,--no-as-needed -lreadline -o probe
+          ./probe history-expand
+      - name: history-file
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, ncurses-base]
+        files: tests
+        script: |
+          export TERM=xterm
+          gcc -Wall -Wextra $(pkg-config --cflags readline) "$TEST_FILES/behavior.c" -Wl,--no-as-needed -lreadline -o probe
+          ./probe history-file
+      - name: replace-line
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, ncurses-base]
+        files: tests
+        script: |
+          export TERM=xterm
+          gcc -Wall -Wextra $(pkg-config --cflags readline) "$TEST_FILES/behavior.c" -Wl,--no-as-needed -lreadline -o probe
+          ./probe replace-line
 
   - name: readline-doc
     summary: Documentation for readline
