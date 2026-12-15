@@ -12,14 +12,14 @@ package:
     product: go
 
 sources:
-  - name: go1.27.4.src.tar.gz
-    kind: archive
-    digest: "sha512:bc5cb8bd8a92293afbb0ea2d949453fede75706ee94147dd163b336913acb4b5cf3c41c861d7f0c1a4a6373856720eb44032bf5916054f0d8fb926657fb5b754"
+  # Upstream tag go1.27.4
+  - name: go1.27.4.src
+    kind: git
+    digest: sha512:a10a4aee65d3613a7fb07fa954eead0cd22b10664fbfae268e2f1d891ed80bbf1974e989503206482f50e06d3536bd377e935dfc1a4b32fc41ce0e768536d0ae
     locators:
-      - kind: https
-        url: https://go.dev/dl/go1.27.4.src.tar.gz
-      - kind: https
-        url: https://dl.google.com/go/go1.27.4.src.tar.gz
+      - kind: git
+        url: https://go.googlesource.com/go
+        commit: 7b2881024c95a11ddb86663a616340aa3a88b67f
     extract:
       format: tar.gz
       strip-components: 1
