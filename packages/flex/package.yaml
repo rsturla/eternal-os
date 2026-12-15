@@ -83,24 +83,37 @@ outputs:
         - flex-libs = ${package.version}-${package.release}
         - m4
     tests:
-      - name: installed
-        packages: [bash-binsh, gcc, grep]
+      - name: version
+        packages: [bash-binsh]
         script: |
-          set -eu
-          flex --version | head -1 | grep -q '2.6.4'
-          cat > scan.l <<'EOF'
-          %%
-          [0-9]+  { printf("NUMBER:%s\n", yytext); }
-          .       { }
-          %%
-          int yywrap(void) { return 1; }
-          int main(void) { yylex(); return 0; }
-          EOF
-          flex -o scan.c scan.l
-          cc -o scanner scan.c
-          printf '42' | ./scanner | grep -Fx 'NUMBER:42'
-          lex -o lex.c scan.l
-          test -s lex.c
+          flex --version > version
+          IFS= read -r line < version
+          [[ $line == *' ${package.version}' ]]
+      - name: tokens
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, m4]
+        files: tests
+        script: |
+          export LC_ALL=C
+          flex -o scanner.c "$TEST_FILES/scanner.l"
+          gcc -Wall -Wextra -Werror scanner.c -o scanner
+          [[ $(printf 'alpha 12\nbeta 34\n' | ./scanner) == $'word:alpha\nnumber:12\nword:beta\nnumber:34' ]]
+      - name: unknown-character
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, m4]
+        files: tests
+        script: |
+          export LC_ALL=C
+          flex -o scanner.c "$TEST_FILES/scanner.l"
+          gcc -Wall -Wextra -Werror scanner.c -o scanner
+          status=0
+          printf '?' | ./scanner >out || status=$?
+          [[ $status == 1 && ! -s out ]]
+      - name: lex-wrapper
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, m4]
+        files: tests
+        script: |
+          lex -o lex.c "$TEST_FILES/scanner.l"
+          gcc lex.c -o lex-scanner
+          [[ $(printf '99' | ./lex-scanner) == number:99 ]]
 
   - name: flex-libs
     summary: The flex scanner runtime library
@@ -110,6 +123,19 @@ outputs:
         - /usr/share/licenses/flex-libs/COPYING
       license:
         - /usr/share/licenses/flex-libs/COPYING
+    tests:
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libfl.so.[0-9]*"]
+      - name: runtime-yywrap
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          export LC_ALL=C
+          gcc -Wall -Wextra -Werror "$TEST_FILES/flex-api.c" -Wl,-l:libfl.so.2 -o probe
+          ./probe
 
   - name: flex-devel
     summary: Development files for flex
@@ -124,17 +150,23 @@ outputs:
       run:
         - flex-libs = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [gcc, gcc-c++, glibc-devel, bash-binsh, coreutils, grep, m4]
+      - name: yywrap
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
         script: |
-          set -eu
-          cat > /tmp/flexlexer.cc <<'EOF'
+          export LC_ALL=C
+          gcc -Wall -Wextra -Werror "$TEST_FILES/flex-api.c" -lfl -o probe
+          ./probe
+      - name: cpp-header
+        packages: [bash-binsh, coreutils, gcc-c++, glibc-devel]
+        script: |
+          cat > lexer.cc <<'EOF'
           #include <FlexLexer.h>
           extern "C" int yylex() { return 0; }
-          int main(void) { return 0; }
+          int main() { return 0; }
           EOF
-          g++ /tmp/flexlexer.cc -lfl -o /tmp/flexlexer
-          /tmp/flexlexer
+          g++ lexer.cc -lfl -o lexer
+          ./lexer
 
   - name: flex-doc
     summary: flex documentation
