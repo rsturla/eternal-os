@@ -67,14 +67,49 @@ outputs:
     - sed
     - grep
   tests:
-  - name: generate
-    packages: [gawk]
+  - name: header-detection
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, gawk, make]
+    files: tests
     script: |
-      mkdir /tmp/autoconf-test
-      cd /tmp/autoconf-test
-      printf 'AC_INIT([smoke], [1])\nAC_CONFIG_SRCDIR([configure.ac])\nAC_OUTPUT\n' > configure.ac
+      export LC_ALL=C
+      cp "$TEST_FILES/configure.ac" .
+      autoheader
       autoconf
       ./configure
+      grep -Fx '#define HAVE_STDIO_H 1' config.h
+  - name: enable-feature
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, gawk, make]
+    files: tests
+    script: |
+      export LC_ALL=C
+      cp "$TEST_FILES/configure.ac" .
+      autoheader
+      autoconf
+      ./configure --enable-feature=yes
+      grep -Fx '#define FEATURE_ENABLED 1' config.h
+  - name: regenerate-header
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, gawk, make]
+    files: tests
+    script: |
+      export LC_ALL=C
+      cp "$TEST_FILES/configure.ac" .
+      autoheader
+      autoconf
+      ./configure
+      test -s config.log
+      mv config.h original
+      ./config.status
+      [[ $(<config.h) == "$(<original)" ]]
+  - name: invalid-feature
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, gawk, make]
+    files: tests
+    script: |
+      export LC_ALL=C
+      cp "$TEST_FILES/configure.ac" .
+      autoheader
+      autoconf
+      if ./configure --enable-feature=invalid > log 2>&1; then exit 1; fi
+      grep -F 'invalid feature value' log
 - name: autoconf-doc
   files:
     license:
