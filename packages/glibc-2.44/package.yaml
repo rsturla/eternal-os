@@ -169,6 +169,60 @@ outputs:
       provides:
         - glibc = ${package.version}-${package.release}
         - glibc-2.44 = ${package.version}-${package.release}
+    tests:
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libc.so.[0-9]*", "libm.so.[0-9]*", "libresolv.so.[0-9]*"]
+      - name: threads
+        packages: [bash-binsh, gcc, glibc-2.44-devel]
+        files: tests
+        script: |
+          gcc -O2 -Wall -Wextra -Werror -fstack-protector-all -pthread -Wl,--hash-style=gnu "$TEST_FILES/runtime.c" -lm -o runtime
+          ./runtime threads
+      - name: strlcpy
+        packages: [bash-binsh, gcc, glibc-2.44-devel]
+        files: tests
+        script: |
+          gcc -O2 -Wall -Wextra -Werror -fstack-protector-all -pthread -Wl,--hash-style=gnu "$TEST_FILES/runtime.c" -lm -o runtime
+          ./runtime strlcpy
+      - name: calloc
+        packages: [bash-binsh, gcc, glibc-2.44-devel]
+        files: tests
+        script: |
+          gcc -O2 -Wall -Wextra -Werror -fstack-protector-all -pthread -Wl,--hash-style=gnu "$TEST_FILES/runtime.c" -lm -o runtime
+          ./runtime calloc
+      - name: mapping
+        packages: [bash-binsh, gcc, glibc-2.44-devel]
+        files: tests
+        script: |
+          gcc -O2 -Wall -Wextra -Werror -fstack-protector-all -pthread -Wl,--hash-style=gnu "$TEST_FILES/runtime.c" -lm -o runtime
+          ./runtime mapping
+      - name: regex
+        packages: [bash-binsh, gcc, glibc-2.44-devel]
+        files: tests
+        script: |
+          gcc -O2 -Wall -Wextra -Werror -fstack-protector-all -pthread -Wl,--hash-style=gnu "$TEST_FILES/runtime.c" -lm -o runtime
+          ./runtime regex
+      - name: locale
+        packages: [bash-binsh, gcc, glibc-2.44-devel]
+        files: tests
+        script: |
+          gcc -O2 -Wall -Wextra -Werror -fstack-protector-all -pthread -Wl,--hash-style=gnu "$TEST_FILES/runtime.c" -lm -o runtime
+          ./runtime locale
+      - name: math
+        packages: [bash-binsh, gcc, glibc-2.44-devel]
+        files: tests
+        script: |
+          gcc -O2 -Wall -Wextra -Werror -fstack-protector-all -pthread -Wl,--hash-style=gnu "$TEST_FILES/runtime.c" -lm -o runtime
+          ./runtime math
+      - name: errno
+        packages: [bash-binsh, gcc, glibc-2.44-devel]
+        files: tests
+        script: |
+          gcc -O2 -Wall -Wextra -Werror -fstack-protector-all -pthread -Wl,--hash-style=gnu "$TEST_FILES/runtime.c" -lm -o runtime
+          ./runtime errno
 
   - name: ld-linux-2.44
     summary: The GNU C Library ELF interpreter
@@ -187,6 +241,21 @@ outputs:
       provides:
         - ld-linux = ${package.version}-${package.release}
         - rtld(GNU_HASH)
+    tests:
+      - name: loader-resolution
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          case "$(uname -m)" in
+            x86_64) name=ld-linux-x86-64.so.2 ;;
+            aarch64) name=ld-linux-aarch64.so.1 ;;
+            *) exit 1 ;;
+          esac
+          loader=/usr/lib64/$name
+          if test ! -x "$loader"; then loader=/usr/lib/$name; fi
+          "$loader" --verify /usr/bin/bash
+          "$loader" --list /usr/bin/bash > dependencies.txt
+          if grep -F 'not found' dependencies.txt; then exit 1; fi
+          "$loader" /usr/bin/bash --noprofile --norc -c 'test "$((6 * 7))" = 42'
 
   - name: libc-bin-2.44
     summary: GNU C Library binaries
@@ -206,8 +275,33 @@ outputs:
     dependencies:
       run:
         - glibc-2.44 = ${package.version}-${package.release}
+        # localedef uses gzip to read the packaged character maps.
+        - gzip
       provides:
         - libc-bin = ${package.version}-${package.release}
+    tests:
+      - name: runtime-version
+        packages: [bash-binsh, coreutils]
+        script: |
+          test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.44'
+      - name: word-size
+        packages: [bash-binsh, coreutils]
+        script: |
+          test "$(getconf LONG_BIT)" = 64
+      - name: c-charmap
+        packages: [bash-binsh, coreutils]
+        script: |
+          test "$(LC_ALL=C locale charmap)" = ANSI_X3.4-1968
+      - name: rpc-lookup
+        packages: [bash-binsh, grep]
+        script: |
+          getent rpc portmapper > rpc.txt
+          grep '^portmapper' rpc.txt
+      - name: page-size
+        packages: [bash-binsh, coreutils]
+        script: |
+          getconf PAGESIZE > page-size
+          test "$(cat page-size)" -ge 4096
 
   - name: glibc-2.44-iconv
     summary: GNU C Library iconv modules
@@ -225,6 +319,27 @@ outputs:
         - glibc-2.44 = ${package.version}-${package.release}
       provides:
         - glibc-iconv = ${package.version}-${package.release}
+    tests:
+      - name: utf16-round-trip
+        packages: [bash-binsh, diffutils]
+        script: |
+          printf '\303\251\342\202\254\n' > utf8
+          iconv -f UTF-8 -t UTF-16LE utf8 > utf16
+          iconv -f UTF-16LE -t UTF-8 utf16 > roundtrip
+          cmp utf8 roundtrip
+      - name: latin1-to-utf8
+        packages: [bash-binsh, diffutils]
+        script: |
+          printf '\351\n' > latin1
+          iconv -f ISO-8859-1 -t UTF-8 latin1 > converted
+          printf '\303\251\n' > expected
+          cmp expected converted
+      - name: invalid-utf8
+        packages: [bash-binsh, diffutils]
+        script: |
+          printf '\377' > invalid
+          if iconv -f UTF-8 -t UTF-16LE invalid >invalid.out 2>invalid.err; then exit 1; fi
+          test -s invalid.err
 
   - name: glibc-2.44-locale-posix
     summary: POSIX UTF-8 locale data for glibc
@@ -238,6 +353,27 @@ outputs:
     dependencies:
       provides:
         - glibc-locale-posix = ${package.version}-${package.release}
+    tests:
+      - name: encoding
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=C.utf8
+          test "$(locale charmap)" = 'UTF-8'
+      - name: decimal-point
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=C.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(locale decimal_point)" = '.'
+      - name: january
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=C.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(date -u -d @946684800 +%B)" = 'January'
 
   - name: glibc-2.44-locale-ca
     summary: CA locale data for glibc
@@ -253,6 +389,27 @@ outputs:
         - glibc-2.44 = ${package.version}-${package.release}
       provides:
         - glibc-locale-ca = ${package.version}-${package.release}
+    tests:
+      - name: encoding
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=ca_ES.utf8
+          test "$(locale charmap)" = 'UTF-8'
+      - name: decimal-point
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=ca_ES.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(locale decimal_point)" = ','
+      - name: january
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=ca_ES.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(date -u -d @946684800 +%B)" = 'de gener'
 
   - name: glibc-2.44-locale-de
     summary: DE locale data for glibc
@@ -268,6 +425,27 @@ outputs:
         - glibc-2.44 = ${package.version}-${package.release}
       provides:
         - glibc-locale-de = ${package.version}-${package.release}
+    tests:
+      - name: encoding
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=de_DE.utf8
+          test "$(locale charmap)" = 'UTF-8'
+      - name: decimal-point
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=de_DE.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(locale decimal_point)" = ','
+      - name: january
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=de_DE.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(date -u -d @946684800 +%B)" = 'Januar'
 
   - name: glibc-2.44-locale-en
     summary: EN locale data for glibc
@@ -283,6 +461,27 @@ outputs:
         - glibc-2.44 = ${package.version}-${package.release}
       provides:
         - glibc-locale-en = ${package.version}-${package.release}
+    tests:
+      - name: encoding
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=en_US.utf8
+          test "$(locale charmap)" = 'UTF-8'
+      - name: decimal-point
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=en_US.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(locale decimal_point)" = '.'
+      - name: january
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=en_US.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(date -u -d @946684800 +%B)" = 'January'
 
   - name: glibc-2.44-locale-es
     summary: ES locale data for glibc
@@ -298,6 +497,27 @@ outputs:
         - glibc-2.44 = ${package.version}-${package.release}
       provides:
         - glibc-locale-es = ${package.version}-${package.release}
+    tests:
+      - name: encoding
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=es_ES.utf8
+          test "$(locale charmap)" = 'UTF-8'
+      - name: decimal-point
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=es_ES.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(locale decimal_point)" = ','
+      - name: january
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=es_ES.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(date -u -d @946684800 +%B)" = 'enero'
 
   - name: glibc-2.44-locale-fr
     summary: FR locale data for glibc
@@ -313,6 +533,27 @@ outputs:
         - glibc-2.44 = ${package.version}-${package.release}
       provides:
         - glibc-locale-fr = ${package.version}-${package.release}
+    tests:
+      - name: encoding
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=fr_FR.utf8
+          test "$(locale charmap)" = 'UTF-8'
+      - name: decimal-point
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=fr_FR.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(locale decimal_point)" = ','
+      - name: january
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=fr_FR.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(date -u -d @946684800 +%B)" = 'janvier'
 
   - name: glibc-2.44-locale-extra
     summary: Other locale data for glibc
@@ -335,6 +576,27 @@ outputs:
         - glibc-2.44 = ${package.version}-${package.release}
       provides:
         - glibc-locale-extra = ${package.version}-${package.release}
+    tests:
+      - name: encoding
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=ja_JP.utf8
+          test "$(locale charmap)" = 'UTF-8'
+      - name: decimal-point
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=ja_JP.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(locale decimal_point)" = '.'
+      - name: january
+        packages: [bash-binsh, coreutils, libc-bin-2.44]
+        script: |
+          export LOCPATH=/usr/lib/locale:/usr/lib64/locale
+          export LC_ALL=ja_JP.utf8
+          test "$(locale charmap)" = UTF-8
+          test "$(date -u -d @946684800 +%B)" = '1月'
 
   - name: glibc-2.44-locales
     summary: GNU C Library locale data and translations
@@ -348,6 +610,12 @@ outputs:
     dependencies:
       provides:
         - glibc-locales = ${package.version}-${package.release}
+    tests:
+      - name: compile-locale
+        packages: [bash-binsh, coreutils, libc-bin-2.44, gcc, glibc-2.44-devel]
+        files: tests
+        script: |
+          bash "$TEST_FILES/compile-locale.sh"
 
   - name: nss-db-2.44
     summary: GNU C Library NSS database support
@@ -363,6 +631,16 @@ outputs:
         - glibc-2.44 = ${package.version}-${package.release}
       provides:
         - nss-db = ${package.version}-${package.release}
+    tests:
+      - name: rpc-database
+        packages: [bash-binsh, coreutils, make, gawk, grep, libc-bin-2.44]
+        script: |
+          mkdir db
+          make -f /var/db/Makefile VAR_DB="$PWD/db" DATABASES=/etc/rpc
+          test -s db/rpc.db
+          makedb -u db/rpc.db > database.txt
+          grep '^.portmapper ' database.txt
+          grep '^=100000 ' database.txt
 
   - name: glibc-2.44-devel
     summary: GNU C Library development headers and libraries
@@ -398,11 +676,8 @@ outputs:
       provides:
         - glibc-devel = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages:
-          - binutils
-          - gcc
-          - grep
+      - name: pinned-linker-scripts
+        packages: [bash-binsh, coreutils]
         script: |
           set -eu
           libdir="$LIBDIR"
@@ -418,6 +693,10 @@ outputs:
             *"$libdir/libm.so-2.44"*) ;;
             *) echo "libm.so is not pinned"; exit 1 ;;
           esac
+      - name: development-libraries
+        packages: [bash-binsh, coreutils]
+        script: |
+          libdir="$LIBDIR"
           test -f "$libdir/libc_nonshared.a"
           test -f "$libdir/libpthread.a"
           for so in libanl.so libBrokenLocale.so libc_malloc_debug.so \
@@ -427,46 +706,20 @@ outputs:
             test -f "$libdir/$so" || { echo "$libdir/$so is not a regular file"; exit 1; }
             test ! -L "$libdir/$so" || { echo "$libdir/$so is still a symlink"; exit 1; }
           done
-          cat >/tmp/glibc-devel-test.c <<'EOF'
-          #define _GNU_SOURCE
-          #include <gnu/libc-version.h>
-          #include <locale.h>
-          #include <math.h>
-          #include <pthread.h>
-          #include <stdio.h>
-          #include <string.h>
-
-          static void *worker(void *arg) {
-            (void)arg;
-            return NULL;
-          }
-
-          int main(void) {
-            if (setlocale(LC_ALL, "C.UTF-8") == NULL) return 1;
-            pthread_t thread;
-            if (pthread_create(&thread, NULL, worker, NULL) != 0) return 1;
-            pthread_join(thread, NULL);
-
-            char buf[8];
-            if (strlcpy(buf, "abc", sizeof buf) != 3) return 1;
-            if (strcmp(buf, "abc") != 0) return 1;
-
-            double x = log(exp(2.0));
-            if (fabs(x - 2.0) > 1e-9) return 1;
-
-            printf("%s\n", gnu_get_libc_version());
-            return 0;
-          }
-          EOF
-          gcc -O2 -Wall -Wextra -Werror -fstack-protector-all -pthread \
-            -Wl,--hash-style=gnu \
-            -o /tmp/glibc-devel-test /tmp/glibc-devel-test.c -lm
-          readelf -d /tmp/glibc-devel-test | grep -q GNU_HASH
-          /tmp/glibc-devel-test
-          if readelf -d /tmp/glibc-devel-test |
-              grep -q '\.so-'; then
-            echo "test binary links a pinned library soname"; exit 1
-          fi
+      - name: startup-object-branch-protection
+        packages: [bash-binsh, coreutils, binutils, grep]
+        files: tests
+        script: |
+          bash "$TEST_FILES/crt-branch-protection.sh" "$LIBDIR" "$(uname -m)"
+      - name: dynamic-linkage
+        packages: [bash-binsh, gcc, binutils, grep]
+        files: tests
+        script: |
+          gcc -O2 -Wall -Wextra -Werror -fstack-protector-all -pthread -Wl,--hash-style=gnu "$TEST_FILES/runtime.c" -lm -o runtime
+          readelf -d runtime > dynamic.txt
+          grep -F GNU_HASH dynamic.txt
+          if grep -F '.so-' dynamic.txt; then exit 1; fi
+          test "$(./runtime)" = "${package.version}"
 
   - name: glibc-2.44-static
     summary: GNU C Library static libraries
@@ -489,6 +742,15 @@ outputs:
         - glibc-2.44-devel = ${package.version}-${package.release}
       provides:
         - glibc-static = ${package.version}-${package.release}
+    tests:
+      - name: static-runtime
+        packages: [bash-binsh, gcc, binutils, grep]
+        files: tests
+        script: |
+          gcc -static -O2 -pthread "$TEST_FILES/runtime.c" -lm -o static-runtime
+          ./static-runtime threads
+          readelf -l static-runtime > segments.txt
+          if grep -F INTERP segments.txt; then exit 1; fi
 
   - name: glibc-2.44-doc
     summary: GNU C Library documentation
