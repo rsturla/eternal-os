@@ -76,9 +76,23 @@ outputs:
     license:
     - /usr/share/licenses/python-${matrix.python.version}-editables/**
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - from editables import EditableProject; p = EditableProject("demo", "/tmp"); p.add_to_path("."); assert
-      list(p.files())
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("editables") == "${package.version}"
+      PY
+  - name: source-changes
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" EditableTests.test_source_changes
+  - name: path-entry
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" EditableTests.test_path_entry
+  - name: dotted-mapping
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" EditableTests.test_dotted_mapping
