@@ -1,9 +1,11 @@
-name: Rehearse rolling publication
+name: Publish to private staging
 on:
+  workflow_dispatch:
   push:
     branches: [build-infrastructure]
     paths:
       - .github/workflows/publish-staging.yml
+      - scripts/eternal_build/services/publication.py
       - scripts/eternal_build/services/publisher.py
       - scripts/eternal_build/services/rolling.py
       - scripts/publish-repo.sh
@@ -12,30 +14,55 @@ on:
 
 permissions:
   contents: read
+  actions: read
+
+concurrency: publish-staging-${{ github.event_name }}
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/build-infrastructure'
     runs-on: ubuntu-26.04
     environment: acceptance-staging
-    timeout-minutes: 10
+    timeout-minutes: 90
     env:
       PYTHONPATH: scripts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: ./.github/actions/setup-rpmx
-      - name: Assemble two complete test repositories
+      - name: Install publication client
         run: |
           python3 -m venv "$RUNNER_TEMP/publisher"
           "$RUNNER_TEMP/publisher/bin/pip" install boto3==1.44.4
-          python3 tests/stage_publication.py prepare
-      - name: Verify conditional publication and replay in private R2
+      - name: Assemble test inputs
+        if: github.event_name == 'push'
+        run: python3 tests/stage_publication.py prepare
+      - name: Upload accepted test candidate
+        if: github.event_name == 'push'
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-candidate
+          path: update/candidate/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Publish confirmed integrations or rehearse on disposable data
         env:
+          CANDIDATE_ID: ${{ steps.candidate.outputs.artifact-id }}
+          GH_TOKEN: ${{ github.token }}
+          INTEGRATION_URL: ${{ vars.INTEGRATION_URL }}
+          PACKAGES_BASE_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
           AWS_ENDPOINT_URL: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
-        run: '"$RUNNER_TEMP/publisher/bin/python" tests/stage_publication.py rehearse'
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            "$RUNNER_TEMP/publisher/bin/python" -m eternal_build.services.publisher
+          else
+            "$RUNNER_TEMP/publisher/bin/python" tests/stage_publication.py rehearse
+          fi

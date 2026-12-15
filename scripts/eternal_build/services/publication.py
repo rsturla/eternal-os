@@ -192,10 +192,10 @@ def check_unsigned_retry(path: Path, checksum: str) -> None:
         raise ValueError('published RPM identity already has different content')
 
 
-def prepare_release(args: Release) -> None:
+def prepare_release(args: Release, *, revision='HEAD') -> None:
     """Stage accepted RPMs and unchanged baseline packages without a build."""
-    commit = subprocess.check_output(['git', '-C', ROOT, 'rev-parse', 'HEAD'], text=True).strip()
-    tree = subprocess.check_output(['git', '-C', ROOT, 'rev-parse', 'HEAD^{tree}'], text=True).strip()
+    commit = subprocess.check_output(['git', '-C', ROOT, 'rev-parse', revision], text=True).strip()
+    tree = subprocess.check_output(['git', '-C', ROOT, 'rev-parse', revision + '^{tree}'], text=True).strip()
     state = verify_candidate(args.candidate, tree, args.source_sha)
     if set(state['arches']) != set(graph.ARCHES):
         raise ValueError('release requires every production architecture')
@@ -267,7 +267,9 @@ def prepare_release(args: Release) -> None:
                         shutil.copy2(original, destination)
                         retained.add(destination)
         for arch in state['arches']:
-            for entry in state['baseline'][arch]:
+            # Accepted file URLs may refer to a different worker. Use the
+            # verified parent above for the actual bytes.
+            for entry in published[arch]:
                 if not incremental and entry['source'] not in replaced:
                     source = repo.baseline_rpm(entry, downloads)
                     destination = args.output / '_baseline' / arch / source.name
