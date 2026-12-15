@@ -1,5 +1,7 @@
 """Execution identities for the coordinator. These never authorize RPM reuse."""
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from hashlib import sha256
 import json
 import re
@@ -19,9 +21,9 @@ _FIELDS = {
 }
 
 
-def canonical(record: dict[str, str]) -> bytes:
+def canonical(record: Mapping[str, str]) -> bytes:
     """Accept only the flat ASCII string fields shared with the Worker."""
-    if not isinstance(record, dict) or not isinstance(record.get('schema'), str):
+    if not isinstance(record, Mapping) or not isinstance(record.get('schema'), str):
         raise ValueError('missing identity schema')
     fields = _FIELDS.get(record['schema'])
     if not fields or record.keys() != fields.keys() | {'schema'}:
@@ -29,21 +31,21 @@ def canonical(record: dict[str, str]) -> bytes:
     for key, pattern in fields.items():
         if not isinstance(record[key], str) or not re.fullmatch(pattern, record[key]):
             raise ValueError(f'invalid identity field: {key}')
-    return json.dumps(record, sort_keys=True, separators=(',', ':')).encode('ascii')
+    return json.dumps(dict(record), sort_keys=True, separators=(',', ':')).encode('ascii')
 
 
-def digest(record: dict[str, str]) -> str:
+def digest(record: Mapping[str, str]) -> str:
     return sha256(canonical(record)).hexdigest()
 
 
-def read(data: bytes) -> dict[str, str]:
+def read(data: bytes) -> Mapping[str, str]:
     record = json.loads(data.decode('ascii'))
     if canonical(record) != data:
         raise ValueError('noncanonical identity')
-    return record
+    return MappingProxyType(record)
 
 
-def assign(revision: str, work: str, expires: int, *, now: int) -> dict[str, str]:
+def assign(revision: str, work: str, expires: int, *, now: int) -> Mapping[str, str]:
     if type(expires) is not int:
         raise ValueError('invalid expiry')
     record = {'schema': 'assignment/v1', 'revision': revision, 'work': work,
@@ -51,10 +53,10 @@ def assign(revision: str, work: str, expires: int, *, now: int) -> dict[str, str
     canonical(record)
     if type(now) is not int or now < 0 or expires <= now:
         raise ValueError('expired assignment')
-    return record
+    return MappingProxyType(record)
 
 
-def verify_assignment(record: dict[str, str], expected_digest: str, *, now: int) -> None:
+def verify_assignment(record: Mapping[str, str], expected_digest: str, *, now: int) -> None:
     if (type(now) is not int or now < 0 or digest(record) != expected_digest or record['schema'] != 'assignment/v1'
             or int(record['expires']) <= now):
         raise ValueError('expired or mismatched assignment')

@@ -37,7 +37,9 @@ class ExecutionIdentity(unittest.TestCase):
     def test_vectors(self):
         for vector in VECTORS:
             record = identity.read(vector['text'].encode())
-            self.assertEqual(identity.digest(dict(reversed(record.items()))), vector['digest'])
+            self.assertEqual(identity.digest(dict(reversed(list(record.items())))), vector['digest'])
+            with self.assertRaises(TypeError):
+                record['schema'] = 'modified'
         for text in invalid():
             with self.subTest(text=text), self.assertRaises(ValueError):
                 identity.read(text.encode())
