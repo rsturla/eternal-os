@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Bindings } from "./env";
 import { checkRevision } from "./github/pull-request";
+import { Reports } from "./reports";
 import type { Delivery } from "./github/webhook";
 
 type Outcome =
@@ -12,14 +13,20 @@ type Outcome =
   | "unavailable";
 
 export class Deliveries extends DurableObject<Bindings> {
+  private readonly reports: Reports;
+
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
+    this.reports = new Reports(ctx.storage);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS probes (
       assignment TEXT PRIMARY KEY, run TEXT UNIQUE NOT NULL, consumed INTEGER NOT NULL)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS observations (
       delivery TEXT PRIMARY KEY, body TEXT UNIQUE NOT NULL,
       pr INTEGER NOT NULL, head TEXT NOT NULL, base TEXT NOT NULL,
       observed INTEGER NOT NULL, tip TEXT)`);
+    ctx.storage.sql.exec(
+      "CREATE INDEX IF NOT EXISTS observations_pr ON observations(pr)",
+    );
     // Legacy rows retain their replay keys but have no verified branch tip.
     const columns = ctx.storage.sql
       .exec("PRAGMA table_info(observations)")
@@ -52,41 +59,65 @@ export class Deliveries extends DurableObject<Bindings> {
     );
   }
 
+  async alarm() {
+    if (this.env.SHADOW_CHECKS === true) await this.reports.drain(this.env);
+  }
+
   async observe(event: Delivery): Promise<Outcome> {
     const { delivery, body, number, head, base } = event;
-    const sql = this.ctx.storage.sql;
-    if (
+    const { storage } = this.ctx;
+    const sql = storage.sql;
+    const seen = () =>
       sql
         .exec(
           "SELECT 1 FROM observations WHERE delivery=? OR body=?",
           delivery,
           body,
         )
-        .toArray().length
-    )
-      return "duplicate";
-    let tip: string;
-    try {
-      const result = await checkRevision(this.env, event);
-      if (typeof result === "string") return result;
-      tip = result.tip;
-    } catch {
-      return "unavailable";
-    }
-    // The GitHub read yields to other deliveries. The unique insert decides the winner.
-    const inserted = sql
-      .exec(
-        "INSERT INTO observations (delivery,body,pr,head,base,observed,tip) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING pr",
-        delivery,
-        body,
-        number,
-        head,
-        base,
-        Date.now(),
-        tip,
+        .toArray().length > 0;
+    const latest = () =>
+      sql
+        .exec<{ delivery: string }>(
+          "SELECT delivery FROM observations WHERE pr=? ORDER BY rowid DESC LIMIT 1",
+          number,
+        )
+        .toArray()[0]?.delivery;
+
+    // GitHub reads yield to other deliveries. Revalidate if another head won.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (seen()) return "duplicate";
+      const previous = latest();
+      let tip: string;
+      try {
+        const result = await checkRevision(this.env, event);
+        if (typeof result === "string") return result;
+        tip = result.tip;
+      } catch {
+        return "unavailable";
+      }
+      const enabled = this.env.SHADOW_CHECKS === true;
+      if (
+        enabled &&
+        ((await storage.getAlarm()) ?? Infinity) > Date.now() + 1000
       )
-      .toArray();
-    if (!inserted.length) return "duplicate";
-    return base === tip ? "observed" : "replan";
+        await storage.setAlarm(Date.now() + 1000);
+      if (seen()) return "duplicate";
+      if (latest() !== previous) continue;
+      storage.transactionSync(() => {
+        sql.exec(
+          "INSERT INTO observations (delivery,body,pr,head,base,observed,tip) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          delivery,
+          body,
+          number,
+          head,
+          base,
+          Date.now(),
+          tip,
+        );
+        if (enabled) this.reports.enqueue(delivery, number);
+      });
+      return base === tip ? "observed" : "replan";
+    }
+    return "unavailable";
   }
 }
