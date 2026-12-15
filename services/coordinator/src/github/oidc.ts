@@ -7,7 +7,7 @@ const githubKeys = createRemoteJWKSet(new URL("/.well-known/jwks", issuer), {
   timeoutDuration: 3000,
 });
 const ref = "refs/heads/build-infrastructure";
-const workflow = ".github/workflows/staging-replay.yml";
+const workflow = ".github/workflows/coordinator.yml";
 
 export async function verifyRunner(
   jwt: string,

@@ -60,9 +60,16 @@ revoked configuration fails closed.
 
 ## Deployment and rollback
 
-Run `npm run deploy:staging -- --dry-run` to inspect the bundle. Use
-`npm run deploy:staging` from a trusted checkout after tests pass. Only
-staging is configured. Do not reuse its Durable Object namespace in production.
+Only the [coordinator workflow](../../.github/workflows/coordinator.yml) deploys
+staging. Pull requests run tests. A matching push to `build-infrastructure`
+deploys after tests pass. Use `npm run bundle` for a local dry run.
+
+The `coordinator-staging` GitHub environment allows only that branch. Set
+`CLOUDFLARE_ACCOUNT_ID` as an environment variable and `CLOUDFLARE_API_TOKEN`
+as an environment secret. Grant **Individual Workers Editor** on the existing
+`eternal-build-staging` Worker only. The deploy step can replace Worker code,
+so protect changes to this workflow and its dependencies. Keep deployment
+credentials separate from the App key, storage and release credentials.
 
 Before App setup, open `/register` on the staging Worker to review the private
 GitHub App manifest. Install only on `rsturla/eternal-os`. Exchange the
@@ -74,23 +81,21 @@ on the integration.
 For key rotation, configure a second GitHub App key, deploy and check a
 signed delivery before revoking the old key. If an installation is revoked,
 retain its history and fix authorization before redelivery. To roll back,
-use `npx wrangler deployments list` and `npx wrangler rollback VERSION_ID`
-with a compatible SQLite schema and secret configuration. Do not delete
-the namespace. If bindings or migrations are incompatible, redeploy the
-last compatible source with the current bindings.
+revert the service change on the integration branch and let Actions deploy
+the compatible revision. Preserve the SQLite namespace and migration history.
 
 ## One-time hosted read
 
-The [staging workflow](../../.github/workflows/staging-replay.yml) runs only
+The [replay job](../../.github/workflows/coordinator.yml) runs only
 for an explicitly selected integration commit. It has no checkout and only
 requests an OIDC token. It cannot dispatch a build or satisfy a merge gate.
 
 1. Review the exact commit before pushing. Create an expiring
    `assignment/v1` with the manifest SHA-256 as its work digest. Generate
    a short-lived, path-style R2 GET URL scoped to that object only.
-2. Set the Worker secret `STAGING_PROBE` to JSON containing the full commit
+2. Set the GitHub environment secret `STAGING_PROBE` to JSON containing the full commit
    `sha`, canonical assignment string `assignment`, signed `url` and byte
-   count `size`. Keep this JSON out of GitHub and logs.
+   count `size`. Actions passes this JSON to the Worker as a secret. Never log it.
 3. Set the GitHub repository variable `ETERNAL_PROBE` to JSON containing
    only `sha`, the assignment digest as `assignment` and the manifest digest
    as `manifest`. Push the selected commit.
@@ -99,6 +104,7 @@ requests an OIDC token. It cannot dispatch a build or satisfy a merge gate.
    audience. It checks the object size and digest before recording the run ID
    and assignment together in SQLite. The runner verifies the returned bytes
    and expects HTTP 409 on replay.
-5. Remove both settings after the test. Confirm POST `/staging/replay`
+5. Remove both settings after the test. The next service deployment clears
+   the Worker value. Confirm POST `/staging/replay`
    returns 404. A lost response requires a new assignment and commit.
    This test grants no package upload or publication rights.

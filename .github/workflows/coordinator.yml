@@ -1,0 +1,100 @@
+name: Build coordinator
+on:
+  push:
+    branches: [build-infrastructure, main]
+    paths: &inputs
+      - services/coordinator/**
+      - tests/fixtures/identity.json
+      - tests/fixtures/wave.json
+      - scripts/eternal_build/planner/handoff.py
+      - tests/test_handoff.py
+      - scripts/eternal_build/domain/identity.py
+      - tests/test_identity.py
+      - .github/workflows/coordinator.yml
+  pull_request:
+    paths: *inputs
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    defaults:
+      run:
+        working-directory: services/coordinator
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: services/coordinator/package-lock.json
+      - run: npm ci
+      - run: npm run types && git diff --exit-code -- worker-configuration.d.ts
+      - run: npm run check
+      - run: npm test
+      - run: python3 -m unittest tests.test_identity tests.test_handoff
+        working-directory: .
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/build-infrastructure'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: coordinator-staging
+    concurrency:
+      group: coordinator-staging
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: services/coordinator
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Deploy the tested coordinator
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STAGING_PROBE: ${{ github.sha == fromJSON(vars.ETERNAL_PROBE || '{}').sha && secrets.STAGING_PROBE || 'disabled' }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          umask 077
+          config=$(mktemp --suffix=.json)
+          trap 'rm -f "$config"' EXIT
+          jq -n '{STAGING_PROBE: env.STAGING_PROBE}' > "$config"
+          ./node_modules/.bin/wrangler deploy --no-autoconfig --name eternal-build-staging --secrets-file "$config"
+
+  replay:
+    needs: deploy
+    if: github.sha == fromJSON(vars.ETERNAL_PROBE || '{}').sha
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Verify one staging manifest and reject replay
+        env:
+          ASSIGNMENT: ${{ fromJSON(vars.ETERNAL_PROBE || '{}').assignment }}
+          MANIFEST: ${{ fromJSON(vars.ETERNAL_PROBE || '{}').manifest }}
+        shell: bash
+        run: |
+          [[ "$ASSIGNMENT" =~ ^[0-9a-f]{64}$ && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+          audience="urn:eternal:staging:$ASSIGNMENT"
+          jwt=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -er '.value')
+          echo "::add-mask::$jwt"
+          url=https://eternal-build-staging.robertsturla.workers.dev/staging/replay
+          curl -fsS -X POST -H "Authorization: Bearer $jwt" "$url" -o manifest.json
+          echo "$MANIFEST  manifest.json" | sha256sum -c -
+          jq -e '.schema == "shadow/v1" and (.files | has("candidate.json"))' manifest.json
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $jwt" "$url")
+          [[ "$status" == 409 ]]
