@@ -534,7 +534,7 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
             report = json.loads((reused / f'accepted-{package}-{self.arch}/{package}/{self.arch}/acceptance/results.json').read_text())
             self.assertEqual(report['outcome'], 'passed')
 
-    def test_fresh_binary_worker_needs_only_the_bundle_and_input_archive(self):
+    def test_fresh_binary_worker_needs_only_the_bundle_and_locked_payloads(self):
         project = self.scenario('offline-worker')
         waves = load(project, 'build-waves')
         planner = load(project, 'build-transaction')
@@ -562,11 +562,16 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         wire.write_bytes(worker.identity.canonical(assignment))
         batch = project / '.work/batch.json'
         source = worker.artifacts.digest(prepared / 'bundle/manifest.json')
+        payloads = project / '.work/locked-payloads'
+        keys = worker.native_inputs.locked(prepared / f'bundle/inputs/{self.arch}.json',
+                                           manifest['targets'][self.arch]['inputs'])
+        worker.native_inputs.pack(payloads, self.cache, keys)
+        shutil.rmtree(prepared / 'inputs')
         batch.write_text(json.dumps({'schema': 'native-batch/v1', 'assignment': worker.identity.digest(assignment),
                                      'arch': self.arch, 'items': [{'name': 'wave-b', 'source': source}]}))
         command(project, 'scripts/eternal-build', 'worker', 'native-batch',
                 '--batch', batch, '--expected', worker.artifacts.digest(batch), '--assignment', wire,
-                '--inputs', prepared.parent, '--state', checkpoint,
+                '--inputs', prepared.parent, '--state', checkpoint, '--payload-store', payloads,
                 '--output', project / '.work/offline-output', '--cache', project / '.work/fresh-cache/cas',
                 '--rpmx', self.rpmx)
         output = project / f'.work/offline-output/wave-b/{self.arch}'

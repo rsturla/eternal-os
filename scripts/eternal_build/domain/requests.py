@@ -48,7 +48,7 @@ class Prepare:
 class Rebuild:
     arch: str
     bundle: Path
-    inputs: Path
+    inputs: Path | None
     cache: Path
     output: Path
     rpmx: str
@@ -135,3 +135,4 @@ class NativeBatch:
     output: Path
     cache: Path
     rpmx: str
+    payload_store: Path | None = None

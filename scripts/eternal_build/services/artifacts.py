@@ -18,6 +18,7 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 
 from eternal_build.adapters import rpmx as recipe_inputs
+from eternal_build.services import native_inputs
 from eternal_build.adapters.events import operation, identity
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters.repository import frozen_view
@@ -275,17 +276,21 @@ def rebuild(args: Rebuild) -> None:
     if data.get('repository_id'):
         if not args.transaction or digest(args.transaction) != data['repository_id']:
             raise ValueError('binary build needs the original transaction state')
-    # The verified input archive contains the complete locked CAS closure.
+    # The verified archive or batch cache contains the locked CAS closure.
     # Rebuilding does not resolve repositories or need the source worker's
     # filesystem. A fresh worker may use a different cache location.
     target = data['targets'][args.arch]
     if target['file'] != f'{args.arch}.tar.gz':
         raise ValueError('invalid target input filename')
-    archive = args.inputs / target['file']
-    verify_file(archive, target['sha256'])
     record = args.bundle / 'inputs' / f'{args.arch}.json'
-    verify_file(record, target['inputs'])
-    import_inputs(archive, args.cache)
+    if args.inputs is None:
+        for key in native_inputs.locked(record, target['inputs']):
+            native_inputs.verify(args.cache, key)
+    else:
+        archive = args.inputs / target['file']
+        verify_file(archive, target['sha256'])
+        verify_file(record, target['inputs'])
+        import_inputs(archive, args.cache)
     output = args.output / data['package'] / args.arch
     if output.exists():
         raise ValueError(f'output already exists: {output}')

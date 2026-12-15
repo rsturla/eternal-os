@@ -9,6 +9,8 @@ on:
       - scripts/eternal_build/services/acceptance_inputs.py
       - scripts/shadow-acceptance.py
       - tests/test_acceptance_inputs.py
+      - scripts/eternal_build/services/native_inputs.py
+      - tests/test_native_inputs.py
   workflow_dispatch:
     inputs:
       arch:
@@ -44,7 +46,8 @@ jobs:
           R2_STAGING_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
         run: |
           "$RUNNER_TEMP/staging/bin/python" -m unittest -v \
-            tests.test_acceptance_inputs.AcceptanceInputs.test_private_staging_round_trip
+            tests.test_acceptance_inputs.AcceptanceInputs.test_private_staging_round_trip \
+            tests.test_native_inputs.NativeInputs.test_private_staging_round_trip
 
   build:
     if: >-
