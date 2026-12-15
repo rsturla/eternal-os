@@ -119,7 +119,7 @@ jobs:
             if [ "$QUEUED" = true ]; then
               options+=(--queue-base "$BASE_REF")
               if [ "$RESTORED" = true ]; then options+=(--checkpoint .work/previous/state.json); fi
-            elif [ -n "$PR_NUMBER" ]; then
+            elif [[ -n "$PR_NUMBER" || "$GITHUB_REF" == refs/heads/build-infrastructure ]]; then
               options+=(--published-base "$BASE_REF")
             fi
             ./scripts/eternal-build init "${options[@]}" --state .work/transaction/state.json \
