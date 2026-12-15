@@ -32,7 +32,7 @@ def load(project, name):
     # Each fixture has its own checkout, recipe catalog and production inputs.
     modules = {'build-waves': 'execution', 'build-transaction': 'transaction',
                'transaction-artifacts': 'publication', 'acceptance-inputs': 'acceptance_inputs',
-               'shadow': 'shadow'}
+               'shadow': 'shadow', 'native-batch': 'native_batch'}
     with patch.dict(sys.modules), patch.object(sys, 'path', [str(project / 'scripts'), *sys.path]):
         for key in list(sys.modules):
             if key == 'eternal_build' or key.startswith('eternal_build.'):
@@ -542,7 +542,7 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         artifacts = project / '.work/artifacts'
         waves.LocalExecutor(artifacts, self.cache, self.rpmx).build_wave(state)
         self.advance(planner, state, artifacts)
-        prepared = project / '.work/prepared-b'
+        prepared = project / '.work/batch-inputs/wave-b'
         command(project, 'scripts/eternal-build', 'worker', 'prepare', '--package', 'wave-b',
                 '--output', prepared, '--transaction', state, '--candidates', artifacts,
                 '--cache', self.cache, '--rpmx', self.rpmx)
@@ -552,11 +552,27 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         artifacts.rename(project / '.work/saved-artifacts')
         # This worker has no assembled roots, RPM cache, repository snapshot,
         # candidate artifacts, or access to the coordinator's transaction file.
-        command(project, 'scripts/eternal-build', 'worker', 'rebuild',
-                '--bundle', prepared / 'bundle', '--inputs', prepared / 'inputs', '--arch', self.arch,
+        worker = load(project, 'native-batch')
+        checkpoint = prepared / 'bundle/transaction.json'
+        revision = 'a' * 64
+        work = hashlib.sha256(worker.encode(checkpoint, revision)).hexdigest()
+        now = int(time.time())
+        assignment = worker.identity.assign(revision, work, now + 1800, now=now)
+        wire = project / '.work/assignment.json'
+        wire.write_bytes(worker.identity.canonical(assignment))
+        batch = project / '.work/batch.json'
+        source = worker.artifacts.digest(prepared / 'bundle/manifest.json')
+        batch.write_text(json.dumps({'schema': 'native-batch/v1', 'assignment': worker.identity.digest(assignment),
+                                     'arch': self.arch, 'items': [{'name': 'wave-b', 'source': source}]}))
+        command(project, 'scripts/eternal-build', 'worker', 'native-batch',
+                '--batch', batch, '--expected', worker.artifacts.digest(batch), '--assignment', wire,
+                '--inputs', prepared.parent, '--state', checkpoint,
                 '--output', project / '.work/offline-output', '--cache', project / '.work/fresh-cache/cas',
-                '--transaction', prepared / 'bundle/transaction.json', '--rpmx', self.rpmx)
+                '--rpmx', self.rpmx)
         output = project / f'.work/offline-output/wave-b/{self.arch}'
+        receipt = json.loads((output / 'target.json').read_bytes())
+        self.assertEqual(receipt['source'], source)
+        self.assertEqual(receipt['manifest'], worker.artifacts.digest(output / 'source-manifest.json'))
         rpm, = output.glob('*.rpm')
         self.assertTrue(rpm.is_file())
         record = json.loads((output / 'source-manifest.json').read_text())

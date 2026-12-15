@@ -208,6 +208,31 @@ preserves the history and the 32-wave limit. A changed recipe starts a
 new comparison window. The last saved checkpoint remains available for
 inspection and resume. Only a settled transaction can proceed to sealing.
 
+### Native batch replay
+
+The staging worker accepts a subset of a frozen build wave. Pass the exact
+`assignment/v1` bytes and checkpoint along with a `native-batch/v1` file
+from the [coordinator](../services/coordinator/src/transactions/batches.ts).
+The trusted dispatcher must supply the expected digest separately. Computing
+it from an untrusted download would let the worker substitute other inputs.
+
+```sh
+./scripts/eternal-build worker native-batch --state state.json \
+  --assignment assignment.json --batch batch.json --expected "$BATCH_SHA256" \
+  --inputs staged --cache .work/batch-cas --output .work/results
+```
+
+Each item names a source and the SHA-256 of its verified
+`staged/NAME/bundle/manifest.json`. Supply its pinned architecture archive
+in `staged/NAME/inputs/`. The worker checks the planner decision, architecture,
+recipe, release and source view. Separate build roots share one job-local
+cache. A successful build atomically adds `NAME/ARCH/` to the output with a
+`target.json` reference to its binary manifest. Collect complete directories
+even if a later build fails. The verifier must check the active run, source,
+locks and RPM contents before recording any result. The hosted fixture
+exercises this interface with a synthetic assignment. Production workflows
+still use individual jobs.
+
 ## Merge freshness
 
 An unrelated change on main can leave a PR's RPMs valid. The merge queue

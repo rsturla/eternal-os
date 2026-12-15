@@ -123,3 +123,15 @@ class Release:
     output: Path
     signing_key: Path | None = None
     incremental: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class NativeBatch:
+    batch: Path
+    expected: str
+    assignment: Path
+    state: Path
+    inputs: Path
+    output: Path
+    cache: Path
+    rpmx: str
