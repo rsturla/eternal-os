@@ -8,12 +8,17 @@ on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: Seed the main coordinator from INTEGRATION_PIN before activation
+        type: boolean
+        default: false
 
 permissions: {}
 concurrency: prepare-queue
 jobs:
   reconcile:
-    if: vars.INTEGRATION_URL != '' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (vars.INTEGRATION_URL != '' || inputs.bootstrap)
     runs-on: ubuntu-26.04
     permissions:
       actions: write
@@ -26,14 +31,18 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+      - name: Install the recipe parser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/queue"
+          "$RUNNER_TEMP/queue/bin/pip" install PyYAML==6.0.3
       - name: Confirm main and prepare open pull requests
         env:
           GH_TOKEN: ${{ github.token }}
           COMPLETED_WORKFLOW: ${{ github.event.workflow_run.name }}
-          INTEGRATION_URL: ${{ vars.INTEGRATION_URL }}
-          MAX_UNPUBLISHED: ${{ vars.MAX_UNPUBLISHED || '2' }}
-          STAGE_PUBLICATION: ${{ vars.STAGE_PUBLICATION }}
+          INTEGRATION_URL: ${{ vars.INTEGRATION_URL || 'https://eternal-build-production.robertsturla.workers.dev/integration' }}
+          BOOTSTRAP: ${{ inputs.bootstrap && !vars.INTEGRATION_URL }}
+          PREPARATION_WINDOW: '3'
           INTEGRATION_PIN: ${{ vars.INTEGRATION_PIN }}
           ROLLING_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}/rolling
           PYTHONPATH: scripts
-        run: python3 -m eternal_build.services.queue
+        run: '"$RUNNER_TEMP/queue/bin/python" -m eternal_build.services.queue'

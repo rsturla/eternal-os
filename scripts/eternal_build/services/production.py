@@ -1,0 +1,107 @@
+"""Synchronize queue preparation with the protected main Release workflow."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from eternal_build.adapters import github
+from eternal_build.services import integration, refresh
+from eternal_build.services.integration import git
+
+
+def eligible(base, tree):
+    return not git('diff', '--no-renames', '--name-only', '-z', base, tree, '--',
+                   ':(exclude)packages/**', ':(exclude)docs/**/*.md', ':(exclude)README.md')
+
+
+def initial(pin, url, main):
+    """Allow an explicitly pinned main tip ahead of rolling only for non-build changes."""
+    if pin['main'] != main:
+        raise ValueError('main moved since the production pin was created')
+    actual = integration.published(url)
+    state = integration.seed(pin['rolling'], actual, actual['commit'])
+    if not refresh.covers(Path.cwd(), actual['commit'], main):
+        raise ValueError('rolling does not cover main')
+    return dict(state, commit=main, tree=git('rev-parse', main + '^{tree}'))
+
+
+def receipt(commit):
+    """Only trust the publisher's local hashes from a successful main push."""
+    runs = github.api(f'actions/workflows/release.yml/runs?event=push&branch=main&head_sha={commit}')['workflow_runs']
+    for run in runs:
+        if (run['path'] != '.github/workflows/release.yml' or run['head_branch'] != 'main'
+                or run['head_sha'] != commit or run['event'] != 'push' or run['conclusion'] != 'success'
+                or run['repository']['full_name'] != os.environ['GITHUB_REPOSITORY']):
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            github.download(run['id'], 'rolling-pin', Path(tmp))
+            return json.loads((Path(tmp) / 'pin.json').read_bytes())
+    return None
+
+
+def advance(state, main, url, merged):
+    """Hold the next admission until the previous Release has finished."""
+    if state['commit'] == main:
+        return state
+    pin = receipt(main)
+    if pin is None:
+        print('Waiting for a successful Release on', main)
+        return None
+    tree = git('rev-parse', main + '^{tree}')
+    base = state['commit']
+    git('merge-base', '--is-ancestor', base, main)
+    if eligible(base, tree):
+        confirmed = integration.confirm(state, main, merged)
+        pending = confirmed['unpublished']
+        if bool(pending) != bool(pin):
+            raise ValueError('release does not match the prepared selection')
+        source = pending[0]['source'] if pending else None
+    else:
+        # Infrastructure uses the original queue planner. Bind the queue marker
+        # to the exact previous main, including for multi-commit rebases.
+        group = github.queued_source(tree, base)
+        if not group:
+            raise ValueError('missing infrastructure queue marker for this base')
+        source = group
+    if pin:
+        if (pin['commit'] != main or pin['tree'] != tree or pin['source'] != source
+                or pin['rolling'] != integration.published(url)
+                or pin['rolling']['commit'] != main or pin['rolling']['tree'] != tree):
+            raise ValueError('rolling differs from the accepted release')
+        published = pin['rolling']
+    else:
+        if not refresh.covers(Path.cwd(), base, main):
+            raise ValueError('release skipped a package change')
+        published = state['published']
+    return dict(state, commit=main, tree=tree, ready={}, attempts={}, published=published,
+                generation=published['manifest'], parent=state['generation'])
+
+
+def window(pulls, size):
+    """Spend runners on the front of the queue before other open PRs."""
+    owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
+    query = '''query($owner:String!, $repo:String!, $count:Int!) {
+      repository(owner:$owner, name:$repo) {
+        mergeQueue(branch:"main") { entries(first:$count) { nodes { pullRequest { number } } } }
+      }
+    }'''
+    result = json.loads(subprocess.check_output([
+        'gh', 'api', 'graphql', '-f', 'query=' + query, '-f', 'owner=' + owner,
+        '-f', 'repo=' + repo, '-F', 'count=' + str(size)]))
+    entries = result['data']['repository']['mergeQueue']['entries']['nodes']
+    order = {entry['pullRequest']['number']: i for i, entry in enumerate(entries)}
+    candidates = [p for p in pulls if not p['draft']
+                  and (p['head']['repo'] or {}).get('full_name') == os.environ['GITHUB_REPOSITORY']]
+    return sorted(candidates, key=lambda p: order.get(p['number'], size))[:size]
+
+
+if __name__ == '__main__':
+    # Hash local output, never the CDN, when the publisher issues its receipt.
+    result = {}
+    if os.environ['SKIP'] != 'true':
+        rolling = integration.published(Path('site/rolling').resolve().as_uri())
+        result = dict(commit=git('rev-parse', 'HEAD'), tree=git('rev-parse', 'HEAD^{tree}'),
+                      source=os.environ['SOURCE_SHA'], rolling=rolling)
+    Path('pin.json').write_text(json.dumps(result))

@@ -73,6 +73,8 @@ export default {
       const saved = await repo.integration(update);
       return saved ? Response.json(saved) : new Response(null, { status: 409 });
     }
+    if (env.INTEGRATION_BRANCH === "main")
+      return new Response(null, { status: 404 });
     if (request.method !== "POST" || new URL(request.url).pathname !== "/next")
       return new Response(null, { status: 404 });
     const step = await authenticate(env, request).catch(() => null);

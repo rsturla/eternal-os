@@ -10,7 +10,7 @@ import time
 
 from eternal_build.adapters import github, repository
 from eternal_build.planner.inputs import check_overlap
-from eternal_build.services import integration, publication
+from eternal_build.services import integration, production, publication
 from eternal_build.services.integration import git
 
 
@@ -88,8 +88,7 @@ def prepare(state, pull):
             raise ValueError('unexpected test merge tree')
         # Dispatch executes the workflow at the new ref. Only prepare data
         # changes automatically, including both sides of any rename.
-        if git('diff', '--no-renames', '--name-only', '-z', base, tree, '--',
-               ':(exclude)packages/**', ':(exclude)docs/**/*.md', ':(exclude)README.md'):
+        if not production.eligible(base, tree):
             raise ValueError('automatic preparation only supports packages and documentation')
         target = 'refs/heads/' + ref
         remote = git('ls-remote', 'origin', target).split()
@@ -159,11 +158,27 @@ def stage_publication(state):
 def reconcile():
     record = integration.read()
     main = git('rev-parse', 'origin/main')
-    if not record['version']:
+    size = int(os.getenv('PREPARATION_WINDOW', '0'))
+    bootstrap = os.getenv('BOOTSTRAP') == 'true'
+    if not record['version'] or bootstrap:
         pin = json.loads(os.environ['INTEGRATION_PIN'])
-        record = integration.save(record, integration.seed(pin, integration.published(os.environ['ROLLING_URL']), main))
+        url = os.environ['ROLLING_URL']
+        seed = production.initial(pin, url, main) if size else integration.seed(pin, integration.published(url), main)
+        if record['state'] and record['state'].get('unpublished'):
+            raise ValueError('cannot reseed unpublished generations')
+        record = integration.save(record, seed)
+        if bootstrap:
+            if integration.read() != record:
+                raise ValueError('coordinator did not persist the pinned main tree')
+            print('Verified main coordinator at', main)
+            return
     previous = record['state']['attempts']
-    state = integration.confirm(record['state'], main, merged)
+    if size:
+        state = production.advance(record['state'], main, os.environ['ROLLING_URL'], merged)
+        if state is None:
+            return
+    else:
+        state = integration.confirm(record['state'], main, merged)
     confirmed = state != record['state']
     if confirmed:
         record = integration.save(record, state)
@@ -191,6 +206,8 @@ def reconcile():
     for number in set(state['attempts']) - {str(p['number']) for p in pulls}:
         state['attempts'].pop(number)
         state['ready'].pop(number, None)
+    if size:
+        pulls = production.window(pulls, size)
     for pull in pulls:
         if pull['draft'] or (pull['head']['repo'] or {}).get('full_name') != os.environ['GITHUB_REPOSITORY']:
             continue

@@ -39,7 +39,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
+        with:
+          fetch-depth: 0
       - name: Locate accepted candidate
         id: candidate
         env:
@@ -121,6 +122,21 @@ jobs:
           fi
           ./scripts/publish-bucket.sh "${args[@]}"
 
+      - name: Record the local publication hashes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          SKIP: ${{ steps.candidate.outputs.skip }}
+          SOURCE_SHA: ${{ steps.candidate.outputs.source_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m eternal_build.services.production
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        name: Save the rolling pin
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: rolling-pin
+          path: pin.json
+          if-no-files-found: error
+          overwrite: true
       - name: Remove signing keys
         if: always()
         run: rm -f "$RUNNER_TEMP/signing/rpmx.asc" "$RUNNER_TEMP/signing/rpmx.asc.pub"
