@@ -61,18 +61,53 @@ outputs:
     - python3.14
     - ninja-build
   tests:
-  - name: build-project
+  - name: installed-library
     packages:
+      - bash
       - gcc
       - glibc-devel
+      - coreutils
+    files: tests
     script: |
-      mkdir /tmp/meson-test
-      cd /tmp/meson-test
-      printf "project('smoke', 'c')\nexecutable('smoke', 'main.c')\n" > meson.build
-      printf 'int main(void) { return 0; }\n' > main.c
-      meson setup build --wrap-mode=nodownload
+      meson setup build "$TEST_FILES" --prefix=/usr --libdir=lib --wrap-mode=nodownload
       meson compile -C build
-      ./build/smoke
+      meson test -C build --print-errorlogs
+      DESTDIR="$PWD/dest" meson install -C build
+      LD_LIBRARY_PATH="$PWD/dest/usr/lib" ./dest/usr/bin/probe
+  - name: clean-rebuild
+    packages:
+      - bash
+      - gcc
+      - glibc-devel
+      - coreutils
+    files: tests
+    script: |
+      meson setup build "$TEST_FILES" --wrap-mode=nodownload
+      meson compile -C build
+      test -x build/probe
+      meson compile -C build --clean
+      test ! -f build/probe
+      meson compile -C build
+      meson test -C build --print-errorlogs
+    artifacts:
+      - build/meson-logs
+  - name: invalid-project
+    packages:
+      - bash
+      - gcc
+      - glibc-devel
+      - coreutils
+    script: |
+      mkdir invalid
+      printf "project('invalid', 'c')\nerror('intentional failure')\n" > invalid/meson.build
+      if meson setup invalid-build invalid --wrap-mode=nodownload >invalid.stdout 2>invalid.stderr; then exit 1; fi
+      case "$(cat invalid.stdout invalid.stderr)" in
+        *'ERROR: Problem encountered: intentional failure'*) ;;
+        *) echo 'Meson did not report the intentional project failure' >&2; exit 1 ;;
+      esac
+    artifacts:
+      - invalid.stdout
+      - invalid.stderr
 - name: meson-doc
   arch: noarch
   files:

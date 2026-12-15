@@ -82,9 +82,23 @@ outputs:
     - python-${matrix.python.version}-vcs-versioning
     - python-${matrix.python.version}-packaging
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - from setuptools_scm import get_version; import os, tempfile; os.chdir(tempfile.mkdtemp()); version =
-      get_version(root=".", fallback_version="1.2.3"); assert version == "1.2.3", version
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("setuptools-scm") == "${package.version}"
+      PY
+  - name: explicit-fallback-without-vcs
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" VersionTests.test_explicit_fallback_without_vcs
+  - name: missing-vcs-and-fallback-is-an-error
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" VersionTests.test_missing_vcs_and_fallback_is_an_error
+  - name: distribution-specific-override
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" VersionTests.test_distribution_specific_override
