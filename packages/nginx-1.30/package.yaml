@@ -146,65 +146,34 @@ outputs:
           sed -i 's/listen       80;/listen       8080;/' /etc/nginx/nginx.conf
           # The sandbox cannot chown cache directories to the worker account.
           nginx -t -g 'user root;'
-      - name: serve-http-and-https
-        packages: [curl, openssl, grep]
+      - name: version
+        packages: [bash-binsh, grep]
         script: |
           nginx -v 2>&1 | grep -F 'nginx/${package.version}'
+      - name: http2-module
+        packages: [bash-binsh, grep]
+        script: |
           nginx -V 2>&1 | grep -F -- '--with-http_v2_module'
-          work=$(mktemp -d)
-          chmod 0755 "$work"
-          mkdir "$work/html"
-          printf 'eternal nginx test\n' > "$work/html/index.html"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
-            -subj /CN=localhost -addext subjectAltName=DNS:localhost \
-            -keyout "$work/key.pem" -out "$work/cert.pem"
-          cat > "$work/nginx.conf" <<EOF
-          pid $work/nginx.pid;
-          error_log stderr;
-          events {}
-          http {
-              access_log off;
-              client_body_temp_path $work/client_temp;
-              proxy_temp_path $work/proxy_temp;
-              fastcgi_temp_path $work/fastcgi_temp;
-              uwsgi_temp_path $work/uwsgi_temp;
-              scgi_temp_path $work/scgi_temp;
-              server {
-                  listen 127.0.0.1:8080;
-                  listen 127.0.0.1:8443 ssl;
-                  server_name localhost;
-                  http2 on;
-                  ssl_certificate $work/cert.pem;
-                  ssl_certificate_key $work/key.pem;
-                  root $work/html;
-                  location = /status { stub_status; }
-                  location ~ ^/regex/[0-9]+$ { return 200 "pcre works\n"; }
-              }
-          }
-          EOF
-          nginx -t -e stderr -c "$work/nginx.conf"
-          nginx -e stderr -c "$work/nginx.conf" -g 'daemon off;' &
-          server=$!
-          trap 'kill -QUIT "$server"; wait "$server"; rm -rf "$work"' EXIT
-          curl --fail --silent --show-error --noproxy '*' \
-            --retry 5 --retry-connrefused --retry-delay 1 \
-            http://127.0.0.1:8080/ > "$work/http"
-          test "$(cat "$work/http")" = 'eternal nginx test'
-          curl --fail --silent --show-error --noproxy '*' \
-            --cacert "$work/cert.pem" --resolve localhost:8443:127.0.0.1 \
-            https://localhost:8443/ > "$work/https"
-          test "$(cat "$work/https")" = 'eternal nginx test'
-          protocol=$(curl --fail --silent --show-error --noproxy '*' --http2 \
-            --cacert "$work/cert.pem" --resolve localhost:8443:127.0.0.1 \
-            --output "$work/http2" --write-out '%{http_version}' https://localhost:8443/)
-          test "$protocol" = 2
-          test "$(cat "$work/http2")" = 'eternal nginx test'
-          curl --fail --silent --show-error --noproxy '*' \
-            http://127.0.0.1:8080/status > "$work/status"
-          grep -F 'Active connections:' "$work/status"
-          curl --fail --silent --show-error --noproxy '*' \
-            http://127.0.0.1:8080/regex/42 > "$work/regex"
-          test "$(cat "$work/regex")" = 'pcre works'
+      - name: serve-http
+        packages: [bash-binsh, coreutils, curl, openssl, grep]
+        files: tests
+        script: bash "$TEST_FILES/check-server.sh" http 18100
+      - name: serve-https
+        packages: [bash-binsh, coreutils, curl, openssl, grep]
+        files: tests
+        script: bash "$TEST_FILES/check-server.sh" https 18101
+      - name: serve-http2
+        packages: [bash-binsh, coreutils, curl, openssl, grep]
+        files: tests
+        script: bash "$TEST_FILES/check-server.sh" http2 18102
+      - name: serve-status
+        packages: [bash-binsh, coreutils, curl, openssl, grep]
+        files: tests
+        script: bash "$TEST_FILES/check-server.sh" status 18103
+      - name: serve-regex
+        packages: [bash-binsh, coreutils, curl, openssl, grep]
+        files: tests
+        script: bash "$TEST_FILES/check-server.sh" regex 18104
 
   - name: nginx-1.30-doc
     summary: NGINX 1.30 documentation and example configurations
