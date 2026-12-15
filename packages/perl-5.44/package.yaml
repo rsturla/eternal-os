@@ -170,18 +170,153 @@ outputs:
         # capability so the requirement resolves to the interpreter.
         - perl(:VERSION) = ${package.version}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, grep, bzip2-libs, zlib]
+      - name: version
+        packages: [bash-binsh, grep]
         script: |
-          perl5.44.0 -V:version | grep -F "version='${package.version}';" > /dev/null
-          perl5.44.0 -e 'use strict; use warnings; print "ok\n"' | grep -x ok > /dev/null
+          perl5.44.0 -V:version | grep -F "version='${package.version}';"
+      - name: configuration
+        packages: [bash-binsh, coreutils]
+        script: |
           perl5.44.0 -MConfig -e 'die unless $Config{myhostname} eq "localhost" && $Config{osvers} eq "4.9"'
-          perl5.44.0 -MIO::Socket::INET -e 'print "core modules load\n"'
-          perl5.44.0 -MCompress::Raw::Zlib -e 'print "zlib module loads\n"'
-          perl5.44.0 -MCompress::Raw::Bzip2 -e 'print "bzip2 module loads\n"'
-          # pod2man has no --version; it prints its usage instead.
-          pod2man --help > pod2man-help.txt
-          grep -F 'pod2man [--center' pod2man-help.txt > /dev/null
+      - name: socket-module
+        packages: [bash-binsh, coreutils]
+        script: |
+          perl5.44.0 -MIO::Socket::INET -e 'exit 0'
+      - name: pod2man-help
+        packages: [bash-binsh, grep]
+        script: |
+          pod2man --help > help
+          grep -F 'pod2man [--center' help
+      - name: core-list
+        packages: [bash-binsh]
+        script: |
+          perl5.44.0 - <<'PERL'
+          use strict;
+          use warnings;
+          use Test::More;
+          use Module::CoreList;
+          ok(Module::CoreList::is_core("strict", undef, $]),
+             "CoreList identifies strict in the running interpreter release");
+          done_testing;
+          PERL
+      - name: sha256
+        packages: [bash-binsh]
+        script: |
+          perl5.44.0 - <<'PERL'
+          use strict;
+          use warnings;
+          use Test::More;
+          use Digest::SHA qw(sha256_hex);
+          is(sha256_hex('abc'),
+             'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+             'SHA256 known vector');
+          done_testing;
+          PERL
+      - name: json
+        packages: [bash-binsh]
+        script: |
+          perl5.44.0 - <<'PERL'
+          use strict;
+          use warnings;
+          use Test::More;
+          use JSON::PP;
+          my $value = {answer => 42, values => [1, 2, 3]};
+          is_deeply(decode_json(encode_json($value)), $value, 'JSON roundtrip');
+          done_testing;
+          PERL
+      - name: storable
+        packages: [bash-binsh]
+        script: |
+          perl5.44.0 - <<'PERL'
+          use strict;
+          use warnings;
+          use Test::More;
+          use Storable qw(freeze thaw);
+          my $value = {answer => 42, values => [1, 2, 3]};
+          is_deeply(thaw(freeze($value)), $value, 'Storable roundtrip');
+          done_testing;
+          PERL
+      - name: base64
+        packages: [bash-binsh]
+        script: |
+          perl5.44.0 - <<'PERL'
+          use strict;
+          use warnings;
+          use Test::More;
+          use MIME::Base64;
+          my $payload = join('', map chr, 0..255) x 100;
+          is(decode_base64(encode_base64($payload)), $payload, 'base64 binary roundtrip');
+          done_testing;
+          PERL
+      - name: gzip
+        packages: [bash-binsh, bzip2-libs, zlib]
+        script: |
+          perl5.44.0 - <<'PERL'
+          use strict;
+          use warnings;
+          use Test::More;
+          use IO::Compress::Gzip qw(gzip);
+          use IO::Uncompress::Gunzip qw(gunzip);
+          my $payload = join('', map chr, 0..255) x 100;
+          my ($packed, $unpacked);
+          ok(gzip(\$payload => \$packed), 'gzip compression');
+          ok(gunzip(\$packed => \$unpacked), 'gzip decompression');
+          is($unpacked, $payload, 'gzip roundtrip');
+          done_testing;
+          PERL
+      - name: bzip2
+        packages: [bash-binsh, bzip2-libs, zlib]
+        script: |
+          perl5.44.0 - <<'PERL'
+          use strict;
+          use warnings;
+          use Test::More;
+          use IO::Compress::Bzip2 qw(bzip2);
+          use IO::Uncompress::Bunzip2 qw(bunzip2);
+          my $payload = join('', map chr, 0..255) x 100;
+          my ($packed, $unpacked);
+          ok(bzip2(\$payload => \$packed), 'bzip2 compression');
+          ok(bunzip2(\$packed => \$unpacked), 'bzip2 decompression');
+          is($unpacked, $payload, 'bzip2 roundtrip');
+          done_testing;
+          PERL
+      - name: numeric-sort
+        packages: [bash-binsh]
+        script: |
+          perl5.44.0 - <<'PERL'
+          use strict;
+          use warnings;
+          use Test::More;
+          my @numbers = sort {$a <=> $b} (4, 1, 3, 2);
+          is_deeply(\@numbers, [1, 2, 3, 4], 'numeric sorting');
+          done_testing;
+          PERL
+      - name: exception
+        packages: [bash-binsh]
+        script: |
+          perl5.44.0 - <<'PERL'
+          use strict;
+          use warnings;
+          use Test::More;
+          eval {die "expected"};
+          like($@, qr/expected/, 'exception');
+          done_testing;
+          PERL
+      - name: file-io
+        packages: [bash-binsh]
+        script: |
+          perl5.44.0 - <<'PERL'
+          use strict;
+          use warnings;
+          use Test::More;
+          open my $file, '>', 'payload' or die $!;
+          print $file '42';
+          close $file or die $!;
+          open $file, '<', 'payload' or die $!;
+          is(<$file>, '42', 'file IO');
+          close $file or die $!;
+          done_testing;
+          PERL
 
   - name: perl-5.44-default
     summary: Unversioned Perl 5.44 command names
@@ -200,11 +335,11 @@ outputs:
         - perl = ${package.version}-${package.release}
         - perl-interpreter = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, grep, bzip2-libs, zlib]
+      - name: default-interpreter
+        packages: [bash-binsh, coreutils]
         script: |
-          perl --version | grep -q 'v5\.44'
-          perl -e 'print "ok\n"' | grep -qx ok
+          test /usr/bin/perl -ef /usr/bin/perl5.44.0
+          perl -e 'die unless $^V eq "v${package.version}"'
 
   - name: perl-5.44-devel
     summary: Development files for Perl 5.44
@@ -224,22 +359,13 @@ outputs:
       run:
         - perl-5.44 = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, grep, bzip2-libs, zlib]
+      - name: embed
+        packages: [bash-binsh, gcc, glibc-devel, perl-5.44]
+        files: tests
         script: |
-          for header in /usr/lib64/perl5/5.44/CORE/perl.h /usr/lib/perl5/5.44/CORE/perl.h; do
-            test -e "$header" && break
-          done
-          test -e "$header"
-          # libperl lives in the versioned CORE directory, which is not on the
-          # loader's default path; an embedder has to record the rpath.
-          cc -I"$(dirname "$header")" -L"$(dirname "$header")" \
-             -Wl,-rpath,"$(dirname "$header")" -x c - -o /tmp/ext -lperl <<'EOF'
-          #include <EXTERN.h>
-          #include <perl.h>
-          int main(void) { return 0; }
-          EOF
-          /tmp/ext
+          core=$(perl5.44.0 -MConfig -e 'print "$Config{archlib}/CORE"')
+          gcc -I"$core" -L"$core" -Wl,-rpath,"$core" "$TEST_FILES/embed.c" -o embed -lperl
+          ./embed
 
   - name: perl-5.44-utils
     summary: Utilities distributed with Perl 5.44
@@ -274,19 +400,21 @@ outputs:
       run:
         - perl-5.44 = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, grep, bzip2-libs, zlib]
+      - name: supported-release
+        packages: [bash-binsh, grep]
         script: |
-          # corelist -v lists supported Perl releases, not the tool's version.
-          corelist -v > corelist-versions.txt
-          grep -Fx 'v${package.version}' corelist-versions.txt
-          prove --version
-          shasum --version
-          cat > /tmp/t.pl <<'EOF'
-          use Test::More tests => 1;
-          ok(1, 'prove runs');
-          EOF
-          prove -v /tmp/t.pl
+          corelist -v > releases
+          grep -Fx 'v${package.version}' releases
+      - name: prove
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          prove -v "$TEST_FILES/runtime.t"
+      - name: shasum
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf abc > input
+          test "$(shasum -a 256 input)" = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  input'
 
   - name: perl-5.44-doc
     summary: Documentation for Perl 5.44
