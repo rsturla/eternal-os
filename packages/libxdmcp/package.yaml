@@ -65,7 +65,7 @@ outputs:
       run:
         - libxdmcp = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
+      - name: allocate-array
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
@@ -80,6 +80,36 @@ outputs:
           EOF
           gcc /tmp/test.c $(pkg-config --cflags --libs xdmcp) -o /tmp/test
           /tmp/test
+      - name: network-byte-order
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <X11/Xdmcp.h>
+          int main(void) {
+              BYTE bytes[2] = {0};
+              XdmcpBuffer buffer = {.data = bytes, .size = sizeof bytes};
+              if (!XdmcpWriteCARD16(&buffer, 0x1234)) return 1;
+              return buffer.pointer != 2 || bytes[0] != 0x12 || bytes[1] != 0x34;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs xdmcp) -o probe
+          ./probe
+      - name: truncated-card16
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <X11/Xdmcp.h>
+          int main(void) {
+              BYTE bytes[] = {0x12};
+              XdmcpBuffer buffer = {
+                  .data = bytes, .size = sizeof bytes, .count = sizeof bytes
+              };
+              CARD16 value;
+              return XdmcpReadCARD16(&buffer, &value) != 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs xdmcp) -o probe
+          ./probe
 
 tests:
   - name: hardening
