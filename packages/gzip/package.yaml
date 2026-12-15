@@ -61,7 +61,7 @@ outputs:
       license:
         - /usr/share/licenses/gzip/COPYING
     tests:
-      - name: installed
+      - name: file-roundtrip
         packages: [bash-binsh, coreutils]
         script: |
           printf 'hello\n' > file
@@ -72,6 +72,46 @@ outputs:
           gzip file
           uncompress file.gz
           test "$(cat file)" = hello
+      - name: known-stream
+        packages: [bash-binsh, coreutils, diffutils]
+        files: tests
+        script: |
+          gzip -d -c "$TEST_FILES/vectors/known.gz" > known.output
+          cmp "$TEST_FILES/vectors/payload.bin" known.output
+      - name: binary-roundtrip
+        packages: [bash-binsh, coreutils, diffutils]
+        script: |
+          for i in {1..200}; do printf 'repeated payload %04d\000binary\377\n' "$i"; done > original
+          gzip -c original > compressed
+          gzip -t compressed
+          gzip -d -c compressed > restored
+          cmp original restored
+      - name: empty-stream
+        packages: [bash-binsh, coreutils]
+        script: |
+          : > empty
+          gzip -c empty > empty.compressed
+          gzip -d -c empty.compressed > empty.restored
+          [[ ! -s empty.restored ]]
+      - name: invalid-stream
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'not a compressed stream' > corrupt
+          status=0
+          gzip -d -c corrupt > invalid.out 2> invalid.log || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
+          test -s invalid.log
+      - name: truncated-stream
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          head -c 12 "$TEST_FILES/vectors/known.gz" > truncated
+          status=0
+          gzip -d -c truncated > partial.out 2> truncated.log || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
+          test -s truncated.log
 
   - name: gzip-doc
     summary: GNU gzip compression utility documentation
