@@ -54,18 +54,25 @@ outputs:
     dependencies:
       run: ['dav1d-libs = ${package.version}-${package.release}']
     tests:
-      - name: command
+      - name: version
         packages: [coreutils, grep]
         script: |
           dav1d --version 2>&1 | grep -F "${package.version}"
+      - name: decode-aom-frame
+        packages: [bash-binsh, coreutils, aom]
+        script: |
+          dd if=/dev/zero of=input.yuv bs=384 count=1
+          aomenc --i420 --width=16 --height=16 --fps=1/1 --limit=1 --cpu-used=6 --passes=1 --ivf -o input.ivf input.yuv
+          dav1d -i input.ivf -o decoded.yuv --muxer yuv
+          test "$(wc -c < decoded.yuv)" = 384
 
   - name: dav1d-libs
     files:
       include: ['/usr/lib*/lib*.so.*', /usr/share/licenses/dav1d-libs/**]
       license: [/usr/share/licenses/dav1d-libs/**]
     tests:
-      - name: load
-        packages: [python3, binutils, grep]
+      - name: elf-properties
+        packages: [bash-binsh, binutils, grep]
         script: |
           # The NASM objects declare SHSTK only. Keep checking it and Arm BTI.
           case "$RPMX_TARGET_ARCH" in
@@ -74,7 +81,10 @@ outputs:
             *) exit 1 ;;
           esac
           readelf -nW /usr/lib*/libdav1d.so.7 | grep -w "$property"
-          python3 -c 'import ctypes; ctypes.CDLL("libdav1d.so.7")'
+      - name: load
+        packages: [python3]
+        script: |
+          python3 -I -c 'import ctypes; ctypes.CDLL("libdav1d.so.7")'
 
   - name: dav1d-devel
     files:
@@ -83,7 +93,7 @@ outputs:
     dependencies:
       run: ['dav1d-libs = ${package.version}-${package.release}']
     tests:
-      - name: compile-and-run
+      - name: decoder-lifetime
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
