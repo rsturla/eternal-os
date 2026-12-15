@@ -10,12 +10,14 @@ package:
   license: MIT
   upstream: https://git.sr.ht/~sircmpwn/scdoc
 sources:
-- name: scdoc-1.11.5.tar.gz
-  kind: archive
-  digest: sha512:643209f9b5783d1792eeec2d1cf9ec0838d51adb1b507110aa10bf8963f1df816f6832cb0912a9e9ac698292f1a211dc99368e754636104f0f43f37fa61c179f
+# Upstream tag 1.11.5
+- name: scdoc-1.11.5
+  kind: git
+  digest: sha512:a6bd75663a52dc57ba4db6ab103fd4edaf49a5a1603bad0988cfcc51392eb74c635292b737e891eae7d652e440ed1d17f70a0ceda1a81eaaf462f6f40f997c03
   locators:
-  - kind: https
-    url: https://git.sr.ht/~sircmpwn/scdoc/archive/1.11.5.tar.gz
+  - kind: git
+    url: https://git.sr.ht/~sircmpwn/scdoc
+    commit: 24be30ef17d5ca0162f11b35258c8fa2413d556a
   extract:
     format: tar.gz
     strip-components: 1
