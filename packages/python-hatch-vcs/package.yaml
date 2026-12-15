@@ -9,12 +9,14 @@ package:
   license: MIT
   upstream: https://github.com/ofek/hatch-vcs
 sources:
-- name: hatch_vcs-0.5.0.tar.gz
-  kind: archive
-  digest: sha512:75731f61b325ab757a681dfc4b28d78f998961b4f96ae0070209a7a1ac96a28e27beecedef41aed08e9538f4136dcac29a3cc5aa254af2d2ded921d7afb28951
+# Upstream tag v0.5.0
+- name: hatch_vcs-0.5.0
+  kind: git
+  digest: sha512:cf8536e5131a7e42b75b1d4f5c88491b6a2bbd5593d2d0bfd3daed622a43e586665d5d136298357393cb715c161cbfe663b99fb6e051effdce87cedcdee6c656
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/6b/b0/4cc743d38adbee9d57d786fa496ed1daadb17e48589b6da8fa55717a0746/hatch_vcs-0.5.0.tar.gz
+  - kind: git
+    url: https://github.com/ofek/hatch-vcs.git
+    commit: dfec2c06defdb4648eb66f6aadf7b57453d732cd
   extract:
     format: tar.gz
     strip-components: 1
