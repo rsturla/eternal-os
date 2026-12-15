@@ -70,7 +70,7 @@ outputs:
     dependencies:
       run: ['libjpeg-turbo-libs = ${package.version}-${package.release}']
     tests:
-      - name: process-image
+      - name: rotate-image
         packages: [coreutils]
         script: |
           printf 'P6\n1 1\n255\n\377\000\000' > /tmp/red.ppm
@@ -78,16 +78,28 @@ outputs:
           jpegtran -rotate 180 /tmp/red.jpg > /tmp/rotated.jpg
           djpeg /tmp/rotated.jpg > /tmp/result.ppm
           test "$(head -n1 /tmp/result.ppm)" = P6
+      - name: invalid-image
+        packages: [bash-binsh]
+        script: |
+          printf invalid > broken
+          status=0
+          djpeg broken > out 2> err || status=$?
+          test "$status" -eq 1
+          test -s err
 
   - name: libjpeg-turbo-libs
     files:
       include: ['/usr/lib*/lib*.so.*', /usr/share/licenses/libjpeg-turbo-libs/**]
       license: [/usr/share/licenses/libjpeg-turbo-libs/**]
     tests:
-      - name: load
+      - name: load-jpeg
         packages: [python3]
         script: |
-          python3 -c 'import ctypes; ctypes.CDLL("libjpeg.so.62"); ctypes.CDLL("libturbojpeg.so.0")'
+          python3 -c 'import ctypes; ctypes.CDLL("libjpeg.so.62")'
+      - name: load-turbojpeg
+        packages: [python3]
+        script: |
+          python3 -c 'import ctypes; ctypes.CDLL("libturbojpeg.so.0")'
 
   - name: libjpeg-turbo-devel
     files:
@@ -126,19 +138,15 @@ outputs:
           cmake -S /tmp -B /tmp/build
           cmake --build /tmp/build
           /tmp/build/consumer
-      - name: compile-and-run
+      - name: pixel-round-trip
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
           #include <stdio.h>
           #include <stdlib.h>
           #include <jpeglib.h>
-          #include <turbojpeg.h>
           _Static_assert(JPEG_LIB_VERSION == 62, "unexpected JPEG ABI");
           int main(void) {
-              tjhandle handle = tj3Init(TJINIT_COMPRESS);
-              if (!handle) return 6;
-              tj3Destroy(handle);
               struct jpeg_error_mgr err;
               struct jpeg_compress_struct c;
               unsigned char *data = NULL;
@@ -171,8 +179,22 @@ outputs:
               return abs(pixel[0]-220) > 8 || abs(pixel[1]-30) > 8 || abs(pixel[2]-10) > 8;
           }
           EOF
-          gcc /tmp/test.c $(pkg-config --cflags --libs libjpeg libturbojpeg) -o /tmp/test
+          gcc /tmp/test.c $(pkg-config --cflags --libs libjpeg) -o /tmp/test
           /tmp/test
+      - name: turbojpeg-compressor
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <turbojpeg.h>
+          int main(void) {
+              tjhandle compressor = tj3Init(TJINIT_COMPRESS);
+              if (!compressor) return 1;
+              tj3Destroy(compressor);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libturbojpeg) -o probe
+          ./probe
 
   - name: libjpeg-turbo-doc
     files:
