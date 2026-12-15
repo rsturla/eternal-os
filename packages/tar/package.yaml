@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
 # GNU tar archiver. Part of the minimal Eternal userland and the
-# bootstrap tool set. The source is the upstream release tarball.
+# bootstrap tool set.
 schema: 2
 
 package:
@@ -18,26 +18,55 @@ package:
     product: tar
 
 sources:
-  - name: tar-1.35.tar.xz
-    kind: archive
-    digest: "sha512:8b84ed661e6c878fa33eb5c1808d20351e6f40551ac63f96014fb0d0b9c72d5d94d8865d39e36bcb184fd250f84778a3b271bbd8bd2ceb69eece0c3568577510"
+  # Upstream tag v1.35
+  - name: tar-1.35
+    kind: git
+    digest: sha512:57f7e38d652663e37196f7d6f812ef99017994673a10b8b76ea98843f75c3a0652ddffe3ce7fc18c5d02d17a959c765b25ade6110c91fbee13d659e1a39bdd39
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/tar/tar-1.35.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/tar/tar-1.35.tar.xz
+      - kind: git
+        url: https://git.savannah.gnu.org/git/tar.git
+        commit: e545d446dfe6564265cdf4186641ee76f4acc7fa
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
+  # Use the submodule commit recorded by upstream.
+  - name: gnulib
+    kind: git
+    digest: sha512:59745f0ad699070869194f020c007036625dcc08f030d8a799d175beb5eda1704776d296e2166953eeb82544d3b874869befa76dea6cbc8b1b05b55711853a7c
+    locators:
+      - kind: git
+        url: https://git.savannah.gnu.org/git/gnulib.git
+        commit: 46f9c21a08245fe224fd975de8632b04a0256387
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: gnulib
+  # Use the submodule commit recorded by upstream.
+  - name: paxutils
+    kind: git
+    digest: sha512:4e96812dcd5cba283f5397ced718b6f2af19966b529f9641213610e1219bcc502e2f6fe84ca70b47f6ca31d93ac2c58cded3a0289133b9204b005fe6789a44e4
+    locators:
+      - kind: git
+        url: https://git.savannah.gnu.org/git/paxutils.git
+        commit: 481bae11050fcbdca67a66eb57390267b280a312
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: paxutils
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gcc, make, bash, coreutils, autoconf, automake, perl, python3, gettext, texinfo, xz, tar, bison]
   pipeline:
+    - runs: |
+        echo "${package.version}" > .tarball-version
+        sed -i '/^  git submodule /d' bootstrap.conf
+        ./bootstrap --no-git --skip-po --no-bootstrap-sync --gnulib-srcdir="$PWD/gnulib"
     - uses: autotools/configure
       with:
         args:
+          - --disable-nls
           - --libexecdir=/usr/libexec/tar
     - uses: make/build
     - uses: make/install
