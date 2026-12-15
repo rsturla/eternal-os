@@ -32,14 +32,10 @@ jobs:
       pull-requests: read
       statuses: read
     env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.PACKAGES_S3_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.PACKAGES_S3_SECRET_ACCESS_KEY }}
       AWS_DEFAULT_REGION: ${{ vars.PACKAGES_S3_REGION || 'auto' }}
       PACKAGES_S3_BUCKET: ${{ vars.PACKAGES_S3_BUCKET }}
       PACKAGES_S3_ENDPOINT: ${{ vars.PACKAGES_S3_ENDPOINT }}
       PACKAGES_BASE_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
-      RPMX_SIGNING_KEY: ${{ secrets.RPMX_SIGNING_KEY }}
-      RPMX_PUBLIC_KEY: ${{ secrets.RPMX_PUBLIC_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,6 +95,9 @@ jobs:
           ./scripts/eternal-build publish "${args[@]}"
 
       - name: Publish repository
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.PACKAGES_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.PACKAGES_S3_SECRET_ACCESS_KEY }}
         if: steps.candidate.outputs.skip != 'true'
         run: |
           current=$(git ls-remote origin refs/heads/main)
