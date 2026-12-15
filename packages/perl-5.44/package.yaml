@@ -38,16 +38,16 @@ package:
     product: perl
 
 sources:
-  - name: perl-5.44.0.tar.xz
-    kind: archive
-    digest: "sha512:734d00d00678add11544e8f483bf953e61ae391aa6a2bba61ec4e7727275e243cc411525d30e6a73f70ccc0603ebe85bc0c6dd69b0106a6162e21a4595d11075"
+  # Upstream tag v5.44.0
+  - name: perl-5.44.0
+    kind: git
+    digest: sha512:29f8978fa02372797e1a3692440ece2165a166f197c870a33c27d03474368cfd4df56f800d4bc0b7a21ab6ab85a24124be56d254594d175dc76c7aa59a47af6f
     locators:
-      - kind: https
-        url: https://www.cpan.org/src/5.0/perl-5.44.0.tar.xz
-      - kind: https
-        url: https://cpan.metacpan.org/src/5.0/perl-5.44.0.tar.xz
+      - kind: git
+        url: https://github.com/Perl/perl5.git
+        commit: e634cc838fb1785dfafb5d13b52807ea16b5c52c
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
