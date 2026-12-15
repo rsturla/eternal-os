@@ -58,11 +58,66 @@ outputs:
         - pkgconfig = ${package.version}-${package.release}
         - pkgconf-pkg-config = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: command-versions
+        script: |
+          test "$(pkgconf --version)" = "${package.version}"
+          test "$(pkg-config --version)" = "${package.version}"
+      - name: version-constraints
         packages: [bash-binsh, coreutils]
         script: |
-          test "$(pkgconf --version)" = 3.0.10
-          test "$(pkg-config --version)" = 3.0.10
+          export PKG_CONFIG_LIBDIR="$PWD"
+          export PKG_CONFIG_PATH=
+          cat > fixture.pc <<'EOF'
+          prefix=/opt/fixture
+          Name: fixture
+          Description: test dependency
+          Version: 1.2.3
+          Libs: -L/opt/fixture/lib -lfixture
+          Libs.private: -lprivate
+          Cflags: -I/opt/fixture/include
+          EOF
+          [[ $(pkgconf --modversion fixture) == 1.2.3 ]]
+          pkgconf --exists 'fixture >= 1.2'
+          if pkgconf --exists 'fixture >= 2'; then exit 1; fi
+      - name: link-flags
+        packages: [bash-binsh, coreutils]
+        script: |
+          export PKG_CONFIG_LIBDIR="$PWD"
+          export PKG_CONFIG_PATH=
+          cat > fixture.pc <<'EOF'
+          prefix=/opt/fixture
+          Name: fixture
+          Description: test dependency
+          Version: 1.2.3
+          Libs: -L/opt/fixture/lib -lfixture
+          Libs.private: -lprivate
+          Cflags: -I/opt/fixture/include
+          EOF
+          flags=$(pkgconf --libs fixture)
+          [[ $flags == *-lfixture* && $flags != *-lprivate* ]]
+          [[ $(pkgconf --static --libs fixture) == *-lprivate* ]]
+      - name: sysroot
+        packages: [bash-binsh, coreutils]
+        script: |
+          export PKG_CONFIG_LIBDIR="$PWD"
+          export PKG_CONFIG_PATH=
+          cat > fixture.pc <<'EOF'
+          prefix=/opt/fixture
+          Name: fixture
+          Description: test dependency
+          Version: 1.2.3
+          Libs: -L/opt/fixture/lib -lfixture
+          Libs.private: -lprivate
+          Cflags: -I/opt/fixture/include
+          EOF
+          [[ $(pkg-config --variable=prefix fixture) == /opt/fixture ]]
+          [[ $(pkgconf --cflags fixture) == *-I/opt/fixture/include* ]]
+          export PKG_CONFIG_SYSROOT_DIR=/sysroot
+          [[ $(pkgconf --cflags fixture) == *-I/sysroot/opt/fixture/include* ]]
+      - name: missing-module
+        packages: [bash-binsh, coreutils]
+        script: |
+          if pkgconf --exists missing-eternal-module; then exit 1; fi
 
   - name: pkgconf-libs
     summary: pkgconf runtime library
@@ -73,13 +128,25 @@ outputs:
       license:
         - /usr/share/licenses/pkgconf-libs/COPYING
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libpkgconf.so.[0-9]*"]
+      - name: runtime-api
+        packages: [python3.14]
         script: |
-          for lib in /usr/lib64/libpkgconf.so.* /usr/lib/libpkgconf.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3.14 -I - <<'PY'
+          import ctypes as C
+
+          from pathlib import Path
+          soname, = {p.resolve() for p in Path("/usr/lib64").glob("libpkgconf.so.[0-9]*")}
+          lib = C.CDLL(str(soname))
+          lib.pkgconf_compare_version.argtypes = [C.c_char_p, C.c_char_p]
+          assert lib.pkgconf_compare_version(b"1.2.3", b"1.2.3") == 0
+          assert lib.pkgconf_compare_version(b"2.0", b"1.9") > 0
+          assert lib.pkgconf_compare_version(b"1.0", b"1.1") < 0
+          PY
 
   - name: pkgconf-devel
     summary: pkgconf development files
@@ -92,6 +159,22 @@ outputs:
     dependencies:
       run:
         - pkgconf-libs = ${package.version}-${package.release}
+    tests:
+      - name: shared-api
+        packages: [gcc, glibc-devel, coreutils, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <libpkgconf/libpkgconf.h>
+          int main(void) {
+            if (pkgconf_compare_version("1.2.3", "1.2.3") != 0)
+              return 1;
+            if (pkgconf_compare_version("2.0", "1.9") <= 0)
+              return 2;
+            return pkgconf_compare_version("1.0", "1.1") >= 0;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c $(pkg-config --cflags --libs libpkgconf) -o probe
+          ./probe
 
   - name: pkgconf-static
     summary: pkgconf static libraries
@@ -105,10 +188,21 @@ outputs:
       run:
         - pkgconf-devel = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: static-api
+        packages: [gcc, glibc-devel, coreutils, pkgconf]
         script: |
-          test -f /usr/lib64/libpkgconf.a
+          cat > probe.c <<'EOF'
+          #include <libpkgconf/libpkgconf.h>
+          int main(void) {
+            if (pkgconf_compare_version("1.2.3", "1.2.3") != 0)
+              return 1;
+            if (pkgconf_compare_version("2.0", "1.9") <= 0)
+              return 2;
+            return pkgconf_compare_version("1.0", "1.1") >= 0;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c $(pkg-config --cflags libpkgconf) /usr/lib64/libpkgconf.a -o probe
+          ./probe
 
   - name: pkgconf-doc
     summary: An implementation of pkg-config documentation
