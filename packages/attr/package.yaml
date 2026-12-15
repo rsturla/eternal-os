@@ -59,13 +59,36 @@ outputs:
       run:
         - libattr = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: text-value
         packages: [bash-binsh, coreutils]
         script: |
-          echo test > /tmp/attr-test
-          setfattr -n user.eternal -v test /tmp/attr-test
-          test "$(getfattr -n user.eternal --only-values /tmp/attr-test)" = test
-          setfattr -x user.eternal /tmp/attr-test
+          : > target
+          setfattr -n user.eternal -v 'value with spaces' target
+          [[ $(getfattr --only-values -n user.eternal target) == 'value with spaces' ]]
+      - name: binary-value
+        packages: [bash-binsh, coreutils]
+        script: |
+          : > target
+          setfattr -n user.eternal -v 0x0001ff target
+          [[ $(getfattr -e hex -n user.eternal target) == *'user.eternal=0x0001ff'* ]]
+      - name: remove-value
+        packages: [bash-binsh, coreutils]
+        script: |
+          : > target
+          setfattr -n user.eternal -v 0x0001ff target
+          setfattr -x user.eternal target
+          status=0
+          getfattr -n user.eternal target 2> err || status=$?
+          [[ $status == 1 && -s err ]]
+      - name: restore-value
+        packages: [bash-binsh, coreutils]
+        script: |
+          : > target
+          setfattr -n user.eternal -v 0x0001ff target
+          getfattr -d -e hex target > saved.xattr
+          setfattr -x user.eternal target
+          setfattr --restore=saved.xattr
+          [[ $(getfattr -e hex -n user.eternal target) == *'user.eternal=0x0001ff'* ]]
 
   - name: libattr
     summary: Extended attribute runtime library
@@ -76,13 +99,30 @@ outputs:
       license:
         - /usr/share/licenses/libattr/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libattr.so.[0-9]*"]
+      - name: attribute-round-trip
+        packages: [bash-binsh, python3]
         script: |
-          for lib in /usr/lib64/libattr.so.* /usr/lib/libattr.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I - <<'PY'
+          import ctypes as C
+
+          l = C.CDLL("libattr.so.1")
+          open("target", "wb").close()
+          l.attr_set.argtypes = [C.c_char_p, C.c_char_p, C.c_void_p, C.c_int, C.c_int]
+          l.attr_get.argtypes = [C.c_char_p, C.c_char_p, C.c_void_p, C.POINTER(C.c_int), C.c_int]
+          assert l.attr_set(b"target", b"eternal", b"value", 5, 0) == 0
+          b = C.create_string_buffer(32)
+          n = C.c_int(32)
+          assert (
+              l.attr_get(b"target", b"eternal", b, C.byref(n), 0) == 0
+              and b.raw[: n.value] == b"value"
+          )
+          assert l.attr_remove(b"target", b"eternal", 0) == 0
+          PY
 
   - name: libattr-devel
     summary: Development files for libattr
@@ -95,6 +135,52 @@ outputs:
     dependencies:
       run:
         - libattr = ${package.version}-${package.release}
+    tests:
+      - name: copy-binary-value
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <attr/libattr.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <sys/xattr.h>
+
+          int main(void) {
+            const char value[] = "binary\0attribute\377";
+            const char *paths[] = {"source-file", "destination-file"};
+            for (unsigned int i = 0; i < 2; ++i) {
+              FILE *file = fopen(paths[i], "w");
+              if (!file)
+                return 1;
+              if (fclose(file))
+                return 2;
+            }
+            if (setxattr(paths[0], "user.eternal", value, sizeof value, 0))
+              return 3;
+            if (attr_copy_file(paths[0], paths[1], NULL, NULL))
+              return 4;
+            char copied[64];
+            ssize_t length = getxattr(paths[1], "user.eternal", copied, sizeof copied);
+            if (length != sizeof value || memcmp(copied, value, sizeof value))
+              return 5;
+            return 0;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c -lattr -o probe
+          ./probe
+      - name: missing-source
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          : > target
+          cat > probe.c <<'EOF'
+          #include <attr/libattr.h>
+          #include <stddef.h>
+          int main(void) {
+            return attr_copy_file("missing-source", "target", NULL, NULL) == 0;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c -lattr -o probe
+          ./probe
 
   - name: attr-doc
     summary: Documentation for attr
@@ -105,16 +191,3 @@ outputs:
         - /usr/share/licenses/attr-doc/**
       license:
         - /usr/share/licenses/attr-doc/**
-
-tests:
-  - name: link
-    packages: [gcc, glibc-devel, bash-binsh, coreutils]
-    script: |
-      cat > /tmp/attr-link.c <<'EOF'
-      #include <sys/xattr.h>
-      int main(void) {
-        return setxattr("/tmp/attr-link", "user.eternal", "1", 1, 0) != 0;
-      }
-      EOF
-      gcc /tmp/attr-link.c -lattr -o /tmp/attr-link
-      /tmp/attr-link
