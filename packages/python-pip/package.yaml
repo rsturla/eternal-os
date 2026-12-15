@@ -127,10 +127,47 @@ outputs:
     license:
     - /usr/share/licenses/python-${matrix.python.version}-pip/**
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - 'from pip._internal.cli.main import main; from pip._vendor import urllib3, msgpack, certifi; assert urllib3.__version__
-      == "2.8.0"; assert msgpack.version == (1, 2, 3); assert certifi.__version__ == "2026.10.23"; assert msgpack.unpackb(msgpack.packb({"answer":
-      42})) == {"answer": 42}; assert main(["--version"]) == 0'
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("pip") == "${package.version}"
+      PY
+  - name: vendor-versions
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_vendor_versions
+  - name: msgpack
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_msgpack
+  - name: cli-version
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_cli_version
+  - name: target-install
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_target_install
+  - name: wheel
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_wheel
+  - name: download
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_download
+  - name: unsatisfied-requirement
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_unsatisfied_requirement
+  - name: missing-distribution
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_missing_distribution
+  - name: venv-lifecycle
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_venv_lifecycle
