@@ -1,5 +1,6 @@
 """Stage a sealed repository once per architecture and fetch only selected source bundles."""
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 import shutil
@@ -7,7 +8,7 @@ import tempfile
 
 from eternal_build.adapters import objects
 from eternal_build.adapters.storage import load_state, read_json, write
-from eternal_build.domain.model import Build
+from eternal_build.domain.model import Build, Transaction
 from eternal_build.services.artifacts import digest, load_bundle
 
 
@@ -113,14 +114,37 @@ def _materialize_subject(reader: _Reader, target: Path, package: str, arch: str,
     required = _inputs(source, binary, package, arch, rpms)
     if set(entries) != {'source-manifest.json', *required}:
         raise ValueError('unexpected source files')
+    _copy_binaries(repo, binary, rpms)
+
+
+def _copy_binaries(repo: Path, binary: Path, rpms: dict[str, str]) -> None:
     for filename, expected in rpms.items():
-        if digest(repo / filename) != expected:
+        if (repo / filename).is_symlink() or digest(repo / filename) != expected:
             raise ValueError('changed acceptance binary')
         shutil.copyfile(repo / filename, binary / filename)
 
 
+def restore_native(directory: Path, state: Transaction, arch: str, packages: list[str],
+                   fetch_source: Callable[[int, str, Path], None]) -> None:
+    """Restore the same subject layout from architecture-specific Actions artifacts."""
+    _validate_request(arch, packages)
+    repo = directory / 'repository' / arch
+    if (state['pending'] or not set(packages) <= state['builds'].keys()
+            or digest(repo / 'repodata/repomd.xml') != state.get('repositories', {}).get(arch)):
+        raise ValueError('wrong sealed acceptance snapshot')
+    for name in packages:
+        build = state['builds'][name]
+        src, dest = _layout(name, arch, build['wave'])
+        source, binary = directory / 'pool' / src, directory / 'pool' / dest
+        fetch_source(build['wave'], src.name, source)
+        rpms = {item['file']: item['sha256'] for item in build['targets'][arch]['rpms']}
+        _inputs(source, binary, name, arch, rpms)
+        _copy_binaries(repo, binary, rpms)
+
+
 def _validate_request(arch: str, packages: list[str]) -> None:
-    if arch not in ('x86_64', 'aarch64') or not packages or len(packages) != len(set(packages)):
+    if (arch not in ('x86_64', 'aarch64') or not isinstance(packages, list) or not packages
+            or not all(isinstance(name, str) for name in packages) or len(packages) != len(set(packages))):
         raise ValueError('invalid acceptance request')
 
 

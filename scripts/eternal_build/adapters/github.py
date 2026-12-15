@@ -379,6 +379,19 @@ def sources(args):
         download(run, name, args.artifacts / name, indexes=indexes)
 
 
+def acceptance(args):
+    """The runner receives one sealed architecture and just its assigned SRPMs."""
+    from eternal_build.services.acceptance_inputs import restore_native
+
+    state, context = read(args.directory / 'transaction')
+    indexes: dict[int, list[dict]] = {}
+
+    def source(wave: int, name: str, destination: Path) -> None:
+        download(context['runs'][str(wave)], name, destination, indexes)
+
+    restore_native(args.directory, state, args.arch, args.packages, source)
+
+
 def record(args):
     state, context = read(args.transaction)
     # advance has succeeded; its preceding generation was built in this run.

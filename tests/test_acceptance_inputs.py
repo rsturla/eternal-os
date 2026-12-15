@@ -1,5 +1,6 @@
 """Read only a batch's source inputs and one sealed native repository."""
 
+import argparse
 import json
 import os
 import subprocess
@@ -17,11 +18,41 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
-    from eternal_build.adapters import objects
+    from eternal_build.adapters import github, objects
     from eternal_build.adapters.signed_reads import SignedReads
     from eternal_build.adapters.storage import read_json, write
     from eternal_build.services import acceptance_inputs as inputs
     from eternal_build.services.artifacts import digest
+
+
+def fixture(checkpoint_path, repo, pool):
+    arches = ['x86_64', 'aarch64']
+    state = checkpoint(completed={'lib': 0, 'app': 1}, arches=arches, wave=2)
+    state['repositories'] = {}
+    for arch in arches:
+        index = repo / arch / 'repodata/repomd.xml'
+        index.parent.mkdir(parents=True)
+        index.write_text(arch + ' metadata')
+        state['repositories'][arch] = digest(index)
+    for name, build in state['builds'].items():
+        source = pool / f"source-w{build['wave']}-{name}"
+        (source / 'src').mkdir(parents=True)
+        srpm = source / 'src' / f'{name}.src.rpm'
+        srpm.write_text(name + ' source')
+        profile = source / 'test-profile.yaml'
+        profile.write_text(name + ' profile')
+        manifest = source / 'manifest.json'
+        write(manifest, {'schema': 2, 'package': name, 'targets': dict.fromkeys(arches),
+                         'sources': [{'file': srpm.name, 'sha256': digest(srpm)}],
+                         'test_profile': digest(profile), 'rpmx': (ROOT / '.rpmx-revision').read_text().strip()})
+        for arch in arches:
+            binary = pool / f"binary-w{build['wave']}-{name}-{arch}" / name / arch
+            rpm = repo / arch / f'{name}.rpm'
+            rpm.write_text(name + ' ' + arch)
+            build['targets'][arch]['rpms'][0]['sha256'] = digest(rpm)
+            write(binary / 'source-manifest.json', {'package': name, 'arch': arch,
+                  'source_manifest': digest(manifest), 'binaries': {rpm.name: digest(rpm)}})
+    write(checkpoint_path, state)
 
 
 class AcceptanceInputs(unittest.TestCase):
@@ -34,33 +65,41 @@ class AcceptanceInputs(unittest.TestCase):
         self.state = self.root / 'state.json'
         self.repo = self.root / 'repository'
         self.pool = self.root / 'pool'
-        arches = ['x86_64', 'aarch64']
-        state = checkpoint(completed={'lib': 0, 'app': 1}, arches=arches, wave=2)
-        state['repositories'] = {}
-        for arch in arches:
-            index = self.repo / arch / 'repodata/repomd.xml'
-            index.parent.mkdir(parents=True)
-            index.write_text(arch + ' metadata')
-            state['repositories'][arch] = digest(index)
-        for name, build in state['builds'].items():
-            source = self.pool / f"source-w{build['wave']}-{name}"
-            (source / 'src').mkdir(parents=True)
-            srpm = source / 'src' / f'{name}.src.rpm'
-            srpm.write_text(name + ' source')
-            profile = source / 'test-profile.yaml'
-            profile.write_text(name + ' profile')
-            manifest = source / 'manifest.json'
-            write(manifest, {'schema': 2, 'package': name, 'targets': dict.fromkeys(arches),
-                             'sources': [{'file': srpm.name, 'sha256': digest(srpm)}],
-                             'test_profile': digest(profile), 'rpmx': (ROOT / '.rpmx-revision').read_text().strip()})
-            for arch in arches:
-                binary = self.pool / f"binary-w{build['wave']}-{name}-{arch}" / name / arch
-                rpm = self.repo / arch / f'{name}.rpm'
-                rpm.write_text(name + ' ' + arch)
-                build['targets'][arch]['rpms'][0]['sha256'] = digest(rpm)
-                write(binary / 'source-manifest.json', {'package': name, 'arch': arch,
-                      'source_manifest': digest(manifest), 'binaries': {rpm.name: digest(rpm)}})
-        write(self.state, state)
+        fixture(self.state, self.repo, self.pool)
+
+    def test_actions_restores_only_selected_sources_and_native_binaries(self):
+        transaction = self.root / 'transaction'
+        transaction.mkdir()
+        self.state.rename(transaction / 'state.json')
+        write(transaction / 'context.json', {'runs': {'0': 10, '1': 21}})
+        shutil.rmtree(self.repo / 'x86_64')
+        for path in self.pool.glob('source-*'):
+            path.rename(self.root / path.name)
+
+        def download(run, name, destination, indexes):
+            self.assertEqual((run, name), (21, 'source-w1-app'))
+            shutil.copytree(self.root / name, destination)
+
+        args = argparse.Namespace(directory=self.root, arch='aarch64', packages=['app'])
+        with patch.object(github, 'download', side_effect=download) as fetch:
+            github.acceptance(args)
+            fetch.assert_called_once()
+        self.assertFalse((self.pool / 'source-w0-lib').exists())
+        rpm = self.pool / 'binary-w1-app-aarch64/app/aarch64/app.rpm'
+        self.assertEqual(rpm.read_text(), 'app aarch64')
+        self.assertFalse((self.pool / 'binary-w0-lib-aarch64/lib/aarch64/lib.rpm').exists())
+
+    def test_actions_checks_snapshot_and_receipt_before_acceptance(self):
+        state = read_json(self.state)
+        for packages in ([], ['missing'], ['lib', 'lib']):
+            with self.assertRaises(ValueError):
+                inputs.restore_native(self.root, state, 'aarch64', packages, self.fail)
+        (self.repo / 'aarch64/app.rpm').write_bytes(b'wrong')
+        with self.assertRaisesRegex(ValueError, 'changed acceptance binary'):
+            inputs.restore_native(self.root, state, 'aarch64', ['app'], lambda *args: None)
+        (self.repo / 'aarch64/repodata/repomd.xml').write_bytes(b'wrong')
+        with self.assertRaisesRegex(ValueError, 'wrong sealed'):
+            inputs.restore_native(self.root, state, 'aarch64', ['app'], self.fail)
 
     def stage(self):
         return inputs.stage(self.store, self.state, self.pool, self.repo, 'aarch64')
