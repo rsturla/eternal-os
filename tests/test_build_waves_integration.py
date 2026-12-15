@@ -31,7 +31,7 @@ PACKAGES = ['wave-a', 'wave-b', 'wave-c', 'wave-d']
 def load(project, name):
     # Each fixture has its own checkout, recipe catalog and production inputs.
     modules = {'build-waves': 'execution', 'build-transaction': 'transaction',
-               'transaction-artifacts': 'publication'}
+               'transaction-artifacts': 'publication', 'acceptance-inputs': 'acceptance_inputs'}
     with patch.dict(sys.modules), patch.object(sys, 'path', [str(project / 'scripts'), *sys.path]):
         for key in list(sys.modules):
             if key == 'eternal_build' or key.startswith('eternal_build.'):
@@ -183,6 +183,28 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
                 '--state', '.work/transaction/state.json', '--cache', cls.cache, '--base-url', published.as_uri(),
                 '--packages', json.dumps(selected), '--build-release', release)
 
+    def replay_app_acceptance(self, project, work):
+        """Require the selective restore to reproduce the original installed-test receipt."""
+        inputs = load(project, 'acceptance-inputs')
+        store = inputs.objects.Local(work / 'objects')
+        root = inputs.stage(store, work / 'transaction/state.json', work / 'artifacts',
+                            work / 'rolling', self.arch)
+        batch = work / 'restored'
+        size = inputs.materialize(store, root, self.arch, ['abi-app'], batch)
+        wave = abi_replay.EXPECTED['cascade']['abi-app']
+        self.assertEqual({p.name for p in (batch / 'pool').iterdir()},
+                         {f'source-w{wave}-abi-app', f'binary-w{wave}-abi-app-{self.arch}'})
+        self.assertEqual([p.name for p in (batch / 'repository').iterdir()], [self.arch])
+        command(project, 'scripts/eternal-build', 'worker', 'accept-batch',
+                '--state', batch / 'transaction/state.json', '--artifacts', batch / 'pool',
+                '--repository', batch / 'repository', '--packages', '["abi-app"]',
+                '--arch', self.arch, '--output', batch / 'results')
+        receipt = Path(f'accepted-abi-app-{self.arch}/abi-app/{self.arch}/source-manifest.json')
+        restored = json.loads((batch / 'results' / receipt).read_text())
+        self.assertEqual(restored['acceptance'], 'passed')
+        self.assertEqual(restored, json.loads((work / 'artifacts' / receipt).read_text()))
+        return size
+
     def test_clean_abi_transition(self):
         project = self.project('abi', chain=False)
         wave_fixture.abi_recipes(project, FIXTURE)
@@ -215,6 +237,8 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
                                                               1 if scenario == 'export' else 2))
                 result['clean_install'] = 'passed'
             result['elapsed_s'] = round(time.monotonic() - start, 3)
+            if scenario == 'cascade':
+                result['restored_bytes'] = self.replay_app_acceptance(project, work)
             results[scenario] = result
             print(scenario, result, flush=True)
 

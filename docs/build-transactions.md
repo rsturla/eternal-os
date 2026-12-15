@@ -370,6 +370,11 @@ providers. It fetches only the selected SRPMs, profiles and receipts. The
 worker gets independent copies of shared content. The reported byte count
 includes the index and counts each downloaded object once.
 
+The native ABI suite repeats the cascade's installed test for `abi-app`
+from a local object store on both architectures. It compares the complete
+receipt against the original run and records `restored_bytes` separately
+from the cascade timing. The package jobs need no storage credentials.
+
 For a private replay, replace `--local "$store"` with
 `--r2 "$account_id" "$staging_bucket"` on the stage and restore commands.
 The [storage check](../.github/workflows/acceptance-storage.yml) uses synthetic
