@@ -18,24 +18,28 @@ package:
     product: isl
 
 sources:
-  - name: isl-0.28.tar.xz
-    kind: archive
-    digest: "sha512:fa43fe01d62b5a0c4962ec07b06b51143c5781b615de58d76e00e829a8cb35201130db5b1d467773be49e9ecf8f87a8641646c32a852ac6ce53f5add76e4d11a"
+  # Upstream tag isl-0.28. The mirror has the same commit as repo.or.cz.
+  - name: isl-0.28
+    kind: git
+    digest: sha512:17d2646d6f7d40e86c8eadc85c606c55b27f0ed9ba723e2b772e90858d050e283db091444fb4f9de361e456faf5bed2b10191af6c68d8d79c7711661fa5f143e
     locators:
-      - kind: https
-        url: https://libisl.sourceforge.net/isl-0.28.tar.xz
-      - kind: https
-        url: https://downloads.sourceforge.net/project/libisl/isl-0.28.tar.xz
+      - kind: git
+        url: https://repo.or.cz/isl.git
+        commit: 6c2b19a0405759f4d31bf48b73492be4a2b1d813
+      - kind: git
+        url: https://github.com/AmanoTeam/isl.git
+        commit: 6c2b19a0405759f4d31bf48b73492be4a2b1d813
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, gawk]
+  packages: [gcc, make, bash, coreutils, gawk, autoconf, automake, libtool]
   sysroot: [gmp-devel]
   pipeline:
+    - runs: autoreconf -vfi
     - uses: autotools/configure
       with:
         args:
