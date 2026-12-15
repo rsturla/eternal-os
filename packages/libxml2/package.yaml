@@ -19,22 +19,25 @@ package:
     product: libxml2
 
 sources:
-  - name: libxml2-2.15.4.tar.xz
-    kind: archive
-    digest: "sha512:e162ed16ad6fb6c6ef1c40c6bed66a5f76db177fc24410cc261c9ddc6b19e9b003315db67f67cbcadaf08e546f0672de87bf6f297014af50fe544a781647f584"
+  # Upstream tag v2.15.4
+  - name: libxml2-2.15.4
+    kind: git
+    digest: sha512:7896179faf91a97e1286e30091d9a2f433d528354d7fab05604b2b007b67fbd2661e7367d2113d440fe5a18fe156d0879eca41bcded18b4ab17e413b7c8001fd
     locators:
-      - kind: https
-        url: https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
+      - kind: git
+        url: https://github.com/GNOME/libxml2.git
+        commit: 96498992efa48d52b0e8b83058bd88dbdaf153c1
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, pkgconf]
+  packages: [gcc, make, bash, coreutils, pkgconf, pkgconf-devel, autoconf, automake, libtool]
   sysroot: [zlib-devel]
   pipeline:
+    - runs: autoreconf -fi
     - uses: autotools/configure
       with:
         args:
