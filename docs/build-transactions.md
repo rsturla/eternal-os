@@ -513,7 +513,12 @@ is discarded on every exit. Keep `install.log` for diagnostics and require
 
 [Staging](../.github/workflows/base-image.yml) downloads the current base
 closure, substitutes the rebuilt shadow-utils RPM and signs the local copy
-with a disposable key on each runner. This exercises the ownership of
+with a disposable key on each runner. Each runner compares the rolling
+manifest and both repository indexes before and after downloading.
+The final job requires matching baseline digests, commit and workflow
+run, then records both index and receipt digests in `matrix.json`.
+These checks detect drift in staging. They do not authenticate the
+unsigned upstream snapshot. This exercises the ownership of
 `/usr/bin/nologin` alongside util-linux. It has no release credentials.
 Production promotion still needs a trusted signing key and a single
 authenticated manifest pinning both architecture indexes.

@@ -5,8 +5,10 @@ on:
     paths:
       - .github/workflows/base-image.yml
       - scripts/eternal_build/services/base_image.py
+      - scripts/eternal_build/evidence/base.py
       - scripts/eternal_build/services/check_base.sh
       - tests/stage_base.sh
+      - tests/base_matrix.py
       - packages/eternal-base/**
       - packages/shadow-utils/**
       - profiles/eternal.profile.yaml
@@ -40,5 +42,25 @@ jobs:
           name: base-${{ matrix.arch }}
           path: ${{ runner.temp }}/base/
           if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  verify:
+    needs: install
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: base-*
+          path: reports
+      - name: Verify both architectures against this run and baseline
+        run: PYTHONPATH=scripts python3 tests/base_matrix.py reports --combine matrix.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-base
+          path: matrix.json
           overwrite: true
           retention-days: 7
