@@ -87,8 +87,31 @@ outputs:
     - python-${matrix.python.version}-tomlkit
     - python-${matrix.python.version}-trove-classifiers
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - from hatchling.plugin.manager import PluginManager; assert PluginManager().builder.get("wheel")
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("hatchling") == "${package.version}"
+      PY
+  - name: wheel
+    files: tests
+    packages: ["python-${matrix.python.version}-editables"]
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BackendTests.test_wheel
+  - name: source-archive
+    files: tests
+    packages: ["python-${matrix.python.version}-editables"]
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BackendTests.test_source_archive
+  - name: editable-source
+    files: tests
+    packages: ["python-${matrix.python.version}-editables"]
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BackendTests.test_editable_source
+  - name: missing-version
+    files: tests
+    packages: ["python-${matrix.python.version}-editables"]
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BackendTests.test_missing_version
