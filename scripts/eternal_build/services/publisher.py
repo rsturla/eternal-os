@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
+import time
 
 from eternal_build.adapters.repository import digest
 from eternal_build.evidence.generation import canonical
@@ -34,10 +35,25 @@ def manifest(root: Path, commit: str, tree: str, parent: str | None) -> dict:
 
 def publish(client, bucket, prefix, root, commit, tree, parent):
     """A retry uses the original parent, even after a lost acknowledgement."""
+    from botocore.exceptions import HTTPClientError, IncompleteReadError  # type: ignore[import]
+
     document = manifest(root, commit, tree, parent)
+    # SDK request retries do not cover interruptions while reading a response
+    # body. Replay the same immutable manifest, including the expected parent.
+    for delay in (1, 3, None):
+        try:
+            return _upload(client, bucket, prefix, root, document)
+        except (HTTPClientError, IncompleteReadError):
+            if delay is None:
+                raise
+            time.sleep(delay)
+
+
+def _upload(client, bucket, prefix, root, document):
+    parent = document['parent']
     data = canonical(document)
     generation = hashlib.sha256(data).hexdigest()
-    pointer = dict(generation=generation, commit=commit, tree=tree, parent=parent)
+    pointer = dict(generation=generation, commit=document['commit'], tree=document['tree'], parent=parent)
     current = f'{prefix}/current.json'
 
     def read_pointer():

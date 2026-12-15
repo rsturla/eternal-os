@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+from unittest.mock import patch
 
 from eternal_build.services.publisher import publish
 from test_publish import build_fixtures, command
@@ -29,6 +30,7 @@ def prepare():
 def rehearse():
     import boto3
     from botocore.config import Config
+    from botocore.exceptions import ReadTimeoutError
 
     client = boto3.client('s3', region_name='auto', endpoint_url=os.environ['AWS_ENDPOINT_URL'],
                           config=Config(retries={'mode': 'standard', 'total_max_attempts': 5}))
@@ -41,9 +43,25 @@ def rehearse():
         return publish(client, bucket, prefix, Path(version) / 'rolling', version, version, parent)
 
     first = promote('1', None)
-    second = promote('2', first)
-    if promote('2', first) != second:
-        raise ValueError('duplicate delivery changed the generation')
+    put = client.put_object
+    interruptions = ['manifest.json', 'current.json']
+
+    def interrupt(**request):
+        response = put(**request)
+        if interruptions and request['Key'].endswith('/' + interruptions[0]):
+            key = interruptions.pop(0)
+            if key == 'manifest.json':
+                pointer = client.get_object(Bucket=bucket, Key=f'{prefix}/current.json')
+                if json.loads(pointer['Body'].read())['generation'] != first:
+                    raise ValueError('partial generation became visible')
+            print('Simulating lost response for', key)
+            raise ReadTimeoutError(endpoint_url='staging')
+        return response
+
+    with patch.object(client, 'put_object', side_effect=interrupt):
+        second = promote('2', first)
+    if interruptions or second == first:
+        raise ValueError('interrupted publication did not recover')
     try:
         promote('1', None)
     except ValueError as error:

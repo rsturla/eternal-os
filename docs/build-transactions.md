@@ -153,8 +153,8 @@ The next preparation can use the sealed two-architecture repository from
 `acceptance-inputs` while publication is behind. Its archive, transaction
 and index digests must match the accepted evidence. By default, two RPM
 generations may be outstanding. Documentation merges advance the confirmed
-commit without consuming this budget. A matching signed publication clears
-the lag. An expired parent snapshot or unknown main tree stops progress.
+commit without consuming this budget. Each matching signed publication removes the oldest pending
+generation. New preparations use the newest pending snapshot. An expired parent snapshot or unknown main tree stops progress.
 Reconciliation walks first parents after a missed push and checks the
 merged PR and queue marker before advancing.
 
@@ -165,6 +165,28 @@ in the format of `services/coordinator/staging.json`, and a publisher able
 to drain outstanding generations. Keep the four checks below required.
 Measure submission to enqueue separately from enqueue to merge, reporting
 the sample size and p95 for already prepared groups.
+
+## Publishing a generation (private staging)
+
+The [staging workflow](../.github/workflows/publish-staging.yml) runs
+independently of merge checks. It rehearses publication with two small
+repositories in a private R2 prefix. The public release workflow still
+publishes to the existing locations.
+
+1. Check the confirmed commit and tree, the repository indexes and every
+   RPM in both binary repositories and SRPMS. This requires a full repository.
+2. Hash the manifest of files and the expected parent. Write each file
+   under `generations/<hash>/rolling/` only if absent. Read back and verify
+   every object before storing `generations/<hash>/manifest.json`.
+3. Replace `current.json` only if its ETag still matches the expected parent.
+   The first publication requires an absent pointer. Retries keep the original
+   parent and recognize an already completed switch.
+
+A reader must resolve `current.json` once per build and use the same
+`generations/<hash>/rolling/<arch>/` URL for every DNF request. The rehearsal
+interrupts uploads and the switch and checks that both generations remain
+readable. This path does not yet publish confirmed main builds or change
+the repository URL used by image builds.
 
 ## Merge freshness (current default)
 
