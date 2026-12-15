@@ -14,14 +14,16 @@ package:
     vendor: linux-pam
     product: linux-pam
 sources:
-- name: pam-1.7.3.tar.xz
-  kind: archive
-  digest: sha512:1f0946461b879886ecade76793377d97d6a3036960196e37bb4fb05d6e30552e17fe1e652c6b0e7b7b1ce159d75c00f35df1c197cfd6b0012e7e3bb1bd42f144
+# Upstream tag v1.7.3
+- name: pam-1.7.3
+  kind: git
+  digest: sha512:f8ed34a8d1fd05a0a34e9ede81da62d9a274c29e1e81f570a2ced6bbac3efde2c43d31276cfabc982bc820e0c08df884f36eca27a8eb8f98c18a205d2c4395bf
   locators:
-  - kind: https
-    url: https://github.com/linux-pam/linux-pam/releases/download/v1.7.3/Linux-PAM-1.7.3.tar.xz
+  - kind: git
+    url: https://github.com/linux-pam/linux-pam.git
+    commit: 28fce1fd55b003fec90f34e5bc785e9439b216f2
   extract:
-    format: tar.xz
+    format: tar.gz
     strip-components: 1
 build:
   root:
