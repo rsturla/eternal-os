@@ -346,6 +346,39 @@ Never reset it after a failure. The production coordinator must enforce
 the same transitions in durable storage before it replaces the current
 wave-based allocator.
 
+### Restore a sealed acceptance batch
+
+Run this comparison on a trusted copy of the sealed transaction. Stage once
+per architecture. Keep the returned index digest and size with the trusted
+checkpoint. Restore only the source packages in a planned acceptance batch.
+
+```bash
+index=$(./scripts/shadow-acceptance.py --local "$store" --arch "$arch" stage \
+  --state "$state" --artifacts "$pool" --repository "$repository")
+./scripts/shadow-acceptance.py --local "$store" --arch "$arch" restore \
+  --sha256 "$(jq -r .sha256 <<<"$index")" --size "$(jq -r .size <<<"$index")" \
+  --output "$batch" abi-app
+./scripts/eternal-build worker accept-batch --state "$batch/transaction/state.json" \
+  --artifacts "$batch/pool" --repository "$batch/repository" --packages '["abi-app"]' \
+  --arch "$arch" --output "$results"
+```
+
+Use a new output directory with an existing parent. The acceptance command
+also needs the matching checkout, rpmx and the test profile's tool repositories.
+The restore fetches the full sealed native repository so the solver sees all
+providers. It fetches only the selected SRPMs, profiles and receipts. The
+worker gets independent copies of shared content. The reported byte count
+includes the index and counts each downloaded object once.
+
+For a private replay, replace `--local "$store"` with
+`--r2 "$account_id" "$staging_bucket"` on the stage and restore commands.
+The [storage check](../.github/workflows/acceptance-storage.yml) uses synthetic
+inputs in the branch-restricted `acceptance-staging` environment. Only its
+test step receives the bucket-scoped credentials. It compares the local
+and remote index digests and checks the exact object reads and byte count.
+PR workers still use the existing Actions archive. Never pass these storage
+credentials to package recipes or an acceptance command.
+
 ### Shadow a candidate in private storage
 
 Use `scripts/shadow-candidate.py` on a trusted machine with an isolated copy
