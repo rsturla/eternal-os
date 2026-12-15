@@ -84,6 +84,11 @@ outputs:
     - python3
     script: |
       python3 -c 'import ctypes; ctypes.CDLL("libpsl.so.5")'
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libpsl.so.[0-9]*"]
 - name: libpsl-devel
   files:
     include:
@@ -96,18 +101,59 @@ outputs:
     run:
     - libpsl-libs = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-    - gcc
-    - glibc-devel
-    - pkgconf
+  - name: public-suffix
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
     script: |
-      cat > /tmp/test.c <<'EOF'
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <string.h>
       #include <libpsl.h>
-      int main(void) { const psl_ctx_t *p = psl_builtin(); return !p || !psl_is_public_suffix(p, "com"); }
+      int main(void) {
+        const psl_ctx_t *p = psl_builtin();
+        assert(p);
+        assert(psl_is_public_suffix(p, "com"));
+        assert(psl_is_public_suffix(p, "co.uk"));
+        assert(!psl_is_public_suffix(p, "example.com"));
+        return 0;
+      }
       EOF
-      gcc /tmp/test.c $(pkg-config --cflags --libs libpsl) -o /tmp/test
-      /tmp/test
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libpsl) -o probe
+      ./probe
+  - name: registrable-domain
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <string.h>
+      #include <libpsl.h>
+      int main(void) {
+        const psl_ctx_t *p = psl_builtin();
+        assert(p);
+        const char *domain = psl_registrable_domain(p, "www.example.co.uk");
+        assert(domain && !strcmp(domain, "example.co.uk"));
+        assert(!psl_registrable_domain(p, "co.uk"));
+        return 0;
+      }
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libpsl) -o probe
+      ./probe
+  - name: cookie-domain
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <string.h>
+      #include <libpsl.h>
+      int main(void) {
+        const psl_ctx_t *p = psl_builtin();
+        assert(p);
+        assert(!psl_is_cookie_domain_acceptable(p, "www.example.com", "com"));
+        assert(psl_is_cookie_domain_acceptable(p, "www.example.com", "example.com"));
+        return 0;
+      }
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libpsl) -o probe
+      ./probe
 - name: libpsl-doc
   files:
     include:
