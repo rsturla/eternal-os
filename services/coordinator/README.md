@@ -409,3 +409,22 @@ the first idempotent start for up to 35 seconds of backoff. The [launch
 test](https://github.com/rsturla/eternal-os/actions/runs/49538217799)
 returned the same instance ID twice. The [inspection](https://github.com/rsturla/eternal-os/actions/runs/49538333745)
 confirmed the Workflow completed with a verified [child run](https://github.com/rsturla/eternal-os/actions/runs/49538247247).
+
+## Confirming integration
+
+The [integration ledger](src/integration/ledger.ts) is exercised in the
+local Durable Object runtime. It has no public route or queue authority.
+A trusted caller must pin a baseline matching main, verify the admission
+manifest and read the merged PR and first-parent history from GitHub.
+
+Each enrollment uses a distinct intent ID. Preparation checks the source
+revision against the repository and integrated parent, then requires the
+journal's verified evidence. A cancellation remains effective even if
+preparation arrives later. Confirmation checks the parent, PR, original
+head and resulting tree in one SQLite transaction. An empty planner
+decision advances the commit while keeping the same package generation.
+For package changes the accepted manifest digest identifies the generation.
+
+A retry after a lost acknowledgement can replay the same confirmation.
+An unexpected parent or tree stops advancement. This ledger does not
+authorize publication or update the public repository.

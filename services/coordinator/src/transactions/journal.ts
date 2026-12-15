@@ -109,6 +109,19 @@ export class Journal {
     );
   }
 
+  // The ready reference is either a verified acceptance manifest or the
+  // planner's empty decision. Only the former creates a package generation.
+  generation(revision: string, evidence: string, baseline: string): string {
+    const ready = this.latest(revision);
+    if (ready?.phase !== "ready" || ready.reference !== evidence)
+      throw new Error("Missing verified evidence");
+    const previous = this.at(revision, ready.version - 1);
+    if (previous.phase === "planning") return baseline;
+    if (previous.phase !== "accepting" || evidence === baseline)
+      throw new Error("Invalid generation transition");
+    return evidence;
+  }
+
   private current(revision: string, version: number): Entry {
     const row = this.latest(revision);
     if (!row || row.version !== version || !active.has(row.phase))
