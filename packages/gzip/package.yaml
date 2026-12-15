@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
 # GNU gzip compression utility. Part of the minimal Eternal userland and the
-# bootstrap tool set. The source is the upstream release tarball.
+# bootstrap tool set.
 schema: 2
 
 package:
@@ -18,16 +18,16 @@ package:
     product: gzip
 
 sources:
-  - name: gzip-1.15.tar.xz
-    kind: archive
-    digest: "sha512:4a2ff92df8a49e1bbcbf65c3a70434660ad02f084d1b453f7dcaa8ee84f248cc4bb06f62bd8e57fea1e05ba1275c7c584ce97a58856e4ca6105f6417c8efbc3c"
+  # Upstream tag v1.15
+  - name: gzip-1.15
+    kind: git
+    digest: sha512:03ef3f9ae88759d0cbd08219fcf38bbf381580fa93a813cd7b22715eee5d9068f67a1a70e124caef98601037810e13dee449a3f7f47993d1aeecc9a54355473e
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/gzip/gzip-1.15.tar.xz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/gzip.git
+        commit: e6263160768c73f6117f3c1de78291a60f2cb796
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 patches:
@@ -38,10 +38,15 @@ patches:
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gnulib, gcc, make, bash, coreutils, autoconf, automake, perl, python3, gettext, texinfo, xz, tar]
   environment:
     DEFS: "NO_ASM"
   pipeline:
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: 331c8d065a8a753de71f084f068473ccd5e4c34a
+        tarball-version: ${package.version}
+        bootstrap-args: [--no-git, --skip-po, --no-bootstrap-sync]
     - uses: autotools/configure
     - uses: make/build
     - uses: make/install
