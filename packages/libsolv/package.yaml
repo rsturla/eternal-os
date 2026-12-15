@@ -84,13 +84,29 @@ outputs:
         - zstd-libs
         - rpm-libs
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libsolv.so.[0-9]*", "libsolvext.so.[0-9]*"]
+      - name: load-libsolv
+        packages: [bash-binsh, python3]
         script: |
-          for lib in /usr/lib64/libsolv.so.* /usr/lib/libsolv.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I - <<'PY'
+          import ctypes, glob, os
+          paths = glob.glob('/usr/lib*/libsolv.so.*')
+          assert paths, 'libsolv'
+          ctypes.CDLL(paths[0], mode=os.RTLD_NOW)
+          PY
+      - name: load-libsolvext
+        packages: [bash-binsh, python3]
+        script: |
+          python3 -I - <<'PY'
+          import ctypes, glob, os
+          paths = glob.glob('/usr/lib*/libsolvext.so.*')
+          assert paths, 'libsolvext'
+          ctypes.CDLL(paths[0], mode=os.RTLD_NOW)
+          PY
 
   - name: libsolv-devel
     summary: Development files for libsolv
@@ -105,17 +121,18 @@ outputs:
         - libsolv = ${package.version}-${package.release}
         - rpm-devel
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: solve-install
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
         script: |
-          cat > /tmp/solv.c <<'EOF'
-          #include <solv/pool.h>
-          #include <solv/repo_comps.h>
-          #include <solv/pool_parserpmrichdep.h>
-          int main(void){return 0;}
-          EOF
-          gcc /tmp/solv.c $(pkg-config --cflags --libs libsolv) -o /tmp/solv-test
-          /tmp/solv-test
+          gcc -Wall -Wextra -Werror "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libsolv) -o probe
+          ./probe
+      - name: unavailable-package
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/missing.c" $(pkg-config --cflags --libs libsolv) -o probe
+          ./probe
 
   - name: libsolv-tools
     summary: Tools for working with libsolv repositories
@@ -129,8 +146,17 @@ outputs:
       run:
         - libsolv = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: dumpsolv-installed
+        packages: [bash-binsh, coreutils]
         script: |
-          test -x /usr/bin/testsolv
           test -x /usr/bin/dumpsolv
+      - name: install-plan
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          testsolv "$TEST_FILES/install.t"
+      - name: missing-dependency
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          testsolv "$TEST_FILES/missing.t"
