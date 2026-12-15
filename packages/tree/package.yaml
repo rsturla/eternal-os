@@ -41,13 +41,24 @@ outputs:
     files:
       license: [/usr/share/licenses/tree/**]
     tests:
-      - name: listing
+      - name: recursive-listing
         packages: [bash-binsh, coreutils]
         script: |
           mkdir -p root/sub
           touch root/sub/file root/.hidden
           test "$(tree -if --noreport root)" = "$(printf '%s\n' root root/sub root/sub/file)"
+      - name: hidden-at-depth-limit
+        packages: [bash-binsh, coreutils]
+        script: |
+          mkdir -p root/sub
+          touch root/sub/file root/.hidden
           test "$(tree -iaf --noreport -L 1 root)" = "$(printf '%s\n' root root/.hidden root/sub)"
+      - name: directories-only
+        packages: [bash-binsh, coreutils]
+        script: |
+          mkdir -p root/sub
+          touch root/sub/file root/.hidden
+          test "$(tree -dif --noreport root)" = "$(printf '%s\n' root root/sub)"
 
   - name: tree-doc
     files:
