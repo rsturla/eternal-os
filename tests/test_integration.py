@@ -124,26 +124,30 @@ class Integration(unittest.TestCase):
         git('update-ref', 'refs/pull/1/merge', 'HEAD')
         git('remote', 'add', 'origin', '.')
         pull = dict(number=1, head=dict(sha=head))
-        with patch.object(github, 'api', return_value={'statuses': [], 'workflow_run_id': 7}) as api, \
+        with patch.object(github, 'api', return_value={'statuses': [], 'workflow_run_id': 7, 'workflow_runs': []}) as api, \
                 patch.object(queue, 'evidence', return_value=None):
             queue.prepare(self.state, pull)
             queue.prepare(self.state, pull)
-            self.assertEqual(api.call_count, 2)
+            self.assertEqual(api.call_count, 3)
             self.assertEqual(api.call_args.args[0], 'actions/workflows/ci.yml/dispatches')
             self.assertEqual(git('rev-parse', 'pr'), head)
             attempt = self.state['attempts']['1']
             attempt['sent'] = 0
+            api.return_value['workflow_runs'] = [dict(head_branch=attempt['ref'], status='in_progress')]
+            queue.prepare(self.state, pull)
+            self.assertEqual(attempt['count'], 1)
+            api.return_value['workflow_runs'] = []
             queue.prepare(self.state, pull)
             attempt['sent'] = 0
             with self.assertRaisesRegex(ValueError, 'retry limit'):
                 queue.prepare(self.state, pull)
-            self.assertEqual(api.call_count, 3)
+            self.assertEqual(attempt['count'], 2)
             with patch.object(integration, 'read', return_value={'state': self.state}):
                 with self.assertRaisesRegex(ValueError, 'rerun Prepare queue'):
                     integration.wait_for_admission(1, head, self.base, self.tree())
             with patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch'):
                 queue.prepare(self.state, pull)
-            self.assertEqual(api.call_count, 4)
+            self.assertEqual(attempt['count'], 3)
         job = dict(name='Lint / Lint', conclusion='success', head_sha=attempt['source'], head_branch=attempt['ref'])
         with patch.object(queue, 'evidence', return_value={'candidate': None}), \
                 patch.object(github, 'api', return_value={'jobs': [job]}):
@@ -152,6 +156,23 @@ class Integration(unittest.TestCase):
         self.assertIsNone(integration.lint_run(self.state, head, self.tree()))
         self.assertIsNone(integration.lint_run(self.state, self.base, 'different-policy'))
         self.assertIsNone(integration.admit(self.state, 1, head, self.base, self.tree())['candidate'])
+
+    def test_dispatch_is_saved_before_processing_another_pull(self):
+        pulls = [dict(number=n, draft=False, head=dict(repo=dict(full_name='repo'))) for n in (1, 2)]
+        record = dict(version=1, state=self.state)
+
+        def prepare(state, pull):
+            if pull['number'] == 2:
+                raise RuntimeError('interrupted')
+            state['attempts']['1'] = dict(run=42)
+
+        with patch.dict(os.environ, GITHUB_REPOSITORY='repo'), patch.object(queue, 'git', return_value=self.base), \
+                patch.object(integration, 'read', return_value=record), patch.object(integration, 'save') as save, \
+                patch.object(github, 'api', return_value=pulls), patch.object(queue, 'prepare', side_effect=prepare):
+            with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                queue.reconcile()
+            save.assert_called_once()
+            self.assertEqual(save.call_args.args[1]['attempts']['1']['run'], 42)
 
     def test_lag_budget_allows_docs_but_stops_new_packages(self):
         attempt = dict(source='source', ref='branch', run=42)

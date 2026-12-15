@@ -31,7 +31,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}-${{ inputs.snapshot_run || 'start' }}-${{ inputs.phase || 'start' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/ci/prepare/') }}
 
 jobs:
   freshness:
