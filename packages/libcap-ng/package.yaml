@@ -12,12 +12,14 @@ package:
   license: LGPL-2.1-or-later AND GPL-2.0-or-later
   upstream: https://people.redhat.com/sgrubb/libcap-ng/
 sources:
-- name: libcap-ng-0.9.6.tar.gz
-  kind: archive
-  digest: sha512:77bc255688606cbc3a9d40cc1d417ebf748d04b8d837d793708b58431857ebfaa077f00cebfcf03c58ce56985feb63f9f8eb70cce21ba304ca3418a0fe1b61d1
+# Upstream tag v0.9.6
+- name: libcap-ng-0.9.6
+  kind: git
+  digest: sha512:3e8f49735117e1f68f2cbb5215a7bfca77eb0ed5967dbfa2c2a67d021ade014edfb34a7997563a12a9b91f9230c75e9b50ede32bb70db3f33a7d5e81ca91c544
   locators:
-  - kind: https
-    url: https://github.com/stevegrubb/libcap-ng/archive/refs/tags/v0.9.6.tar.gz
+  - kind: git
+    url: https://github.com/stevegrubb/libcap-ng.git
+    commit: c382c641ca5730442289c09d3c3d30cc2c8635a9
   extract:
     format: tar.gz
     strip-components: 1
