@@ -14,16 +14,19 @@ package:
     vendor: gnu
     product: automake
 sources:
-- name: automake-1.20.tar.xz
-  kind: archive
-  digest: sha512:10a1836e4dc50b2b75da8892ce0a21451d2c001e46344c69d29c7d0c26d4910ba035c115aca55b9913761f7ff6d861db0619a0ff9c23be833d84c101867efadd
+# Upstream tag v1.20
+- name: automake-1.20
+  kind: git
+  digest: sha512:e18d73a9158df74546459470c8f1161a85645ec3abc7ddbd95a3305ef1eacb5c5e8d4664f9d07180518da7082986bc2f40f9a15111703a12d478eece14e54f13
   locators:
-  - kind: https
-    url: https://ftp.gnu.org/gnu/automake/automake-1.20.tar.xz
-  - kind: https
-    url: https://mirrors.kernel.org/gnu/automake/automake-1.20.tar.xz
+  - kind: git
+    url: https://git.savannah.gnu.org/git/automake.git
+    commit: a2ccb65b032c2a02ebc63cd59a33c2f4261ddf21
+  - kind: git
+    url: https://github.com/autotools-mirror/automake.git
+    commit: a2ccb65b032c2a02ebc63cd59a33c2f4261ddf21
   extract:
-    format: tar.xz
+    format: tar.gz
     strip-components: 1
 build:
   root:
@@ -35,7 +38,16 @@ build:
   - m4
   - perl
   - autoconf
+  - texinfo
+  - gcc
+  - tar
+  - gzip
   pipeline:
+  - runs: |
+      # Upstream bootstrap checks for this directory before generating the build files.
+      mkdir .git
+      ./bootstrap
+      rmdir .git
   - uses: autotools/configure
   - uses: make/build
   - uses: make/install
