@@ -63,6 +63,12 @@ outputs:
           ndisasm -b 64 /tmp/example.bin > /tmp/listing
           grep -F 'mov eax,0x2a' /tmp/listing
           grep -F 'ret' /tmp/listing
+      - name: invalid-instruction
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'bits 64\nmov eax, nonexistent_symbol\n' > invalid.asm
+          if nasm -f bin invalid.asm -o invalid.bin 2>err; then exit 1; fi
+          [[ $(<err) == *nonexistent_symbol* ]]
 
   - name: nasm-doc
     files:
