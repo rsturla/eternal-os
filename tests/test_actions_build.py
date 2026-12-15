@@ -137,6 +137,46 @@ class WaveTransport(unittest.TestCase):
                 packages = [package for cell in matrix if cell['arch'] == arch for package in cell['packages']]
                 self.assertEqual(sorted(packages), sorted(state['builds']))
 
+    def test_only_outstanding_acceptance_reaches_the_matrix(self):
+        state = checkpoint(commit=SHA, wave=1, arches=('x86_64', 'aarch64'), completed={'probe': 0})
+        context = dict(source_sha=SHA, accepted={'x86_64': ['probe']})
+        with patch.object(ACTIONS, 'read', return_value=(state, context)), \
+                patch.object(ACTIONS.subprocess, 'check_output', return_value=SHA), patch.object(ACTIONS, 'outputs') as outputs:
+            ACTIONS.describe(argparse.Namespace(transaction=None), summarize=False)
+            jobs = outputs.call_args.args[0]
+            self.assertTrue(jobs['needs_tests'])
+            self.assertEqual([cell['arch'] for cell in jobs['matrix']['include']], ['aarch64'])
+            context['accepted']['aarch64'] = ['probe']
+            ACTIONS.describe(argparse.Namespace(transaction=None), summarize=False)
+            self.assertFalse(outputs.call_args.args[0]['needs_tests'])
+
+    def test_acceptance_must_come_from_successful_ci_on_the_same_branch_and_policy(self):
+        run = dict(id=14, head_sha=SHA, event='workflow_dispatch', conclusion='success', head_branch='topic',
+                   path='.github/workflows/ci.yml', repository=dict(full_name='owner/repo'))
+        snapshot = dict(id=13, head_sha=SHA)
+        with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'), \
+                patch.object(ACTIONS.subprocess, 'check_output', return_value=b'') as diff:
+            self.assertEqual(ACTIONS.acceptance_run([run], snapshot, 'topic'), 14)
+            for change in (dict(head_sha='other'), dict(head_branch='other'), dict(conclusion='failure'),
+                           dict(id=12), dict(event='pull_request'), dict(path='other')):
+                self.assertIsNone(ACTIONS.acceptance_run([dict(run, **change)], snapshot, 'topic'))
+            diff.return_value = b'.github/workflows/_accept-rpm.yml'
+            self.assertIsNone(ACTIONS.acceptance_run([run], snapshot, 'topic'))
+
+    def test_expired_or_unrelated_acceptance_cannot_skip_tests(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            transaction = self.snapshot(root)
+            _, context = ACTIONS.read(transaction)
+            ACTIONS.save(transaction, dict(context, acceptance_run=[14, 13]))
+            args = argparse.Namespace(transaction=transaction, artifacts=root / 'candidates')
+            for expired in (True, False):
+                with patch.object(ACTIONS, 'api', return_value={'artifacts': [dict(expired=expired)]}), \
+                        patch.object(ACTIONS, 'download'), patch.object(ACTIONS, 'read_json', wraps=ACTIONS.read_json) as read:
+                    read.side_effect = lambda path: {'inputs': 99} if path.name == 'candidate.json' else json.loads(path.read_bytes())
+                    ACTIONS.sources(args)
+                self.assertNotIn('accepted', ACTIONS.read(transaction)[1])
+
     def test_empty_transaction_reports_success_without_dispatch(self):
         state = {'commit': SHA, 'pending': [], 'builds': {}}
         with patch.object(ACTIONS, 'read', return_value=(state, {})), patch.object(ACTIONS, 'status') as status:

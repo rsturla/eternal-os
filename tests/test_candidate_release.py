@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import sys
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
+    from eternal_build.services import acceptance
     from eternal_build.services import publication as EXPORT
     from eternal_build.services import artifacts as ARTIFACTS
 SHA = 'a' * 40
@@ -32,7 +34,7 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
     srpm = bundle / 'src' / (source.name if source else 'probe-1-1.src.rpm')
     srpm.write_bytes(source.read_bytes() if source else b'shared source')
     profile = bundle / 'test-profile.yaml'
-    profile.write_text('repositories: []\n')
+    profile.write_text('repositories: [{id: eternal}]\nbuilder: {image: "fedora@sha256:' + 'a' * 64 + '"}\n')
     ARTIFACTS.write_json(bundle / 'manifest.json', {
         'schema': 2, 'package': 'probe', 'recipe_hash': 'recipe', 'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
         'sources': [{'file': srpm.name, 'sha256': ARTIFACTS.digest(srpm)}],
@@ -80,6 +82,45 @@ class AcceptedCandidate(unittest.TestCase):
         manifest = json.loads((self.candidate / 'candidate.json').read_text())
         manifest['files'][path.relative_to(self.candidate).as_posix()] = ARTIFACTS.digest(path)
         ARTIFACTS.write_json(self.candidate / 'candidate.json', manifest)
+
+    def reuse_inputs(self):
+        state = EXPORT.verify_candidate(self.candidate, TREE, SHA)
+        state['reused_from'] = dict(commit=SHA, tree=TREE, packages=['probe'])
+        state['repositories'] = dict.fromkeys(ARCHES, 'new-index')
+        pool = self.root / 'restored'
+        shutil.copytree(self.root / 'pool/source-w0-probe', pool / 'source-w0-probe')
+        return state, pool
+
+    def test_reuse_survives_new_indexes_and_preserves_original_receipt(self):
+        state, pool = self.reuse_inputs()
+        reused = acceptance.reuse(state, pool, self.candidate, 42)
+        self.assertEqual(reused, dict.fromkeys(ARCHES, ['probe']))
+        path = pool / 'accepted-probe-x86_64/probe/x86_64/source-manifest.json'
+        record = json.loads(path.read_bytes())
+        self.assertEqual(record['accepted_by'], dict(run=42, repository='x86_64'))
+        self.assertEqual(record['acceptance_repository'], 'new-index')
+        ARTIFACTS.write_json(self.root / 'state.json', state)
+        output = self.root / 'repacked'
+        EXPORT.pack(argparse.Namespace(state=self.root / 'state.json', artifacts=pool, output=output))
+        EXPORT.verify_candidate(output, TREE, SHA)
+
+    def test_changed_provider_retests_only_affected_architecture(self):
+        state, pool = self.reuse_inputs()
+        state['baseline']['aarch64'].append({'checksum': 'changed'})
+        self.assertEqual(acceptance.reuse(state, pool, self.candidate, 42), {'x86_64': ['probe']})
+
+    def test_changed_bytes_or_recipe_cannot_reuse_acceptance(self):
+        state, pool = self.reuse_inputs()
+        state['builds']['probe']['targets']['aarch64']['rpms'][0]['sha256'] = 'b' * 64
+        self.assertNotIn('aarch64', acceptance.reuse(state, pool, self.candidate, 42))
+        state['catalog']['probe']['hash'] = 'new-tests'
+        self.assertEqual(acceptance.reuse(state, pool, self.candidate, 42), {})
+
+    def test_changed_profile_cannot_reuse_acceptance(self):
+        state, pool = self.reuse_inputs()
+        manifest = pool / 'source-w0-probe/manifest.json'
+        ARTIFACTS.write_json(manifest, dict(json.loads(manifest.read_bytes()), test_profile='changed'))
+        self.assertEqual(acceptance.reuse(state, pool, self.candidate, 42), {})
 
     def test_exact_accepted_candidate_passes(self):
         state = EXPORT.verify_candidate(self.candidate, TREE, SHA)

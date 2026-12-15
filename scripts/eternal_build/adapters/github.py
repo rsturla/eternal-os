@@ -174,9 +174,25 @@ def initialise(args):
                           and os.getenv('GITHUB_REF') == 'refs/heads/build-infrastructure')
     previous = getattr(args, 'previous_context', None)
     if previous:
-        context['runs'] = json.loads(previous.read_text())['runs']
+        restored = read_json(previous)
+        context['runs'] = restored['runs']
+        if restored.get('acceptance_run') and not state['pending']:
+            context['acceptance_run'] = restored['acceptance_run']
     save(args.transaction, context)
     describe(args)
+
+
+def acceptance_run(runs, snapshot, branch):
+    # The candidate must also name this snapshot when we download it.
+    for run in runs:
+        if (run.get('event') == 'workflow_dispatch' and run['conclusion'] == 'success'
+                and run['path'] == '.github/workflows/ci.yml' and run['head_sha'] == snapshot['head_sha']
+                and run['head_branch'] == branch and run['id'] > snapshot['id']
+                and run['repository']['full_name'] == os.environ['GITHUB_REPOSITORY']):
+            changed = subprocess.check_output(['git', 'diff', '--name-only', snapshot['head_sha'], 'HEAD',
+                                               '--', '.github', 'scripts', 'profiles', 'rpmx-defaults.yaml'])
+            return None if changed else run['id']
+    return None
 
 
 def restore(args):
@@ -295,6 +311,13 @@ def restore(args):
                     raise ValueError('missing binary pool in acceptance inputs')
             else:
                 download(run['id'], 'candidate-pool', args.artifacts, indexes)
+            # Never inherit a previous restore hint from the archive.
+            context.pop('acceptance_run', None)
+            if settled and same_pr and not args.run:
+                accepted = acceptance_run(runs, run, context['source_ref'])
+                if accepted:
+                    context['acceptance_run'] = [accepted, run['id']]
+            save(source, context)
             shutil.copytree(source, args.output)
         outputs({'restored': True, 'revalidate': True} if revalidate else {'restored': True})
         return
@@ -452,12 +475,19 @@ def transaction_summary(state, context):
         action = 'Build' if name in state['pending'] else 'Waiting'
         rows.append(f"{action} · {name}: " + ', '.join(reasons))
     if not state['pending'] and state['builds']:
-        rows.append('Acceptance: ' + ', '.join(sorted(state['builds'])))
+        for arch in state['arches']:
+            reused_tests = context.get('accepted', {}).get(arch, [])
+            rows.append(f'Acceptance reused ({arch}): ' + (', '.join(reused_tests) or 'none'))
+            rows.append(f'Acceptance pending ({arch}): ' + (', '.join(pending_tests(state, context, arch)) or 'none'))
     details = html.escape('\n'.join(rows))
     if len(details) > 60000:
         details = details[:60000] + '\nSee state.json in the transaction checkpoint for the complete plan.'
     summary(f"### RPM transaction · wave {state['wave']}\n\n" + ' · '.join(links)
             + f'\n\n<pre>{details}</pre>\n')
+
+
+def pending_tests(state, context, arch):
+    return sorted(state['builds'].keys() - set(context.get('accepted', {}).get(arch, [])))
 
 
 def describe(args, *, summarize=True):
@@ -467,12 +497,14 @@ def describe(args, *, summarize=True):
         raise ValueError('worker checkout differs from the transaction source commit')
     if summarize:
         transaction_summary(state, context)
-    packages = sorted(state['builds'])
-    matrix = [{'packages': packages[start:start + 4], 'batch': start // 4, 'arch': arch,
-               'runner': 'ubuntu-26.04-arm' if arch == 'aarch64' else 'ubuntu-26.04'}
-              for arch in state['arches'] for start in range(0, len(packages), 4)]
+    matrix = []
+    for arch in state['arches']:
+        packages = pending_tests(state, context, arch)
+        runner = 'ubuntu-26.04-arm' if arch == 'aarch64' else 'ubuntu-26.04'
+        for start in range(0, len(packages), 4):
+            matrix.append(dict(packages=packages[start:start + 4], batch=start // 4, arch=arch, runner=runner))
     outputs({'packages': state['pending'], 'arches': state['arches'], 'wave': state['wave'],
-             'matrix': {'include': matrix},
+             'matrix': {'include': matrix}, 'needs_tests': bool(matrix),
              'empty': not state['pending'] and not state['builds']})
 
 
@@ -484,6 +516,21 @@ def sources(args):
         run = context['runs'][str(wave)]
         name = f'source-w{wave}-{package}'
         download(run, name, args.artifacts / name, indexes=indexes)
+
+    if 'acceptance_run' in context:
+        from eternal_build.services import acceptance
+
+        run, snapshot = context.pop('acceptance_run')
+        items = api(f'actions/runs/{run}/artifacts?name=release-candidate')['artifacts']
+        if len(items) != 1 or items[0]['expired']:
+            return
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory)
+            download(run, 'release-candidate', candidate, {run: items})
+            if read_json(candidate / 'candidate.json').get('inputs') != snapshot:
+                return
+            context['accepted'] = acceptance.reuse(state, args.artifacts, candidate, run)
+            save(args.transaction, context)
 
 
 def record(args):
