@@ -53,10 +53,36 @@ outputs:
       license:
         - /usr/share/licenses/m4/COPYING
     tests:
-      - name: installed
+      - name: expansion
         packages: [bash-binsh, coreutils]
         script: |
-          test "$(printf 'eval(2+3)\n' | m4)" = 5
+          cat > input.m4 <<'EOF'
+          define(`square', `eval($1 * $1)')dnl
+          square(7)
+          ifdef(`square', `present', `missing')
+          EOF
+          [[ $(m4 input.m4) == $'49\npresent' ]]
+      - name: quoting
+        packages: [bash-binsh, coreutils]
+        script: |
+          cat > input.m4 <<'EOF'
+          changequote([,])dnl
+          [quoted $1]
+          EOF
+          [[ $(m4 input.m4) == 'quoted $1' ]]
+      - name: include
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'included\n' > include.m4
+          printf "include(\`include.m4')dnl\n" > loader.m4
+          [[ $(m4 loader.m4) == included ]]
+      - name: exit-status
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf "errprint(\`expected failure')m4exit(7)\n" > failure.m4
+          status=0
+          m4 failure.m4 > out 2> err || status=$?
+          [[ $status == 7 && $(cat err) == 'expected failure' ]]
 
   - name: m4-doc
     summary: GNU macro processor documentation
