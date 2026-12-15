@@ -350,11 +350,12 @@ The deployment workflow omits the Workflows binding by default. Set
 `STAGING_WORKFLOWS=enabled` and enable the dispatch fixture before deploying
 to exercise this path. Local tests use the full Wrangler configuration.
 An enabled deployment must pass Wrangler's ownership check for
-`eternal-build-staging-transactions`. Keep the credential scoped to the
-staging Worker. A failed lookup stops deployment.
+`eternal-build-staging-transactions`. Keep edit access limited to the
+staging Worker. The deployment token also has **Workers Metadata Read-Only**
+on this account for Wrangler's lookup. This permission covers metadata for
+all Workers on the account. A failed lookup stops deployment.
 
-Dispatch `coordinator.yml`
-with `assignment=supervise`. The launcher submits twice and exits. The
+Dispatch `coordinator.yml` with `assignment=supervise`. The launcher submits twice and exits. The
 Workflow reads verification state on a bounded schedule for up to 65 minutes
 of sleep. The limit covers three 15-minute leases and the final verification
 window. A missing or mismatched record blocks the test. The workflow's
