@@ -43,27 +43,28 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
     })
     identity = (subprocess.check_output(['rpm', '-qp', '--qf', '%{NAME}\n%{EPOCHNUM}\n%{VERSION}\n%{RELEASE}', str(binary)], text=True).splitlines()
                 if binary else ['probe', '0', '1', '1'])
-    targets = {}
-    for arch in ARCHES:
-        accepted = pool / f'accepted-probe-{arch}' / 'probe' / arch
-        accepted.mkdir(parents=True)
-        rpm = accepted / (binary.name if binary else f'probe-1-1.{arch}.rpm')
-        rpm.write_bytes(binary.read_bytes() if binary else arch.encode())
-        ARTIFACTS.write_json(accepted / 'source-manifest.json', {
-            'schema': 1, 'package': 'probe', 'arch': arch, 'source_manifest': ARTIFACTS.digest(bundle / 'manifest.json'),
-            'acceptance_policy': acceptance.policy(),
-            'acceptance_inputs': acceptance.fingerprint([*(baseline or {}).get(arch, []),
-                                                       dict(name='probe', sha256=ARTIFACTS.digest(rpm))], set()),
-            'consumed': ['tool'], 'binaries': {rpm.name: ARTIFACTS.digest(rpm)}, 'acceptance': 'passed', 'acceptance_repository': arch,
-        })
-        targets[arch] = {'consumed': ['tool'], 'rpms': [{'file': rpm.name, 'name': identity[0], 'evr': identity[1:], 'sha256': ARTIFACTS.digest(rpm), 'source': 'publish-fixture' if binary else 'probe'}]}
     state = root / 'state.json'
     saved = checkpoint(commit=SHA, wave=1, completed={'probe': 0}, arches=ARCHES)
     saved.update(tree=tree, build_release=100, repositories=dict(zip(ARCHES, ARCHES)))
     if baseline:
         saved['baseline'] = baseline
-    for arch, target in targets.items():
-        saved['builds']['probe']['targets'][arch].update(target)
+    for arch in ARCHES:
+        accepted = pool / f'accepted-probe-{arch}' / 'probe' / arch
+        accepted.mkdir(parents=True)
+        rpm = accepted / (binary.name if binary else f'probe-1-1.{arch}.rpm')
+        rpm.write_bytes(binary.read_bytes() if binary else arch.encode())
+        checksum = ARTIFACTS.digest(rpm)
+        target = saved['builds']['probe']['targets'][arch]
+        target.update(consumed=['tool'], rpms=[{
+            'file': rpm.name, 'name': identity[0], 'evr': identity[1:], 'sha256': checksum,
+            'source': 'publish-fixture' if binary else 'probe',
+        }])
+        ARTIFACTS.write_json(accepted / 'source-manifest.json', {
+            'schema': 1, 'package': 'probe', 'arch': arch, 'source_manifest': ARTIFACTS.digest(bundle / 'manifest.json'),
+            'acceptance_policy': acceptance.policy(),
+            'acceptance_inputs': acceptance.fingerprint(acceptance.inventory(saved, arch), set()),
+            'consumed': ['tool'], 'binaries': {rpm.name: checksum}, 'acceptance': 'passed', 'acceptance_repository': arch,
+        })
     ARTIFACTS.write_json(state, saved)
     candidate = root / 'candidate'
     EXPORT.pack(argparse.Namespace(state=state, artifacts=pool, output=candidate))
@@ -132,6 +133,17 @@ class AcceptedCandidate(unittest.TestCase):
         manifest = pool / 'source-w0-probe/manifest.json'
         ARTIFACTS.write_json(manifest, dict(json.loads(manifest.read_bytes()), test_profile='changed'))
         self.assertEqual(acceptance.reuse(state, pool, self.candidate, 42), {})
+
+    def test_receipt_excludes_replaced_family_and_keeps_unrelated_rpms(self):
+        kept = dict(source='other', name='other', checksum='kept')
+        replaced = dict(source='probe', name='old-subpackage', checksum='old')
+        baseline = {arch: [kept, replaced] for arch in ARCHES}
+        candidate = candidate_fixture(self.root / 'replacement', baseline=baseline)
+        state = EXPORT.verify_candidate(candidate, TREE, SHA)
+        for arch in ARCHES:
+            current = state['builds']['probe']['targets'][arch]['rpms']
+            record = json.loads((candidate / 'packages/probe' / arch / 'source-manifest.json').read_bytes())
+            self.assertEqual(record['acceptance_inputs'], acceptance.fingerprint([kept, *current], set()))
 
     def test_exact_accepted_candidate_passes(self):
         state = EXPORT.verify_candidate(self.candidate, TREE, SHA)
