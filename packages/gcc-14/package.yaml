@@ -20,16 +20,16 @@ package:
     product: gcc
 
 sources:
-  - name: gcc-14.4.0.tar.xz
-    kind: archive
-    digest: "sha512:725ed8bdd43ef1726ffe8b5e8615a13e247fac9575b7626ae013a2975d000ea213212dc414b2f2631ac4785c1c8beca85555222faf9904d3b2fa6a3807a83a15"
+  # Upstream tag releases/gcc-14.4.0
+  - name: gcc-14.4.0
+    kind: git
+    digest: sha512:31321145f2f64091e3a9b3f61ed0d0b958a1357b96f25012c36f5a76cdd57a2716990505ed5b76a37bdab3383c3a04064b4eb5ddf761e6e8b8860ea08ad356d2
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/gcc/gcc-14.4.0/gcc-14.4.0.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/gcc/gcc-14.4.0/gcc-14.4.0.tar.xz
+      - kind: git
+        url: https://github.com/gcc-mirror/gcc.git
+        commit: 98859340e0916f004ac78d5fe20549fb100d41aa
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 patches:
