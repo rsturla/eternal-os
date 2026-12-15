@@ -27,6 +27,7 @@ def reuse(state, pool: Path, candidate: Path, run: int | None = None):
             profile = yaml.safe_load((bundle / 'test-profile.yaml').read_bytes())
             if ([repo['id'] for repo in profile['repositories']] != ['eternal']
                     or '@sha256:' not in profile['builder']['image']):
+                print(f'Test {package}/{arch}: test repositories or builder image are not pinned')
                 continue
             source = candidate / 'packages' / package / arch
             record = json.loads((source / 'source-manifest.json').read_bytes())

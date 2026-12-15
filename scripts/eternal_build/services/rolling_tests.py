@@ -23,9 +23,15 @@ def run(args):
         raise ValueError('rolling moved since test selection')
     catalog = transaction.catalog([args.arch])
     packages = sorted(catalog) if args.packages == 'all' else json.loads(args.packages)
-    if not packages or not isinstance(packages, list) or set(packages) - catalog.keys():
+    if (not isinstance(packages, list) or not packages
+            or not all(isinstance(name, str) and name in catalog for name in packages)
+            or len(set(packages)) != len(packages)):
         raise ValueError('expected all or a nonempty list of known recipes')
     args.output.mkdir(parents=True)
+    print(f"Testing rolling {manifest['commit']} on {args.arch} ({len(packages)} recipes)")
+    (args.output / 'generation.json').write_text(json.dumps({
+        'commit': manifest['commit'], 'arch': args.arch, 'packages': packages,
+    }, indent=2) + '\n')
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         url = base + '/' + args.arch

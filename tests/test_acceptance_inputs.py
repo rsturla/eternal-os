@@ -23,6 +23,16 @@ class AcceptanceInputs(unittest.TestCase):
         state = dict(baseline={'x86_64': []}, builds=builds, catalog=catalog)
         self.assertEqual(acceptance.candidates(state, 'x86_64', ['app']), ['app', 'lib', 'tool'])
 
+    def test_file_dependency_and_rich_dependency_fallback(self):
+        self.rpms[0]['requires'] = ['/usr/bin/helper']
+        self.rpms[2]['payload'] = [['/usr/bin/helper', 'digest']]
+        builds = {r['name']: dict(targets={'x86_64': dict(rpms=[r])}) for r in self.rpms}
+        catalog = dict(app=dict(targets={'x86_64': dict(test_packages=[])}))
+        state = dict(baseline={'x86_64': []}, builds=builds, catalog=catalog)
+        self.assertEqual(acceptance.candidates(state, 'x86_64', ['app']), ['app', 'tool'])
+        self.rpms[0]['requires'] = ['(tool or lib)']
+        self.assertEqual(acceptance.candidates(state, 'x86_64', ['app']), sorted(builds))
+
     def test_changed_runtime_or_test_input_and_alternate_provider(self):
         before = acceptance.fingerprint(self.rpms, self.installed)
         for rpm in self.rpms:
