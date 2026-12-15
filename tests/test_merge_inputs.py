@@ -53,6 +53,8 @@ class MergeInputs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'one pull request'):
             check_group(self.root, 'main', 'topic', 'group')
 
+    # The intentionally invalid title must not annotate the real workflow run.
+    @patch.dict(os.environ, GITHUB_ACTIONS="false")
     def test_queue_adapter_binds_the_open_pr_to_the_tested_tree(self):
         self.change('packages/b/package.yaml')
         self.git('switch', '-qc', 'group')
