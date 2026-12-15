@@ -53,13 +53,11 @@ outputs:
       license:
         - /usr/share/licenses/libffi/LICENSE
     tests:
-      - name: installed
-        packages: [bash-binsh]
-        script: |
-          for lib in /usr/lib64/libffi.so.* /usr/lib/libffi.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libffi.so.[0-9]*"]
 
   - name: libffi-devel
     summary: libffi development files
@@ -72,6 +70,31 @@ outputs:
     dependencies:
       run:
         - libffi = ${package.version}-${package.release}
+    tests:
+      - name: integer-call
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libffi) -o probe
+          ./probe integer-call
+      - name: mixed-call
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libffi) -o probe
+          ./probe mixed-call
+      - name: invalid-abi
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libffi) -o probe
+          ./probe invalid-abi
+      - name: closure-callback
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libffi) -o probe
+          ./probe closure-callback
 
   - name: libffi-doc
     summary: libffi documentation
@@ -83,18 +106,3 @@ outputs:
         - /usr/share/licenses/libffi-doc/LICENSE
       license:
         - /usr/share/licenses/libffi-doc/LICENSE
-
-tests:
-  - name: link
-    packages: [gcc, glibc-devel, bash-binsh]
-    script: |
-      cat > /tmp/test.c <<'EOF'
-      #include <ffi.h>
-      int main(void) {
-        ffi_cif cif;
-        (void)cif;
-        return 0;
-      }
-      EOF
-      gcc /tmp/test.c -lffi -o /tmp/test
-      /tmp/test
