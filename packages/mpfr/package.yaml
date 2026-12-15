@@ -61,13 +61,11 @@ outputs:
       run:
         - gmp
     tests:
-      - name: installed
-        packages: [bash-binsh]
-        script: |
-          for lib in /usr/lib64/libmpfr.so.* /usr/lib/libmpfr.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-linkage
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libmpfr.so.*"]
 
   - name: mpfr-devel
     summary: MPFR development files
@@ -81,6 +79,92 @@ outputs:
       run:
         - mpfr = ${package.version}-${package.release}
         - gmp-devel
+    tests:
+      - name: sqrt-precision
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <mpfr.h>
+          int main(void) {
+              mpfr_t a, b;
+              mpfr_inits2(256, a, b, (mpfr_ptr)0);
+              mpfr_set_ui(a, 2, MPFR_RNDN);
+              mpfr_sqrt(b, a, MPFR_RNDN);
+              mpfr_mul(b, b, b, MPFR_RNDN);
+              mpfr_sub(b, b, a, MPFR_RNDN);
+              mpfr_abs(b, b, MPFR_RNDN);
+              assert(mpfr_cmp_d(b, 1e-70) < 0);
+              mpfr_clears(a, b, (mpfr_ptr)0);
+              mpfr_free_cache();
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lmpfr -lgmp -o probe
+          ./probe
+      - name: directed-rounding
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <mpfr.h>
+          int main(void) {
+              mpfr_t a, b;
+              mpfr_inits2(256, a, b, (mpfr_ptr)0);
+              mpfr_set_ui(a, 1, MPFR_RNDN);
+              mpfr_div_ui(a, a, 3, MPFR_RNDD);
+              mpfr_set_ui(b, 1, MPFR_RNDN);
+              mpfr_div_ui(b, b, 3, MPFR_RNDU);
+              assert(mpfr_less_p(a, b));
+              mpfr_clears(a, b, (mpfr_ptr)0);
+              mpfr_free_cache();
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lmpfr -lgmp -o probe
+          ./probe
+      - name: log-zero
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <mpfr.h>
+          int main(void) {
+              mpfr_t a, b;
+              mpfr_inits2(256, a, b, (mpfr_ptr)0);
+              mpfr_set_ui(a, 0, MPFR_RNDN);
+              mpfr_log(b, a, MPFR_RNDN);
+              assert(mpfr_inf_p(b) && mpfr_signbit(b));
+              mpfr_clears(a, b, (mpfr_ptr)0);
+              mpfr_free_cache();
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lmpfr -lgmp -o probe
+          ./probe
+      - name: negative-sqrt
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <mpfr.h>
+          int main(void) {
+              mpfr_t a, b;
+              mpfr_inits2(256, a, b, (mpfr_ptr)0);
+              mpfr_set_si(a, -1, MPFR_RNDN);
+              mpfr_sqrt(b, a, MPFR_RNDN);
+              assert(mpfr_nan_p(b));
+              mpfr_clears(a, b, (mpfr_ptr)0);
+              mpfr_free_cache();
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lmpfr -lgmp -o probe
+          ./probe
 
   - name: mpfr-doc
     summary: MPFR documentation
