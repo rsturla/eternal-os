@@ -211,7 +211,15 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         receipt = Path(f'accepted-abi-app-{self.arch}/abi-app/{self.arch}/source-manifest.json')
         restored = json.loads((batch / 'results' / receipt).read_text())
         self.assertEqual(restored['acceptance'], 'passed')
-        self.assertEqual(restored, json.loads((work / 'artifacts' / receipt).read_text()))
+        original = json.loads((work / 'artifacts' / receipt).read_text())
+        # Reports have execution-specific IDs, durations and absolute lock paths.
+        acceptance = load(project, 'transaction-artifacts').acceptance
+        for record in (original, restored):
+            evidence = record['acceptance_evidence']
+            self.assertRegex(evidence.pop('report'), r'^[a-f0-9]{64}$')
+            evidence['roots'] = acceptance.resolved_inputs(evidence)
+            self.assertTrue(evidence['roots'])
+        self.assertEqual(restored, original)
         return size
 
     def verify_candidate_recovery(self, project, work):

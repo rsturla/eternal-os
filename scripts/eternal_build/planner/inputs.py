@@ -23,6 +23,7 @@ CHECKPOINT_INPUTS = (
     'scripts/eternal_build/adapters/filtering.py', 'scripts/eternal_build/evidence/elf.py',
     'scripts/eternal_build/evidence/fingerprints.py', 'scripts/eternal_build/evidence/provenance.py',
     'scripts/eternal_build/evidence/recovery.py',
+    'scripts/eternal_build/evidence/test_roots.py',
     'scripts/accept-rpms.py', 'scripts/eternal_build/evidence/acceptance.py',
 )
 

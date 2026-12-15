@@ -12,9 +12,9 @@ import sys
 import unittest
 
 if __package__:
-    from .transaction_fixture import ACCEPTANCE_PLAN, acceptance_report, checkpoint
+    from .transaction_fixture import ACCEPTANCE_PLAN, checkpoint, write_acceptance
 else:
-    from transaction_fixture import ACCEPTANCE_PLAN, acceptance_report, checkpoint
+    from transaction_fixture import ACCEPTANCE_PLAN, checkpoint, write_acceptance
 from unittest.mock import patch
 
 
@@ -276,9 +276,10 @@ class ArtifactTest(unittest.TestCase):
             output.mkdir(parents=True)
             binary = output / f'probe-1-1.{arch}.rpm'
             binary.write_bytes(arch.encode())
+            evidence = output / 'acceptance'
+            write_acceptance(evidence, arch, binary)
             artifacts.write_json(output / 'source-manifest.json', {
-                'acceptance_evidence': {'plan': acceptance.selection(ACCEPTANCE_PLAN)['sha256'],
-                                        'report': 'a' * 64, 'tests': acceptance_report(arch)['tests']},
+                'acceptance_evidence': acceptance.receipt(evidence, acceptance.selection(ACCEPTANCE_PLAN), arch),
                 'schema': 1, 'package': 'probe', 'arch': arch,
                 'source_manifest': artifacts.digest(bundle / 'manifest.json'),
                 'binaries': {binary.name: artifacts.digest(binary)}, 'acceptance': 'passed',

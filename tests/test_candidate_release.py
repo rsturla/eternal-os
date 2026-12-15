@@ -9,9 +9,9 @@ import sys
 import unittest
 
 if __package__:
-    from .transaction_fixture import ACCEPTANCE_PLAN, acceptance_report, checkpoint
+    from .transaction_fixture import ACCEPTANCE_PLAN, acceptance_report, checkpoint, write_acceptance
 else:
-    from transaction_fixture import ACCEPTANCE_PLAN, acceptance_report, checkpoint
+    from transaction_fixture import ACCEPTANCE_PLAN, acceptance_report, checkpoint, write_acceptance
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,9 +49,7 @@ def candidate_fixture(root, binary=None, source=None, baseline=None, tree=TREE):
         rpm = accepted / (binary.name if binary else f'probe-1-1.{arch}.rpm')
         rpm.write_bytes(binary.read_bytes() if binary else arch.encode())
         evidence = accepted / 'acceptance'
-        evidence.mkdir()
-        ARTIFACTS.write_json(evidence / 'plan.json', {'plan': ACCEPTANCE_PLAN})
-        ARTIFACTS.write_json(evidence / 'results.json', acceptance_report(arch))
+        write_acceptance(evidence, arch, rpm)
         ARTIFACTS.write_json(accepted / 'source-manifest.json', {
             'acceptance_evidence': acceptance.receipt(evidence, acceptance.selection(ACCEPTANCE_PLAN), arch),
             'schema': 1, 'package': 'probe', 'arch': arch, 'source_manifest': ARTIFACTS.digest(bundle / 'manifest.json'),
@@ -103,6 +101,31 @@ class AcceptedCandidate(unittest.TestCase):
         plan = {'cells': [{'id': '', 'tests': [{'name': 'smoke', 'argv': ['true']}]}]}
         ARTIFACTS.write_json(evidence / 'plan.json', {'plan': plan})
         with self.assertRaisesRegex(ValueError, 'definitions differ'):
+            EXPORT.stage(args)
+
+    def test_acceptance_lock_must_cover_the_actual_package_bytes(self):
+        path = self.candidate / 'packages/probe/aarch64/source-manifest.json'
+        def substitute(data):
+            package = data['acceptance_evidence']['roots'][0]['packages'][0]
+            package['checksum'] = 'sha512:' + 'f' * 128
+
+        self.rewrite(path, substitute)
+        with self.assertRaisesRegex(ValueError, 'no accepted binary'):
+            EXPORT.verify_candidate(self.candidate, TREE)
+
+    def test_relocated_export_rejects_changed_test_provider(self):
+        pool = self.root / 'pool'
+        other = self.root / 'relocated'
+        pool.rename(other)
+        args = argparse.Namespace(state=self.root / 'state.json', artifacts=other,
+                                  output=self.root / 'repacked')
+        EXPORT.stage(args)
+        lock = next((other / 'accepted-probe-x86_64').rglob('root.lock.yaml'))
+        data = json.loads(lock.read_bytes())
+        data['packages']['x86_64'].append(dict(data['packages']['x86_64'][0], name='other'))
+        ARTIFACTS.write_json(lock, data)
+        args.output = self.root / 'tampered'
+        with self.assertRaisesRegex(ValueError, 'differs from the worker report'):
             EXPORT.stage(args)
 
     def test_repacked_candidate_cannot_drop_or_swap_native_cases(self):

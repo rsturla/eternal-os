@@ -479,7 +479,13 @@ report. Each required case must pass exactly once on its target architecture.
 A package with no required tests records `not-required` and has no report.
 The portable candidate retains the report digest and case results beside
 the binary checksums, source manifest digest and sealed repository checksum.
-Release checks the case results again. Older bundles without a plan need a
+For every rpmx environment, export reads the local copy of the root lock
+and checks its architecture and root digest against the report. Each root
+must contain a candidate RPM matching the subject bytes. The receipt keeps
+the resolver and installer digests and all installed package checksums.
+The audit compares these inputs independently of runner paths and timings.
+
+Release checks the case results and installed subjects again. Older bundles without a plan need a
 fresh run. These receipts alone do not authorize reuse across generations.
 
 ### Restore a sealed acceptance batch
