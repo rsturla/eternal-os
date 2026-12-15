@@ -45,8 +45,9 @@ def exchange(role, assignment, payload=None):
                       headers={'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
     with urlopen(request, timeout=20) as response:
         jwt = json.load(response)['value']
-    request = Request(URL + role, method='POST', headers={'Authorization': 'Bearer ' + jwt,
-                      'X-Assignment': assignment, 'Content-Type': 'application/json'},
+    headers = {'Authorization': 'Bearer ' + jwt, 'X-Assignment': assignment,
+               'User-Agent': 'Eternal-OS/1.0', 'Content-Type': 'application/json'}
+    request = Request(URL + role, method='POST', headers=headers,
                       data=json.dumps(payload).encode() if payload else None)
     with urlopen(request, timeout=20) as response:
         return response.read()
