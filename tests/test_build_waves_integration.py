@@ -18,9 +18,10 @@ import unittest
 import yaml
 
 if __package__:
-    from . import abi_replay, wave_fixture
+    from . import abi_replay, batch_fixture, wave_fixture
 else:
     import abi_replay
+    import batch_fixture
     import wave_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -433,7 +434,14 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         self.initialise(project, self.published, PACKAGES)
         state = project / '.work/transaction/state.json'
         self.assertEqual(json.loads(state.read_text())['pending'], PACKAGES)
-        self.build(project, maximum=1)
+        waves = load(project, 'build-waves')
+        replay = batch_fixture.NativeReplay(project, load(project, 'native-batch'), command,
+                                            self.arch, self.cache, self.rpmx)
+
+        local = waves.LocalExecutor(replay.pool, self.cache, self.rpmx)
+        executor = batch_fixture.RecoveryExecutor(replay, local)
+        waves.build(waves.Execute(state=state, artifacts=replay.pool, cache=self.cache, rpmx=self.rpmx,
+                                  output=project / '.work/candidate', max_waves=1), executor)
         result = json.loads(state.read_text())
         self.assertEqual(result['interfaces'], result['baseline_interfaces'])
         self.assertEqual(result['wave'], 1)
@@ -542,46 +550,16 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         artifacts = project / '.work/artifacts'
         waves.LocalExecutor(artifacts, self.cache, self.rpmx).build_wave(state)
         self.advance(planner, state, artifacts)
-        prepared = project / '.work/batch-inputs/wave-b'
-        command(project, 'scripts/eternal-build', 'worker', 'prepare', '--package', 'wave-b',
-                '--output', prepared, '--transaction', state, '--candidates', artifacts,
-                '--cache', self.cache, '--rpmx', self.rpmx)
-        manifest = json.loads((prepared / 'bundle/manifest.json').read_text())
+        replay = batch_fixture.NativeReplay(project, load(project, 'native-batch'), command,
+                                            self.arch, self.cache, self.rpmx)
+        replay.prepare(['wave-b'])
+        manifest = json.loads((replay.inputs / 'wave-b/bundle/manifest.json').read_text())
         shutil.rmtree(manifest['repository_path'])
         state.rename(project / '.work/saved-state.json')
         artifacts.rename(project / '.work/saved-artifacts')
-        # This worker has no assembled roots, RPM cache, repository snapshot,
-        # candidate artifacts, or access to the coordinator's transaction file.
-        worker = load(project, 'native-batch')
-        checkpoint = prepared / 'bundle/transaction.json'
-        revision = 'a' * 64
-        work = hashlib.sha256(worker.encode(checkpoint, revision)).hexdigest()
-        now = int(time.time())
-        assignment = worker.identity.assign(revision, work, now + 1800, now=now)
-        wire = project / '.work/assignment.json'
-        wire.write_bytes(worker.identity.canonical(assignment))
-        batch = project / '.work/batch.json'
-        source = worker.artifacts.digest(prepared / 'bundle/manifest.json')
-        payloads = project / '.work/locked-payloads'
-        keys = worker.native_inputs.locked(prepared / f'bundle/inputs/{self.arch}.json',
-                                           manifest['targets'][self.arch]['inputs'])
-        worker.native_inputs.pack(payloads, self.cache, keys)
-        shutil.rmtree(prepared / 'inputs')
-        batch.write_text(json.dumps({'schema': 'native-batch/v1', 'assignment': worker.identity.digest(assignment),
-                                     'arch': self.arch, 'items': [{'name': 'wave-b', 'source': source}]}))
-        command(project, 'scripts/eternal-build', 'worker', 'native-batch',
-                '--batch', batch, '--expected', worker.artifacts.digest(batch), '--assignment', wire,
-                '--inputs', prepared.parent, '--state', checkpoint, '--payload-store', payloads,
-                '--output', project / '.work/offline-output', '--cache', project / '.work/fresh-cache/cas',
-                '--rpmx', self.rpmx)
-        output = project / f'.work/offline-output/wave-b/{self.arch}'
-        receipt = json.loads((output / 'target.json').read_bytes())
-        self.assertEqual(receipt['source'], source)
-        self.assertEqual(receipt['manifest'], worker.artifacts.digest(output / 'source-manifest.json'))
-        command(project, 'scripts/eternal-build', 'worker', 'verify-native', '--package', 'wave-b',
-                '--batch', batch, '--expected', worker.artifacts.digest(batch), '--assignment', wire,
-                '--inputs', prepared.parent, '--state', checkpoint,
-                '--output', project / '.work/offline-output', '--rpmx', self.rpmx)
+        # The worker has only its pinned source bundle, checkpoint and locked payloads.
+        output = replay.run(['wave-b']) / 'wave-b' / self.arch
+        replay.report()
         rpm, = output.glob('*.rpm')
         self.assertTrue(rpm.is_file())
         record = json.loads((output / 'source-manifest.json').read_text())

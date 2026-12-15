@@ -14,6 +14,7 @@ on:
       - tests/test_build_waves_integration.py
       - tests/run_build_waves.py
       - tests/wave_fixture.py
+      - tests/batch_fixture.py
       - tests/abi_replay.py
       - tests/test_abi_replay.py
       - tests/fixtures/build-waves/**
@@ -22,6 +23,7 @@ on:
     paths:
       - tests/run_build_waves.py
       - tests/wave_fixture.py
+      - tests/batch_fixture.py
       - tests/abi_replay.py
       - tests/test_abi_replay.py
       - .github/workflows/test-build-waves.yml
@@ -109,6 +111,7 @@ jobs:
             ${{ runner.temp }}/rpm-wave-evidence/**/manifest.json
             ${{ runner.temp }}/rpm-wave-evidence/**/source-manifest.json
             ${{ runner.temp }}/rpm-wave-evidence/**/target.json
+            ${{ runner.temp }}/rpm-wave-evidence/**/batch-report.json
             ${{ runner.temp }}/rpm-wave-evidence/**/candidate.json
             ${{ runner.temp }}/rpm-wave-evidence/**/results.json
             ${{ runner.temp }}/rpm-wave-evidence/**/run.log
