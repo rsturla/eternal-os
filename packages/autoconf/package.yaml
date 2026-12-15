@@ -13,17 +13,30 @@ package:
     vendor: gnu
     product: autoconf
 sources:
-- name: autoconf-2.73.tar.xz
-  kind: archive
-  digest: sha512:be051d542f9bd93752eccbdc9b1f3cf1fa4069a153ef34edd5303bfdf162e24d56e33e70df1b978cebb8d1139a82417bb8299cfe6c38cff8613040a829cc624f
+# Upstream tag v2.73
+- name: autoconf-2.73
+  kind: git
+  digest: sha512:7393bb8e76e7970bbd8e4b91aab59288c824fa8fdd3e0840d8202c512f0b4228abc7cd1701262e8232cad414a0da8cde33a8f88ef70b9d268fa2a5ba4bee78be
   locators:
-  - kind: https
-    url: https://ftp.gnu.org/gnu/autoconf/autoconf-2.73.tar.xz
-  - kind: https
-    url: https://mirrors.kernel.org/gnu/autoconf/autoconf-2.73.tar.xz
+  - kind: git
+    url: https://git.savannah.gnu.org/git/autoconf.git
+    commit: 44d712a26b0e14931bf2df57e2c9b80a2747dfce
   extract:
-    format: tar.xz
+    format: tar.gz
     strip-components: 1
+# Automake 1.20 includes help2man 1.49.3 for the manual pages.
+- name: automake-1.20
+  kind: git
+  digest: sha512:e18d73a9158df74546459470c8f1161a85645ec3abc7ddbd95a3305ef1eacb5c5e8d4664f9d07180518da7082986bc2f40f9a15111703a12d478eece14e54f13
+  locators:
+  - kind: git
+    url: https://git.savannah.gnu.org/git/automake.git
+    commit: a2ccb65b032c2a02ebc63cd59a33c2f4261ddf21
+  extract:
+    format: tar.gz
+    strip-components: 1
+    destination: automake-src
+
 build:
   root:
     profile: ../../profiles/native.profile.yaml
@@ -33,8 +46,16 @@ build:
   - make
   - m4
   - perl
+  - automake
+  - texinfo
   pipeline:
+  - runs: |
+      echo "${package.version}" > .tarball-version
+      ./bootstrap
   - uses: autotools/configure
+    with:
+      args:
+      - HELP2MAN="$PWD/automake-src/doc/help2man"
   - uses: make/build
   - uses: make/install
   - runs: |
