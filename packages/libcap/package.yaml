@@ -19,14 +19,16 @@ package:
     product: libcap
 
 sources:
-  - name: libcap-2.78.tar.xz
-    kind: archive
-    digest: "sha512:a156a8708dd59f13400f701f4e1ddc81f915fe4e7b32f93a328f7d6f030b7a004fb985fa9ac60812dfffeb8ad860d2e1f59895485497350250efd9378682626b"
+  # Upstream tag libcap-2.78
+  - name: libcap-2.78
+    kind: git
+    digest: sha512:67c9f8868c25ecd6073792277b32f0fdc9198e4f9e38a919158ab31bb9fcd327d3d2095506a25d31aeceeb9bf4a2d8a57cfd04beda966bee781239d0d7d55a8a
     locators:
-      - kind: https
-        url: https://mirrors.edge.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-2.78.tar.xz
+      - kind: git
+        url: https://git.kernel.org/pub/scm/libs/libcap/libcap.git
+        commit: a1fef85d27d0ee12729a64d1c9b2183c6007e56a
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
