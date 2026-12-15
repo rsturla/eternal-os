@@ -88,23 +88,73 @@ outputs:
       run:
         - perl
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, grep, perl]
+      - name: makeinfo-version
+        packages: [bash-binsh, grep, perl]
         script: |
-          makeinfo --version | head -1 | grep -q '7.3'
-          texi2any --version | head -1 | grep -q '7.3'
-          info --version | head -1 | grep -q '7.3'
-          cat > sample.texi <<'EOF'
-          \input texinfo
-          @setfilename sample.info
-          @node Top
-          @chapter Hello
-          Eternal Texinfo works.
-          @bye
-          EOF
-          makeinfo --no-split -o sample.info sample.texi
-          grep -q 'Eternal Texinfo works.' sample.info
-          install-info --version | head -1
+          makeinfo --version > version
+          grep -Fwq "${package.version}" version
+      - name: texi2any-version
+        packages: [bash-binsh, grep, perl]
+        script: |
+          texi2any --version > version
+          grep -Fwq "${package.version}" version
+      - name: info-version
+        packages: [bash-binsh, grep, perl]
+        script: |
+          info --version > version
+          grep -Fwq "${package.version}" version
+      - name: install-info-version
+        packages: [bash-binsh, grep, perl]
+        script: |
+          install-info --version > version
+          grep -Fwq "${package.version}" version
+      - name: info-document
+        packages: [bash-binsh, coreutils, perl]
+        files: tests
+        script: |
+          export LC_ALL=C
+          makeinfo --no-split -o sample.info "$TEST_FILES/sample.texi"
+          [[ $(cat sample.info) == *'Eternal documentation fixture.'* ]]
+      - name: html
+        packages: [bash-binsh, coreutils, perl]
+        files: tests
+        script: |
+          export LC_ALL=C
+          texi2any --html --no-split -o sample.html "$TEST_FILES/sample.texi"
+          [[ $(cat sample.html) == *'<html'* && $(cat sample.html) == *'Eternal documentation fixture.'* ]]
+      - name: plain-text
+        packages: [bash-binsh, coreutils, perl]
+        files: tests
+        script: |
+          export LC_ALL=C
+          texi2any --plaintext -o sample.txt "$TEST_FILES/sample.texi"
+          [[ $(cat sample.txt) == *'Eternal documentation fixture.'* ]]
+      - name: register-document
+        packages: [bash-binsh, coreutils, perl]
+        files: tests
+        script: |
+          export LC_ALL=C
+          makeinfo --no-split -o sample.info "$TEST_FILES/sample.texi"
+          install-info sample.info dir
+          [[ $(cat dir) == *'Eternal fixture'* ]]
+      - name: read-node
+        packages: [bash-binsh, coreutils, perl]
+        files: tests
+        script: |
+          export LC_ALL=C
+          makeinfo --no-split -o sample.info "$TEST_FILES/sample.texi"
+          info --file "$PWD/sample.info" --node Top --output readback
+          [[ $(cat readback) == *'Eternal documentation fixture.'* ]]
+      - name: remove-document
+        packages: [bash-binsh, coreutils, perl]
+        files: tests
+        script: |
+          export LC_ALL=C
+          makeinfo --no-split -o sample.info "$TEST_FILES/sample.texi"
+          install-info sample.info dir
+          [[ $(cat dir) == *'Eternal fixture'* ]]
+          install-info --delete sample.info dir
+          [[ $(cat dir) != *'Eternal fixture'* ]]
 
   - name: texinfo-doc
     summary: Documentation for Texinfo
