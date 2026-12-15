@@ -20,12 +20,14 @@ package:
     product: json-c
 
 sources:
-  - name: json-c-0.19-20260627.tar.gz
-    kind: archive
-    digest: "sha512:3be9058351acb3d9a66c7ae850391ebaa80472b42ee3f013f8b655743eb41b55513e0546c6798399af98ed049b80d11c93286ea3f5af26dc5f199905a28c4db1"
+  # Upstream tag json-c-0.19-20260627
+  - name: json-c-0.19-20260627
+    kind: git
+    digest: sha512:30c1231d0f7472c6cc92e4add608168c911504c75e838403e47bbea36c762efb711f913abdfdca066741f019b05e8bde0a2d10cb269ac914b5fa4e0480877aa4
     locators:
-      - kind: https
-        url: https://github.com/json-c/json-c/archive/refs/tags/json-c-0.19-20260627.tar.gz
+      - kind: git
+        url: https://github.com/json-c/json-c.git
+        commit: aa716cd8d663c976b99b0f30f102ee1d8ef63146
     extract:
       format: tar.gz
       strip-components: 1
