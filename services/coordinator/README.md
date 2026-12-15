@@ -64,6 +64,23 @@ Only the [coordinator workflow](../../.github/workflows/coordinator.yml) deploys
 staging. Pull requests run tests. A matching push to `build-infrastructure`
 deploys after tests pass. Use `npm run bundle` for a local dry run.
 
+```mermaid
+flowchart TD
+    PR["Pull request"] -->|"Proposed code"| T["Actions · type checks and tests"]
+    B["Push to build-infrastructure"] -->|"Integration commit"| T
+    T -->|"Successful push only · tested SHA"| D["Actions · deploy with Wrangler"]
+    E["coordinator-staging environment"] -->|"Account ID and single-Worker token"| D
+    D -->|"Bundle and bindings"| W["eternal-build-staging"]
+    D -.->|"Selected commit only"| J["Actions · replay job"]
+    J -.->|"GitHub OIDC token for one assignment"| W
+    R["Private R2 object"] -.->|"Manifest bytes via expiring GET"| W
+    W -.->|"Verified bytes once, then HTTP 409"| J
+```
+
+Dashed arrows show the optional [hosted read](#one-time-hosted-read).
+The deployment token stays in Actions. The replay job receives only the
+assignment digest and expected manifest digest before requesting its token.
+
 The `coordinator-staging` GitHub environment allows only that branch. Set
 `CLOUDFLARE_ACCOUNT_ID` as an environment variable and `CLOUDFLARE_API_TOKEN`
 as an environment secret. Grant **Individual Workers Editor** on the existing
