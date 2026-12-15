@@ -147,6 +147,12 @@ class Transaction(TypedDict):
     closure_history: NotRequired[dict[str, RepairWave]]
 
 
+def replaced_sources(state: Transaction) -> set[str]:
+    """Publication replaces a source across every architecture in the generation."""
+    return {rpm['source'] for build in state['builds'].values()
+            for target in build['targets'].values() for rpm in target['rpms']}
+
+
 @dataclass(frozen=True)
 class InputView:
     """One provider as seen by a consumer and by the current repository."""

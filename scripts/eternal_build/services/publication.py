@@ -13,6 +13,7 @@ from eternal_build.adapters.storage import load_state
 from eternal_build.adapters import filtering, repodata, repository as repo
 from eternal_build.evidence import generation
 from eternal_build.planner import graph
+from eternal_build.domain.model import replaced_sources
 from eternal_build.domain.requests import Collect, Export, Release, Verify
 from eternal_build.services import artifacts
 
@@ -200,8 +201,7 @@ def prepare_release(args: Release) -> None:
         raise ValueError('release requires every production architecture')
     if args.output.exists():
         raise ValueError('release destination must be a new directory')
-    replaced = {rpm['source'] for build in state['builds'].values()
-                for target in build['targets'].values() for rpm in target['rpms']}
+    replaced = replaced_sources(state)
     base = args.base_url.rstrip('/') + '/rolling'
     incremental = args.incremental
     prior = {}

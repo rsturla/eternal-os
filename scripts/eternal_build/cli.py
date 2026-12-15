@@ -9,7 +9,7 @@ import subprocess
 from eternal_build.adapters import github
 from eternal_build.adapters.events import operation
 from eternal_build.domain.requests import Advance, Collect, Execute, Export, Initialise, Release, Report, Resume
-from eternal_build.planner import graph
+from eternal_build.planner import graph, retirements
 from eternal_build.planner.report import report
 from eternal_build.planner.handoff import handoff
 from eternal_build.services import execution, publication, transaction
@@ -17,6 +17,11 @@ from eternal_build.worker_cli import worker_commands
 
 
 def transaction_commands(operations):
+    retirement = operations.add_parser('retirement-plan', help='preview withdrawals without modifying the repository')
+    retirement.add_argument('--state', type=Path, required=True)
+    retirement.add_argument('--intent', type=Path)
+    retirement.add_argument('--root', action='append', help='image package to trace (default: eternal-base)')
+    retirement.set_defaults(function=retirements.report)
     export = operations.add_parser('handoff', help='export a frozen wave for the staging coordinator')
     export.add_argument('--state', type=Path, required=True)
     export.add_argument('--revision', required=True, help='trusted transaction revision digest')
