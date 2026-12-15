@@ -60,13 +60,11 @@ outputs:
       license:
         - /usr/share/licenses/fmt/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc-c++, grep]
-        script: |
-          for lib in /usr/lib64/libfmt.so.* /usr/lib/libfmt.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-linkage
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libfmt.so.*"]
 
   - name: fmt-static
     summary: Static library for fmt
@@ -80,13 +78,58 @@ outputs:
       run:
         - fmt-devel = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc-c++, grep]
+      - name: c-binding
+        packages: [bash-binsh, coreutils, gcc-c++, glibc-devel, pkgconf, binutils, grep]
         script: |
-          for lib in /usr/lib64/libfmt*.a /usr/lib/libfmt*.a; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          cat > binding.c <<'EOF'
+          #include <fmt/fmt-c.h>
+          #include <assert.h>
+          #include <string.h>
+          int main(void) {
+              char buffer[64] = {0};
+              assert(fmt_format(buffer, sizeof buffer, "value {}", 42) == 8);
+              assert(!memcmp(buffer, "value 42", 8));
+              return 0;
+          }
+          EOF
+          gcc -std=c17 $(pkg-config --cflags fmt) -c binding.c -o binding.o
+          g++ binding.o "$(pkg-config --variable=libdir fmt)/libfmt-c.a" $(pkg-config --libs fmt) -o binding
+          ./binding
+          nm --defined-only binding > symbols
+          grep -E " [Tt] fmt_vformat$" symbols
+      - name: c-hex
+        packages: [bash-binsh, coreutils, gcc-c++, glibc-devel, pkgconf]
+        script: |
+          cat > binding.c <<'EOF'
+          #include <fmt/fmt-c.h>
+          #include <assert.h>
+          #include <string.h>
+          int main(void) {
+              char buffer[64] = {0};
+              assert(fmt_format(buffer, sizeof buffer, "{:04x}", 42) == 4);
+              assert(!memcmp(buffer, "002a", 4));
+              return 0;
+          }
+          EOF
+          gcc -std=c17 $(pkg-config --cflags fmt) -c binding.c -o binding.o
+          g++ binding.o "$(pkg-config --variable=libdir fmt)/libfmt-c.a" $(pkg-config --libs fmt) -o binding
+          ./binding
+      - name: c-format-error
+        packages: [bash-binsh, coreutils, gcc-c++, glibc-devel, pkgconf]
+        script: |
+          cat > binding.c <<'EOF'
+          #include <fmt/fmt-c.h>
+          #include <assert.h>
+          #include <string.h>
+          int main(void) {
+              char buffer[64] = {0};
+              assert(fmt_format(buffer, sizeof buffer, "{:invalid}", 42) == fmt_error);
+              return 0;
+          }
+          EOF
+          gcc -std=c17 $(pkg-config --cflags fmt) -c binding.c -o binding.o
+          g++ binding.o "$(pkg-config --variable=libdir fmt)/libfmt-c.a" $(pkg-config --libs fmt) -o binding
+          ./binding
 
   - name: fmt-devel
     summary: Development files for fmt
@@ -100,9 +143,60 @@ outputs:
       run:
         - fmt = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc-c++, grep]
+      - name: print
+        packages: [bash-binsh, coreutils, gcc-c++, glibc-devel, grep]
         script: |
           printf '#include <fmt/core.h>\nint main(){fmt::print("ok\\n");}\n' > /tmp/fmt.cc
           g++ /tmp/fmt.cc -lfmt -o /tmp/fmt-test
           /tmp/fmt-test | grep -Fx ok
+      - name: precision
+        packages: [bash-binsh, coreutils, gcc-c++, glibc-devel, pkgconf]
+        script: |
+          cat > probe.cc <<'EOF'
+          #include <fmt/format.h>
+          int main() {
+              return fmt::format("{} {:04x} {:.2f}", "answer", 42, 3.14159) != "answer 002a 3.14";
+          }
+          EOF
+          g++ -std=c++17 -Wall -Werror probe.cc $(pkg-config --cflags --libs fmt) -o probe
+          ./probe
+      - name: argument-order
+        packages: [bash-binsh, coreutils, gcc-c++, glibc-devel, pkgconf]
+        script: |
+          cat > probe.cc <<'EOF'
+          #include <fmt/format.h>
+          int main() {
+              return fmt::format("{1}/{0}", "left", "right") != "right/left";
+          }
+          EOF
+          g++ -std=c++17 -Wall -Werror probe.cc $(pkg-config --cflags --libs fmt) -o probe
+          ./probe
+      - name: format-range
+        packages: [bash-binsh, coreutils, gcc-c++, glibc-devel, pkgconf]
+        script: |
+          cat > probe.cc <<'EOF'
+          #include <fmt/format.h>
+          #include <fmt/ranges.h>
+          #include <vector>
+          int main() {
+              return fmt::format("{}", std::vector<int>{1, 2, 3}) != "[1, 2, 3]";
+          }
+          EOF
+          g++ -std=c++17 -Wall -Werror probe.cc $(pkg-config --cflags --libs fmt) -o probe
+          ./probe
+      - name: invalid-format
+        packages: [bash-binsh, coreutils, gcc-c++, glibc-devel, pkgconf]
+        script: |
+          cat > probe.cc <<'EOF'
+          #include <fmt/format.h>
+          int main() {
+              try {
+                  (void)fmt::format(fmt::runtime("{:invalid}"), 42);
+              } catch (const fmt::format_error &) {
+                  return 0;
+              }
+              return 1;
+          }
+          EOF
+          g++ -std=c++17 -Wall -Werror probe.cc $(pkg-config --cflags --libs fmt) -o probe
+          ./probe
