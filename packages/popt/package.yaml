@@ -18,12 +18,14 @@ package:
     product: popt
 
 sources:
-  - name: popt-1.19.tar.gz
-    kind: archive
-    digest: "sha512:021c6d7c4ef837de8cad48641700e5fba3baf8c7d381fd3717ee49b5da5ed4277e985db265ad4c2708e192d50de84eb0a54e11bc15951d0d45d5cd3fd02d32d4"
+  # Upstream tag popt-1.19-release
+  - name: popt-1.19
+    kind: git
+    digest: sha512:40e2505cac963602da184b7ed6454e9f959dfeee895740fa9650c9351e304fcc2580d617ec9ccb142e52b08a52e8993a9e319fe93dbed6e389eb75323dfc8e87
     locators:
-      - kind: https
-        url: https://github.com/rpm-software-management/popt/archive/refs/tags/popt-1.19-release.tar.gz
+      - kind: git
+        url: https://github.com/rpm-software-management/popt.git
+        commit: 916e61045d268f7e37ade5ec047eb77e8299e6ad
     extract:
       format: tar.gz
       strip-components: 1
