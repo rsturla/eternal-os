@@ -23,27 +23,37 @@ package:
     product: coreutils
 
 sources:
-  - name: coreutils-9.10.tar.xz
-    kind: archive
-    digest: "sha512:976ccfb8b906273a687ec330938a25ab72fb130988ca2fcad4fb6e12f4b621eb76b6e9ee091ad060361e95a8da26835b2484fffd3b5f9c7cdb100c1eb7b7d676"
+  # Upstream tag v9.10
+  - name: coreutils-9.10
+    kind: git
+    digest: sha512:cf3c1419d9c2729b9738a2d2fb91c12e6415aa43a0ed3736521f90be83bb9b9fd6e110254a4249a3007a206b1117fb511f5090497a0c6bae03e8b95b0d2272a6
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/coreutils/coreutils-9.10.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/coreutils/coreutils-9.10.tar.xz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/coreutils.git
+        commit: 89b2cd58ac895e3fc0d24d8f10e7e4ba132e7fb6
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../../profiles/bootstrap.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gnulib, gcc, make, bash, coreutils, autoconf, automake, perl, python3, gettext, texinfo, xz, tar, bison, gperf]
   sysroot: [gmp-devel, libacl-devel, libattr-devel, libcap-devel, libselinux-devel]
   pipeline:
+    - runs: |
+        sed -i '/^wget /d' bootstrap.conf
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: 1c5e0277c2143dd570d8c88f8923eed2afd8e13b
+        tarball-version: ${package.version}
+        bootstrap-args: [--no-git, --skip-po, --no-bootstrap-sync]
     - uses: autotools/configure
       with:
         args:
+          # Use the installed Texinfo tool directly in the generated wrapper.
+          - MAKEINFO=makeinfo
+          - --disable-nls
           - --enable-no-install-program=groups,hostname,kill,uptime
     - uses: make/build
     - uses: make/install
@@ -56,7 +66,7 @@ build:
 outputs:
   - name: coreutils
     summary: GNU core utilities
-    # Main package: programs, libexec helpers, translations and the license.
+    # Main package: programs, libexec helpers and the license.
     files:
       license:
         - /usr/share/licenses/coreutils/COPYING
