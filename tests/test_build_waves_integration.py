@@ -18,10 +18,9 @@ import unittest
 import yaml
 
 if __package__:
-    from . import abi_replay, batch_fixture, wave_fixture
+    from . import abi_replay, wave_fixture
 else:
     import abi_replay
-    import batch_fixture
     import wave_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,8 +31,7 @@ PACKAGES = ['wave-a', 'wave-b', 'wave-c', 'wave-d']
 def load(project, name):
     # Each fixture has its own checkout, recipe catalog and production inputs.
     modules = {'build-waves': 'execution', 'build-transaction': 'transaction',
-               'transaction-artifacts': 'publication', 'acceptance-inputs': 'acceptance_inputs',
-               'shadow': 'shadow', 'native-batch': 'native_batch'}
+               'transaction-artifacts': 'publication'}
     with patch.dict(sys.modules), patch.object(sys, 'path', [str(project / 'scripts'), *sys.path]):
         for key in list(sys.modules):
             if key == 'eternal_build' or key.startswith('eternal_build.'):
@@ -54,13 +52,6 @@ def command(project, *arguments, success=True):
     if success and result.returncode:
         raise AssertionError((project / 'commands.log').read_text()[-12000:])
     return result
-
-
-def copy_builds(source, destination):
-    """Carry forward the build artifacts without prior acceptance evidence."""
-    for path in source.iterdir():
-        if path.name.startswith(('source-w', 'binary-w')):
-            shutil.copytree(path, destination / path.name)
 
 
 @unittest.skipUnless(os.environ.get('RUN_RPM_INTEGRATION') == '1', 'set RUN_RPM_INTEGRATION=1 for real RPM builds')
@@ -192,99 +183,6 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
                 '--state', '.work/transaction/state.json', '--cache', cls.cache, '--base-url', published.as_uri(),
                 '--packages', json.dumps(selected), '--build-release', release)
 
-    def replay_app_acceptance(self, project, work):
-        """Require the selective restore to reproduce the original installed-test receipt."""
-        inputs = load(project, 'acceptance-inputs')
-        store = inputs.objects.Local(work / 'objects')
-        root = inputs.stage(store, work / 'transaction/state.json', work / 'artifacts',
-                            work / 'rolling', self.arch)
-        batch = work / 'restored'
-        size = inputs.materialize(store, root, self.arch, ['abi-app'], batch)
-        wave = abi_replay.EXPECTED['cascade']['abi-app']
-        self.assertEqual({p.name for p in (batch / 'pool').iterdir()},
-                         {f'source-w{wave}-abi-app', f'binary-w{wave}-abi-app-{self.arch}'})
-        self.assertEqual([p.name for p in (batch / 'repository').iterdir()], [self.arch])
-        command(project, 'scripts/eternal-build', 'worker', 'accept-batch',
-                '--state', batch / 'transaction/state.json', '--artifacts', batch / 'pool',
-                '--repository', batch / 'repository', '--packages', '["abi-app"]',
-                '--arch', self.arch, '--output', batch / 'results')
-        receipt = Path(f'accepted-abi-app-{self.arch}/abi-app/{self.arch}/source-manifest.json')
-        restored = json.loads((batch / 'results' / receipt).read_text())
-        self.assertEqual(restored['acceptance'], 'passed')
-        original = json.loads((work / 'artifacts' / receipt).read_text())
-        # Reports have execution-specific IDs, durations and absolute lock paths.
-        acceptance = load(project, 'transaction-artifacts').acceptance
-        self.assertEqual(acceptance.replay_digest(restored), acceptance.replay_digest(original))
-        return size
-
-    def verify_candidate_recovery(self, project, work):
-        shadow = load(project, 'shadow')
-        store = shadow.objects.Local(project / '.work/candidate-store')
-        candidate = work / 'candidate'
-        index = (candidate / 'candidate.json').read_bytes()
-        state = json.loads((candidate / 'state.json').read_text())
-        root = shadow.mirror(store, candidate, state['tree'], state['commit'])
-        candidate.rename(work / 'original-candidate')
-        shadow.restore(store, root, candidate, state['tree'], state['commit'])
-        self.assertEqual((candidate / 'candidate.json').read_bytes(), index)
-
-    def verify_full_reuse(self, project, previous):
-        """Resume after a docs change with only source and binary artifacts."""
-        work = project / '.work/full-reuse'
-        pool = work / 'artifacts'
-        state = work / 'transaction/state.json'
-        before = json.loads((previous / 'transaction/state.json').read_text())
-        (project / 'README.md').write_text('ABI fixture with unchanged recipes.\n')
-        command(project, 'git', 'add', 'README.md')
-        command(project, 'git', '-c', 'user.name=RPM wave test', '-c', 'user.email=wave-test@example.invalid',
-                '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'docs: describe ABI fixture')
-        copy_builds(previous / 'artifacts', pool)
-        command(project, 'scripts/eternal-build', 'resume', '--previous', previous / 'transaction/state.json',
-                '--state', state, '--artifacts', pool, '--build-release', '300')
-        planned = json.loads(state.read_text())
-        self.assertNotEqual(planned['tree'], before['tree'])
-        self.assertEqual(planned['pending'], [])
-        self.assertEqual(planned['reused_from']['packages'], sorted(before['builds']))
-        command(project, 'scripts/eternal-build', 'execute', '--state', state, '--artifacts', pool,
-                '--output', work / 'candidate', '--cache', self.cache, '--rpmx', self.rpmx)
-        self.assertEqual(json.loads(state.read_text())['builds'], before['builds'])
-        self.verify_candidate_recovery(project, work)
-        audit = json.loads(subprocess.check_output([
-            'scripts/eternal-build', 'candidate', 'compare-tests',
-            '--before', previous / 'candidate', '--before-tree', before['tree'],
-            '--after', work / 'candidate', '--after-tree', planned['tree'],
-        ], cwd=project))
-        self.assertEqual({item['package'] for item in audit['decisions']}, set(before['builds']))
-        for item in audit['decisions']:
-            self.assertIn(item['action'], ('equivalent', 'not-required'), item)
-
-    def replay_test_edit(self, project, work):
-        recipe = project / 'packages/abi-app/package.yaml'
-        original = recipe.read_bytes()
-        state = json.loads((work / 'transaction/state.json').read_text())
-        candidate = work / 'candidate'
-        index = (candidate / 'candidate.json').read_bytes()
-        retest = ['scripts/eternal-build', 'candidate', 'retest', '--candidate', candidate,
-                  '--tree', state['tree'], '--package', 'abi-app', '--repository', work / 'rolling']
-        try:
-            data = yaml.safe_load(original)
-            case = data['outputs'][0]['tests'][0]
-            case['script'] += '\ntest -x /usr/bin/abi-app'
-            recipe.write_text(yaml.safe_dump(data, sort_keys=False))
-            command(project, *retest, '--output', work / 'retest')
-            receipt = json.loads((work / 'retest/retest.json').read_text())
-            previous = json.loads((candidate / 'packages/abi-app' / self.arch / 'source-manifest.json').read_text())
-            for field in ('binaries', 'source_manifest'):
-                self.assertEqual(receipt[field], previous[field])
-            self.assertNotEqual(receipt['plan']['sha256'], previous['acceptance_evidence']['plan'])
-            case['script'] = 'exit 1'
-            recipe.write_text(yaml.safe_dump(data, sort_keys=False))
-            command(project, *retest, '--output', work / 'failed-retest', success=False)
-            self.assertFalse((work / 'failed-retest/retest.json').exists())
-            self.assertEqual(index, (candidate / 'candidate.json').read_bytes())
-        finally:
-            recipe.write_bytes(original)
-
     def test_clean_abi_transition(self):
         project = self.project('abi', chain=False)
         wave_fixture.abi_recipes(project, FIXTURE)
@@ -317,16 +215,10 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
                                                               1 if scenario == 'export' else 2))
                 result['clean_install'] = 'passed'
             result['elapsed_s'] = round(time.monotonic() - start, 3)
-            if scenario == 'cascade':
-                result['restored_bytes'] = self.replay_app_acceptance(project, work)
-                self.replay_test_edit(project, work)
             results[scenario] = result
             print(scenario, result, flush=True)
 
         abi_replay.verify_results(self.arch, results)
-        exported = project / '.work/export'
-        self.verify_candidate_recovery(project, exported)
-        self.verify_full_reuse(project, exported)
         report = {'event': 'complete', 'base': os.getenv('GITHUB_SHA', 'local'), 'arch': self.arch,
                   'attempt': int(os.getenv('GITHUB_RUN_ATTEMPT', '1')), 'results': results,
                   'expected': abi_replay.EXPECTED}
@@ -473,14 +365,7 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         self.initialise(project, self.published, PACKAGES)
         state = project / '.work/transaction/state.json'
         self.assertEqual(json.loads(state.read_text())['pending'], PACKAGES)
-        waves = load(project, 'build-waves')
-        replay = batch_fixture.NativeReplay(project, load(project, 'native-batch'), command,
-                                            self.arch, self.cache, self.rpmx)
-
-        local = waves.LocalExecutor(replay.pool, self.cache, self.rpmx)
-        executor = batch_fixture.RecoveryExecutor(replay, local)
-        waves.build(waves.Execute(state=state, artifacts=replay.pool, cache=self.cache, rpmx=self.rpmx,
-                                  output=project / '.work/candidate', max_waves=1), executor)
+        self.build(project, maximum=1)
         result = json.loads(state.read_text())
         self.assertEqual(result['interfaces'], result['baseline_interfaces'])
         self.assertEqual(result['wave'], 1)
@@ -563,7 +448,10 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         command(project, 'git', '-c', 'user.name=RPM wave test', '-c', 'user.email=wave-test@example.invalid',
                 '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'wave-d: change installed marker')
         reused = project / '.work/reused-artifacts'
-        copy_builds(project / '.work/artifacts', reused)
+        reused.mkdir()
+        for path in (project / '.work/artifacts').iterdir():
+            if path.name.startswith(('source-w', 'binary-w')):
+                shutil.copytree(path, reused / path.name)
         state_path = project / '.work/reused/state.json'
         command(project, 'scripts/eternal-build', 'resume', '--previous',
                 '.work/transaction/state.json', '--state', state_path, '--artifacts', reused, '--build-release', '300')
@@ -581,7 +469,7 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
             report = json.loads((reused / f'accepted-{package}-{self.arch}/{package}/{self.arch}/acceptance/results.json').read_text())
             self.assertEqual(report['outcome'], 'passed')
 
-    def test_fresh_binary_worker_needs_only_the_bundle_and_locked_payloads(self):
+    def test_fresh_binary_worker_needs_only_the_bundle_and_input_archive(self):
         project = self.scenario('offline-worker')
         waves = load(project, 'build-waves')
         planner = load(project, 'build-transaction')
@@ -589,16 +477,21 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         artifacts = project / '.work/artifacts'
         waves.LocalExecutor(artifacts, self.cache, self.rpmx).build_wave(state)
         self.advance(planner, state, artifacts)
-        replay = batch_fixture.NativeReplay(project, load(project, 'native-batch'), command,
-                                            self.arch, self.cache, self.rpmx)
-        replay.prepare(['wave-b'])
-        manifest = json.loads((replay.inputs / 'wave-b/bundle/manifest.json').read_text())
+        prepared = project / '.work/prepared-b'
+        command(project, 'scripts/eternal-build', 'worker', 'prepare', '--package', 'wave-b',
+                '--output', prepared, '--transaction', state, '--candidates', artifacts,
+                '--cache', self.cache, '--rpmx', self.rpmx)
+        manifest = json.loads((prepared / 'bundle/manifest.json').read_text())
         shutil.rmtree(manifest['repository_path'])
         state.rename(project / '.work/saved-state.json')
         artifacts.rename(project / '.work/saved-artifacts')
-        # The worker has only its pinned source bundle, checkpoint and locked payloads.
-        output = replay.run(['wave-b']) / 'wave-b' / self.arch
-        replay.report()
+        # This worker has no assembled roots, RPM cache, repository snapshot,
+        # candidate artifacts, or access to the coordinator's transaction file.
+        command(project, 'scripts/eternal-build', 'worker', 'rebuild',
+                '--bundle', prepared / 'bundle', '--inputs', prepared / 'inputs', '--arch', self.arch,
+                '--output', project / '.work/offline-output', '--cache', project / '.work/fresh-cache/cas',
+                '--transaction', prepared / 'bundle/transaction.json', '--rpmx', self.rpmx)
+        output = project / f'.work/offline-output/wave-b/{self.arch}'
         rpm, = output.glob('*.rpm')
         self.assertTrue(rpm.is_file())
         record = json.loads((output / 'source-manifest.json').read_text())

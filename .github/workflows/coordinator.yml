@@ -1,29 +1,10 @@
 name: Build coordinator
 on:
-  workflow_dispatch:
-    inputs:
-      assignment:
-        description: Prepare, launch, supervise or inspect the staging fixture, or claim an assignment
-        type: string
-        required: true
-        default: prepare
-      expect_conflict:
-        description: Verify that a second run cannot claim this assignment
-        type: boolean
-        default: false
   push:
-    branches: [build-infrastructure, main]
+    branches: [build-infrastructure]
     paths: &inputs
       - services/coordinator/**
-      - tests/fixtures/identity.json
-      - tests/fixtures/wave.json
-      - scripts/eternal_build/planner/handoff.py
-      - tests/test_handoff.py
-      - scripts/eternal_build/domain/identity.py
-      - tests/test_identity.py
       - .github/workflows/coordinator.yml
-      - .github/workflows/acceptance-storage.yml
-      - tests/hosted_acceptance.py
   pull_request:
     paths: *inputs
 
@@ -32,7 +13,6 @@ permissions:
 
 jobs:
   test:
-    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-26.04
     defaults:
       run:
@@ -47,11 +27,8 @@ jobs:
           cache: npm
           cache-dependency-path: services/coordinator/package-lock.json
       - run: npm ci
-      - run: npm run types && git diff --exit-code -- worker-configuration.d.ts
       - run: npm run check
       - run: npm test
-      - run: python3 -m unittest tests.test_identity tests.test_handoff
-        working-directory: .
 
   deploy:
     needs: test
@@ -78,147 +55,5 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          STAGING_PROBE: ${{ github.sha == fromJSON(vars.ETERNAL_PROBE || '{}').sha && secrets.STAGING_PROBE || 'disabled' }}
-          ACCEPTANCE_SHA: ${{ vars.STAGING_ACCEPTANCE == 'enabled' && github.sha || 'disabled' }}
-          ENABLE_WORKFLOWS: ${{ vars.STAGING_WORKFLOWS == 'enabled' }}
-          PROBE_SHA: ${{ vars.STAGING_DISPATCH_PROBE == 'enabled' && github.sha || 'disabled' }}
-          RECONCILE_PR: ${{ vars.STAGING_RECONCILE_PR }}
           WRANGLER_SEND_METRICS: 'false'
-        run: |
-          umask 077
-          config=$(mktemp --suffix=.json)
-          deployment=$(mktemp ./wrangler-staging-XXXXXXXX.json)
-          trap 'rm -f "$config" "$deployment"' EXIT
-          # Keep relative paths rooted here. Never retry a failed deployment with fewer bindings.
-          # The Workflow already exists. Bind it without managing account-level triggers.
-          jq 'if env.ENABLE_WORKFLOWS == "true" then
-                .unsafe.bindings = [.workflows[] | {type:"workflow", name:.binding, workflow_name:.name, class_name}]
-              else . end | del(.workflows)' wrangler.jsonc > "$deployment"
-          [[ -z "$RECONCILE_PR" || "$RECONCILE_PR" =~ ^[1-9][0-9]{0,9}$ ]]
-          jq -n '{ACCEPTANCE_SHA: env.ACCEPTANCE_SHA, STAGING_PROBE: env.STAGING_PROBE, DISPATCH_PROBE_SHA: env.PROBE_SHA, RECONCILE: (env.GITHUB_SHA + ":" + env.RECONCILE_PR)}' > "$config"
-          ./node_modules/.bin/wrangler deploy --config "$deployment" --no-autoconfig --name eternal-build-staging --secrets-file "$config"
-
-  replay:
-    needs: deploy
-    if: github.sha == fromJSON(vars.ETERNAL_PROBE || '{}').sha
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      id-token: write
-    steps:
-      - name: Verify one staging manifest and reject replay
-        env:
-          ASSIGNMENT: ${{ fromJSON(vars.ETERNAL_PROBE || '{}').assignment }}
-          MANIFEST: ${{ fromJSON(vars.ETERNAL_PROBE || '{}').manifest }}
-        shell: bash
-        run: |
-          [[ "$ASSIGNMENT" =~ ^[0-9a-f]{64}$ && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
-          audience="urn:eternal:staging:$ASSIGNMENT"
-          jwt=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -er '.value')
-          echo "::add-mask::$jwt"
-          url=https://eternal-build-staging.robertsturla.workers.dev/staging/replay
-          curl -fsS -X POST -H "Authorization: Bearer $jwt" "$url" -o manifest.json
-          echo "$MANIFEST  manifest.json" | sha256sum -c -
-          jq -e '.schema == "shadow/v1" and (.files | has("candidate.json"))' manifest.json
-          status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $jwt" "$url")
-          [[ "$status" == 409 ]]
-
-  reconcile:
-    needs: deploy
-    if: vars.STAGING_RECONCILE_PR != ''
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      id-token: write
-    steps:
-      - name: Recheck the selected PR against live GitHub state
-        env:
-          PR: ${{ vars.STAGING_RECONCILE_PR }}
-        shell: bash
-        run: |
-          [[ "$PR" =~ ^[1-9][0-9]{0,9}$ ]]
-          audience="urn:eternal:staging:reconcile:$PR"
-          jwt=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -er '.value')
-          echo "::add-mask::$jwt"
-          url=https://eternal-build-staging.robertsturla.workers.dev/staging/reconcile
-          observe() {
-            curl -fsS -X POST -H "Authorization: Bearer $jwt" "$url" | jq -er .result
-          }
-          result=$(observe)
-          echo "PR #$PR observation returned $result"
-          [[ "$result" == observed || "$result" == replan ]]
-          [[ "$(observe)" == duplicate ]]
-
-  dispatch-fixture:
-    name: Fixture ${{ inputs.assignment }}
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/build-infrastructure' && vars.STAGING_DISPATCH_PROBE == 'enabled'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      id-token: write
-    steps:
-      - name: Exercise one frozen staging assignment
-        env:
-          ASSIGNMENT: ${{ inputs.assignment }}
-          CONFLICT: ${{ inputs.expect_conflict }}
-        shell: bash
-        run: |
-          [[ "$ASSIGNMENT" == supervise || "$ASSIGNMENT" == workflow || "$ASSIGNMENT" == prepare || "$ASSIGNMENT" == launch || "$ASSIGNMENT" == inspect || "$ASSIGNMENT" =~ ^[0-9a-f]{64}$ ]]
-          audience="urn:eternal:staging:fixture:$ASSIGNMENT"
-          jwt=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -er '.value')
-          echo "::add-mask::$jwt"
-          url=https://eternal-build-staging.robertsturla.workers.dev/staging/dispatch
-          request_fixture() {
-            curl --retry 2 --retry-delay 2 --max-time 15 -sS -o response.json -w '%{http_code}' -X POST \
-              -H "Authorization: Bearer $jwt" -H "X-Assignment: $ASSIGNMENT" "$url"
-          }
-          for attempt in 1 2; do
-            status=$(request_fixture)
-            # A new binding may still be propagating. Only retry the idempotent start.
-            if [[ "$ASSIGNMENT" == supervise && "$attempt" == 1 ]]; then
-              for delay in 5 10 20; do
-                [[ "$status" == 404 ]] || break
-                sleep "$delay"
-                status=$(request_fixture)
-              done
-            fi
-            echo "Fixture request $attempt received HTTP $status"
-            if [[ "$status" == 503 ]]; then jq -r '.preflight // "unavailable"' response.json; fi
-            if [[ "$CONFLICT" == true ]]; then
-              [[ "$status" == 409 ]]
-              jq -e '.claimed == false and .run == env.GITHUB_RUN_ID' response.json
-            elif [[ "$ASSIGNMENT" == supervise || "$ASSIGNMENT" == workflow ]]; then
-              [[ "$status" == 200 ]]
-              jq '{id, status, state: .output.state, run: .output.run}' response.json
-              jq -e '.id == ("dispatch-fixture-" + env.GITHUB_SHA)' response.json
-              if [[ "$ASSIGNMENT" == workflow ]]; then
-                jq -e '.status == "complete" and .output.state == "verified" and .output.sha == env.GITHUB_SHA' response.json
-              else
-                jq -e '.status == "queued" or .status == "running" or .status == "waiting" or .status == "complete"' response.json
-              fi
-            elif [[ "$ASSIGNMENT" == inspect ]]; then
-              [[ "$status" == 200 ]]
-              jq '{run, state, attempts}' response.json
-              jq -e '.state == "verified" and .sha == env.GITHUB_SHA' response.json
-            elif [[ "$ASSIGNMENT" == launch ]]; then
-              [[ "$status" == 200 ]]
-              child=$(jq -er '.run' response.json)
-              [[ "$child" =~ ^[1-9][0-9]*$ ]]
-              if [[ "$attempt" == 1 ]]; then first=$child; fi
-              [[ "$child" == "$first" ]]
-              echo "Dispatched run $child"
-            elif [[ "$ASSIGNMENT" == prepare ]]; then
-              [[ "$status" == 200 ]]
-              digest=$(jq -er '.assignment' response.json)
-              [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-              if [[ "$attempt" == 1 ]]; then first=$digest; fi
-              [[ "$digest" == "$first" ]]
-              echo "Prepared assignment $digest"
-            else
-              [[ "$status" == 200 ]]
-              jq -e '.claimed == true and .run == env.GITHUB_RUN_ID' response.json
-            fi
-          done
+        run: ./node_modules/.bin/wrangler deploy --no-autoconfig --name eternal-build-staging

@@ -1,35 +1,45 @@
-import { acceptance } from "./acceptance";
-import { dispatchProbe } from "./dispatch-probe";
-import { reconcile } from "./reconcile";
-import { replay } from "./probe";
-import type { Bindings } from "./env";
-import { register } from "./github/register";
-import { webhook } from "./github/webhook";
+import { DurableObject } from "cloudflare:workers";
+import { authenticate, dispatch, type GitHub, type Step } from "./github.ts";
+import { transition, type Cursor } from "./sequence.ts";
 
-export { StagingTransaction } from "./transactions/workflow";
-export { Deliveries } from "./deliveries";
+interface Bindings extends GitHub {
+  DELIVERIES: DurableObjectNamespace<Deliveries>;
+}
+
+export class Deliveries extends DurableObject<Bindings> {
+  advance(step: Step) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const storage = this.ctx.storage;
+      const last = await storage.get<Cursor>("cursor");
+      switch (transition(last, step)) {
+        case "reject":
+          return null;
+        case "repeat":
+          return last?.child;
+        case "dispatch":
+          await storage.put("cursor", step);
+          const child = await dispatch(this.env, step);
+          await storage.put("cursor", { ...step, child });
+          return child;
+      }
+    });
+  }
+}
 
 export default {
   async fetch(request: Request, env: Bindings) {
-    const { pathname } = new URL(request.url);
-    if (request.method === "POST" && pathname === "/staging/acceptance/offer")
-      return acceptance(request, env, "offer");
-    if (request.method === "POST" && pathname === "/staging/acceptance/claim")
-      return acceptance(request, env, "claim");
-    if (request.method === "POST" && pathname === "/staging/dispatch")
-      return dispatchProbe(request, env);
-    if (request.method === "POST" && pathname === "/staging/reconcile")
-      return reconcile(request, env);
-    if (request.method === "POST" && pathname === "/staging/replay")
-      return replay(request, env);
-    if (request.method === "POST" && pathname === "/github")
-      return webhook(request, env);
-    if (
-      !env.APP_ID &&
-      request.method === "GET" &&
-      ["/register", "/registered"].includes(pathname)
-    )
-      return register(request);
-    return new Response(null, { status: 404 });
+    if (request.method !== "POST" || new URL(request.url).pathname !== "/next")
+      return new Response(null, { status: 404 });
+    const step = await authenticate(env, request).catch(() => null);
+    if (!step) return new Response(null, { status: 403 });
+    const child = await env.DELIVERIES.getByName("ci:" + step.root).advance(
+      step,
+    );
+    if (!child)
+      return new Response("Stale or unconfirmed dispatch", { status: 409 });
+    return Response.json({
+      workflow_run_id: child,
+      html_url: `https://github.com/${env.REPOSITORY}/actions/runs/${child}`,
+    });
   },
 } satisfies ExportedHandler<Bindings>;

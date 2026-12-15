@@ -17,14 +17,11 @@ CHECKPOINT_INPUTS = (
     '.rpmx-revision', 'rpmx-defaults.yaml', 'profiles', 'rebuild-policy.yaml',
     'rebuild-requirements.yaml', 'scripts/package-hash.sh',
     'scripts/eternal_build/planner/impact.py',
-    'scripts/eternal_build/services/native_batch.py', 'scripts/eternal_build/services/native_inputs.py',
     'scripts/eternal_build/worker_cli.py', 'scripts/eternal_build/services/artifacts.py',
     'scripts/eternal_build/adapters/rpmx.py', 'scripts/eternal_build/adapters/repository.py',
     'scripts/eternal_build/adapters/filtering.py', 'scripts/eternal_build/evidence/elf.py',
     'scripts/eternal_build/evidence/fingerprints.py', 'scripts/eternal_build/evidence/provenance.py',
-    'scripts/eternal_build/evidence/recovery.py',
-    'scripts/eternal_build/evidence/test_roots.py',
-    'scripts/accept-rpms.py', 'scripts/eternal_build/evidence/acceptance.py',
+    'scripts/eternal_build/evidence/recovery.py', 'scripts/accept-rpms.py',
 )
 
 

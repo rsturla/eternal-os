@@ -48,7 +48,7 @@ class Prepare:
 class Rebuild:
     arch: str
     bundle: Path
-    inputs: Path | None
+    inputs: Path
     cache: Path
     output: Path
     rpmx: str
@@ -123,25 +123,3 @@ class Release:
     output: Path
     signing_key: Path | None = None
     incremental: bool = False
-
-
-@dataclass(frozen=True, kw_only=True)
-class NativeRequest:
-    batch: Path
-    expected: str
-    assignment: Path
-    state: Path
-    inputs: Path
-    output: Path
-    rpmx: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class VerifyNative(NativeRequest):
-    package: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class NativeBatch(NativeRequest):
-    cache: Path
-    payload_store: Path | None = None

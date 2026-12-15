@@ -12,8 +12,8 @@
     "noUnusedParameters": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "resolveJsonModule": true,
-    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"]
+    "allowImportingTsExtensions": true,
+    "types": ["@cloudflare/workers-types", "node"]
   },
-  "include": ["src", "test", "worker-configuration.d.ts", "vitest.config.ts"]
+  "include": ["src", "test"]
 }

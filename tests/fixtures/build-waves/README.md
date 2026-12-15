@@ -46,19 +46,6 @@ land on main, a push runs only `--prepare-only` to populate the shared cache.
 Only main saves tool payloads and baseline evidence. Build roots, per-wave
 input archives and scenario results stay out of that cache.
 
-## Native batch recovery
-
-The unchanged four-package scenario prepares all four sources against the
-same frozen snapshot. The first attempt loses access to the third source.
-The verifier checks the two completed targets. A second assignment gets a
-fresh cache and only the two remaining targets. The planner then advances
-once and runs acceptance on the complete repository.
-
-Inspect `parallel/.work/batch-report.json` for preparation time, the assigned
-and verified packages, measured seconds per attempt, archive sizes and the
-unique payload bytes. Each attempt needs its own downloads. The unique byte
-count measures the shared store across the whole wave.
-
 ## ABI transitions in clean roots
 
 Run only the native clean-install scenario with the same prerequisites as the full

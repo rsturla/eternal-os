@@ -4,24 +4,12 @@ import json
 import os
 from pathlib import Path
 
-from eternal_build.domain.requests import Accept, Acceptance, NativeBatch, Prepare, Rebuild, Verify, VerifyNative
-from eternal_build.services import artifacts, native_batch, native_verify
+from eternal_build.domain.requests import Accept, Acceptance, Prepare, Rebuild, Verify
+from eternal_build.services import artifacts
 
 
 def worker_commands(parser):
     subparsers = parser.add_subparsers(dest='operation', required=True)
-    batch = subparsers.add_parser('native-batch')
-    batch.set_defaults(function=native_batch.run, request=NativeBatch)
-    batch.add_argument('--cache', type=Path, required=True)
-    batch.add_argument('--payload-store', type=Path, help='use staged lock objects instead of per-recipe archives')
-    verify = subparsers.add_parser('verify-native')
-    verify.set_defaults(function=native_verify.run, request=VerifyNative)
-    verify.add_argument('--package', required=True)
-    for command in (batch, verify):
-        for path in ('batch', 'assignment', 'state', 'inputs', 'output'):
-            command.add_argument('--' + path, type=Path, required=True)
-        command.add_argument('--expected', required=True, help='batch SHA-256 from the trusted dispatcher')
-        command.add_argument('--rpmx', default=os.environ.get('RPMX', 'rpmx'))
     for name, function, request in (
             ('prepare', artifacts.prepare, Prepare),
             ('rebuild', artifacts.rebuild, Rebuild),

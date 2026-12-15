@@ -7,9 +7,8 @@
   },
   "scripts": {
     "dev": "wrangler dev",
-    "types": "wrangler types --include-runtime=false && prettier --write worker-configuration.d.ts",
-    "check": "tsc --noEmit && prettier --check src test vitest.config.ts",
-    "test": "vitest run",
+    "check": "tsc --noEmit && prettier --check src test",
+    "test": "node --test test/*.test.ts",
     "bundle": "wrangler deploy --no-autoconfig --dry-run"
   },
   "dependencies": {
@@ -17,12 +16,10 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.11.3",
     "@cloudflare/workers-types": "5.20261214.1",
     "@types/node": "24.19.5",
     "prettier": "3.10.3",
     "typescript": "6.0.3",
-    "vitest": "5.1.2",
     "wrangler": "4.173.1"
   }
 }

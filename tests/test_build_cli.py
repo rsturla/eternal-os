@@ -25,10 +25,6 @@ class BuildCLI(unittest.TestCase):
                 ('worker prepare --package probe --output o', 'Prepare'),
                 ('worker rebuild --bundle b --inputs i --arch x86_64 --output o', 'Rebuild'),
                 ('worker accept-batch --arch x86_64 --state s --artifacts a --repository r --packages [] --output o', 'Acceptance'),
-                ('worker native-batch --batch b --assignment a --state s --expected d --inputs i '
-                 '--output o --cache c', 'NativeBatch'),
-                ('worker verify-native --batch b --assignment a --state s --expected d --inputs i '
-                 '--output o --package probe', 'VerifyNative'),
                 ('worker verify --bundle b --output o', 'Verify'),
                 ('advance --state s --artifacts a', 'Advance'),
                 ('candidate pack --state s --artifacts a --output o', 'Export'),
