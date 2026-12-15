@@ -85,14 +85,9 @@ def published_locks(state: Transaction) -> LockHistory:
     return result
 
 
-def rebuild_reasons(index: DependencyIndex, package: str, changed: dict[str, InputView]) -> set[str]:
-    """Prefer verified binary locks over inferred build requirements after resolution."""
-    state, arch = index.state, index.arch
-    locked = locked_inputs(state, package, arch)
-    if not changed:
-        return set()
+def consumer_evidence(state: Transaction, package: str, arch: str):
+    """Use the same RPM constraints and ELF bindings for repairs and checkpoint refresh."""
     build = state['builds'].get(package)
-    runtime = index.runtime(package)
     history = state.get('surfaces', {})
     key = (state['interfaces'] if build else state['baseline_interfaces']).get(package, {}).get(arch)
     records = history.get(key, {}) if key else {}
@@ -105,6 +100,18 @@ def rebuild_reasons(index: DependencyIndex, package: str, changed: dict[str, Inp
     if records and all('objects' in record for record in records.values()):
         consumers = {f'{name}:{path}': obj for name, record in records.items()
                      for path, obj in record['objects'].items()}
+    return consumers, constraints
+
+
+def rebuild_reasons(index: DependencyIndex, package: str, changed: dict[str, InputView]) -> set[str]:
+    """Prefer verified binary locks over inferred build requirements after resolution."""
+    state, arch = index.state, index.arch
+    locked = locked_inputs(state, package, arch)
+    if not changed:
+        return set()
+    runtime = index.runtime(package)
+    history = state.get('surfaces', {})
+    consumers, constraints = consumer_evidence(state, package, arch)
     reasons = set()
     for provider, view in changed.items():
         policy = state['policy'].get(provider, [])
