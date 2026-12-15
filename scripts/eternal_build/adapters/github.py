@@ -419,8 +419,12 @@ def staging_dispatch(root, phase, wave):
         'https://eternal-build-staging.robertsturla.workers.dev/next',
         data=json.dumps({'root': str(root), 'phase': phase, 'wave': wave}).encode(),
         headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'User-Agent': 'eternal-build'})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        reason = error.headers.get('X-Dispatch-Error', error.reason)
+        raise ValueError(f'staging coordinator HTTP {error.code} ({reason})') from error
 
 
 def dispatch(args):

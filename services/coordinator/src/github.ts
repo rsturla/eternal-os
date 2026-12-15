@@ -74,24 +74,31 @@ export async function authenticate(env: GitHub, request: Request) {
   return validateCaller(env, body, payload);
 }
 
+export class DispatchError extends Error {}
+
 async function post(path: string, token: string, body: unknown) {
+  const installation = path.startsWith("app/");
+  const stage = installation ? "installation" : "dispatch";
   const response = await fetch("https://api.github.com/" + path, {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(8000),
     headers: {
       "User-Agent": "eternal-build-staging",
       "Content-Type": "application/json",
-      "X-GitHub-Api-Version": "2026-03-10",
+      Accept: "application/vnd.github+json",
+      ...(installation ? {} : { "X-GitHub-Api-Version": "2026-03-10" }),
       Authorization: "Bearer " + token,
     },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error("GitHub returned " + response.status);
+  if (!response.ok) throw new DispatchError(stage + " HTTP " + response.status);
   return response.json();
 }
 
 export async function dispatch(env: GitHub, step: Step) {
+  if (!env.APP_PRIVATE_KEY || !env.APP_ID || !env.INSTALLATION_ID)
+    throw new DispatchError("missing GitHub App configuration");
   const key = await importPKCS8(env.APP_PRIVATE_KEY, "RS256");
   const jwt = await new SignJWT()
     .setProtectedHeader({ alg: "RS256" })
@@ -107,7 +114,7 @@ export async function dispatch(env: GitHub, step: Step) {
       permissions: { actions: "write" },
     },
   );
-  const { token } = z
+  const grant = z
     .object({
       token: z.string().min(1),
       permissions: z.strictObject({
@@ -115,10 +122,11 @@ export async function dispatch(env: GitHub, step: Step) {
         metadata: z.literal("read").optional(),
       }),
     })
-    .parse(installation);
+    .safeParse(installation);
+  if (!grant.success) throw new DispatchError("unexpected installation grant");
   const result = await post(
     `repos/${env.REPOSITORY}/actions/workflows/ci.yml/dispatches`,
-    token,
+    grant.data.token,
     {
       ref: branch,
       inputs: {

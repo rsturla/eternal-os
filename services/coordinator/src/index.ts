@@ -1,5 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
-import { authenticate, dispatch, type GitHub, type Step } from "./github.ts";
+import {
+  authenticate,
+  dispatch,
+  DispatchError,
+  type GitHub,
+  type Step,
+} from "./github.ts";
 import { transition, type Cursor } from "./sequence.ts";
 
 interface Bindings extends GitHub {
@@ -18,7 +24,13 @@ export class Deliveries extends DurableObject<Bindings> {
           return last?.child;
         case "dispatch":
           await storage.put("cursor", step);
-          const child = await dispatch(this.env, step);
+          const child = await dispatch(this.env, step).catch((error) => ({
+            error:
+              error instanceof DispatchError
+                ? error.message
+                : "unconfirmed GitHub dispatch",
+          }));
+          if (typeof child !== "string") return child;
           await storage.put("cursor", { ...step, child });
           return child;
       }
@@ -37,6 +49,11 @@ export default {
     );
     if (!child)
       return new Response("Stale or unconfirmed dispatch", { status: 409 });
+    if (typeof child !== "string")
+      return new Response(null, {
+        status: 502,
+        headers: { "X-Dispatch-Error": child.error },
+      });
     return Response.json({
       workflow_run_id: child,
       html_url: `https://github.com/${env.REPOSITORY}/actions/runs/${child}`,
