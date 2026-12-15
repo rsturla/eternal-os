@@ -17,16 +17,16 @@ package:
     product: zlib
 
 sources:
-  - name: zlib-1.4.tar.xz
-    kind: archive
-    digest: "sha512:c6701ef216f2ea451056466794c520df62af0a7ddf57c907c3263678dc625f3d6466e0187106dec0d7721ad6fc6cf105e0f93a4cac82fbcc2ba919eebd29c0b0"
+  # Upstream tag v1.4
+  - name: zlib-1.4
+    kind: git
+    digest: sha512:583440829bfb135465ee7f9c72d95f301c82212e7f07246e1ebad02578daf9cff2b1d27c0ea6425fc34232bdf137cfedd6be7d466ae70232e5b75e9eccfc9fb8
     locators:
-      - kind: https
-        url: https://zlib.net/zlib-1.4.tar.xz
-      - kind: https
-        url: https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.xz
+      - kind: git
+        url: https://github.com/madler/zlib.git
+        commit: 99623ef7097352da7993ba614161fd6a311e046e
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
