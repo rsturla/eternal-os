@@ -20,6 +20,9 @@ def invalid():
     for vector in VECTORS:
         text = vector['text']
         yield text + '\n'
+        yield text.replace(':', ': ', 1)
+        yield text.replace('schema', r'\u0073chema')
+        yield text.replace('{', '{' + text[1:text.index(',')] + ',', 1)
         yield '{"schema":"unknown",' + text[1:]
         yield text.replace('/v1', '/v2')
         record = json.loads(text)
@@ -47,6 +50,8 @@ class ExecutionIdentity(unittest.TestCase):
 
     def test_fence_attempt_and_expiry(self):
         args = (VECTORS[0]['digest'], 'e' * 64, 100)
+        with self.assertRaises(ValueError):
+            identity.assign(args[0], args[1], '100', now=99)
         first = identity.assign(*args, now=99)
         retry = identity.assign(*args, now=99)
         current = identity.digest(retry)
@@ -60,5 +65,5 @@ class ExecutionIdentity(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv('GITHUB_ACTIONS') or shutil.which('node'), 'requires Node')
     def test_worker(self):
-        subprocess.run(['node', '--experimental-global-webcrypto', 'tests/identity.mjs'],
+        subprocess.run(['node', 'tests/identity.mjs'],
                        input=json.dumps(list(invalid())), text=True, check=True, cwd=ROOT)
