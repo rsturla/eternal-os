@@ -9,12 +9,14 @@ package:
   license: MIT AND BSD-3-Clause AND (Apache-2.0 OR BSD-2-Clause)
   upstream: https://github.com/python-poetry/poetry-core
 sources:
-- name: poetry_core-2.5.0.tar.gz
-  kind: archive
-  digest: sha512:a6e2b6369ef674566d43df66a23c1ce6b9c9d20ed291742845bf95e8049ca395fccc373ef25871867ebb9ae3ec54d3a33f99e49c1c2c123ce6743653c8a27b09
+# Upstream tag 2.5.0
+- name: poetry_core-2.5.0
+  kind: git
+  digest: sha512:c6a2c3c0badfdffccb97717977d232af7989c01ba3459298afb569e085a9cbcf6c40acfe5ce31aaf746bcbb44c5885d0d9796c6e602c43b4f4f55bf6f4c22dd3
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/42/b5/50f1fda26c4fe5b1d6ce5cdf0391bdfa1ca12fdcb8ad68344d5cf678fc90/poetry_core-2.5.0.tar.gz
+  - kind: git
+    url: https://github.com/python-poetry/poetry-core.git
+    commit: b52c25c451bbaed9f309d45fc6e6e35c704e55bf
   extract:
     format: tar.gz
     strip-components: 1
