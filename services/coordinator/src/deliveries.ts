@@ -4,7 +4,7 @@ import { checkRevision } from "./github/pull-request";
 import { Reports } from "./reports";
 import type { Delivery } from "./github/webhook";
 
-type Outcome =
+export type Outcome =
   | "observed"
   | "replan"
   | "duplicate"
@@ -63,8 +63,10 @@ export class Deliveries extends DurableObject<Bindings> {
     if (this.env.SHADOW_CHECKS === true) await this.reports.drain(this.env);
   }
 
-  async observe(event: Delivery): Promise<Outcome> {
-    const { delivery, body, number, head, base } = event;
+  async observe(
+    event: Delivery | Omit<Delivery, "head" | "base">,
+  ): Promise<Outcome> {
+    const { delivery, body, number } = event;
     const { storage } = this.ctx;
     const sql = storage.sql;
     const seen = () =>
@@ -87,14 +89,16 @@ export class Deliveries extends DurableObject<Bindings> {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (seen()) return "duplicate";
       const previous = latest();
-      let tip: string;
+      let current;
       try {
         const result = await checkRevision(this.env, event);
         if (typeof result === "string") return result;
-        tip = result.tip;
+        current = result;
       } catch {
         return "unavailable";
       }
+      const { head, tip } = current;
+      const base = "base" in event ? event.base : current.base;
       const enabled = this.env.SHADOW_CHECKS === true;
       if (
         enabled &&

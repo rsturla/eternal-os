@@ -43,12 +43,12 @@ The CI workflow checks that generated types match the configuration.
 4. `identity.ts` defines the execution records for future assignments. An
    observation does not authorize a build or satisfy a required check.
 
-## Optional shadow check
+## Staging shadow check
 
-The default `SHADOW_CHECKS: false` keeps the observer read-only. After the
-organization approves **Checks: Read and write** on the staging installation,
-set the boolean to `true` in `wrangler.jsonc`, regenerate types and push the
-change through the staging workflow. Keep **Eternal OS staging observer**
+Staging uses `SHADOW_CHECKS: true` and the installation's **Checks: Read and
+write** permission. To disable writes, set the boolean to `false` in
+`wrangler.jsonc`, regenerate types and deploy through Actions.
+Keep **Eternal OS staging observer**
 out of required checks. It always completes with a neutral conclusion.
 It reports the event base and live main tip. It cannot verify build results.
 
@@ -65,6 +65,17 @@ After five failed attempts the report becomes `blocked` and the Worker logs
 the delivery ID. A new eligible delivery starts a fresh attempt. Turning the
 flag off stops further writes. The previous reports remain in GitHub.
 No report can dispatch an Actions workflow or mark a transaction ready.
+
+### Recheck a missed PR
+
+Set the GitHub repository variable `STAGING_RECONCILE_PR` to one PR number
+before a coordinator deployment and remove it afterwards. The deploy job
+pins the PR number and workflow commit. A separate job authenticates with
+GitHub OIDC and requests a read of the current PR and main. The Worker
+ignores caller-supplied commit IDs and applies the regular eligibility rules.
+Repeated requests from the same run count as one delivery. The job confirms
+receipt and deduplication. Check delivery happens later through the alarm.
+The next deployment without the variable disables the endpoint.
 
 ## Staging access
 

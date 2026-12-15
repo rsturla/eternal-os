@@ -1,3 +1,4 @@
+import { reconcile } from "./reconcile";
 import { replay } from "./probe";
 import type { Bindings } from "./env";
 import { register } from "./github/register";
@@ -8,6 +9,8 @@ export { Deliveries } from "./deliveries";
 export default {
   async fetch(request: Request, env: Bindings) {
     const { pathname } = new URL(request.url);
+    if (request.method === "POST" && pathname === "/staging/reconcile")
+      return reconcile(request, env);
     if (request.method === "POST" && pathname === "/staging/replay")
       return replay(request, env);
     if (request.method === "POST" && pathname === "/github")
