@@ -1,0 +1,15 @@
+{
+  "name": "eternal-build-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "REPOSITORY": "rsturla/eternal-os",
+    "REPOSITORY_ID": "1449535699"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "DELIVERIES", "class_name": "Deliveries" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Deliveries"] }]
+}

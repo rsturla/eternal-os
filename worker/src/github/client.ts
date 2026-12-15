@@ -1,0 +1,69 @@
+import { importPKCS8, SignJWT } from "jose";
+import { z } from "zod";
+import type { Bindings } from "../env";
+
+const headers = {
+  "User-Agent": "eternal-build-staging",
+  Accept: "application/vnd.github+json",
+};
+
+const installation = z.object({
+  token: z.string().min(1),
+  permissions: z.strictObject({
+    pull_requests: z.literal("read"),
+    metadata: z.literal("read").optional(),
+  }),
+});
+
+async function installationToken(env: Bindings): Promise<string | undefined> {
+  // A partial or revoked installation must never silently fall back to anonymous reads.
+  if (!env.APP_ID && !env.APP_PRIVATE_KEY && !env.INSTALLATION_ID) return;
+  if (
+    !env.APP_ID ||
+    !env.APP_PRIVATE_KEY ||
+    !env.INSTALLATION_ID ||
+    !/^[1-9][0-9]*$/.test(env.INSTALLATION_ID)
+  ) {
+    throw new Error("Incomplete GitHub App configuration");
+  }
+  const key = await importPKCS8(env.APP_PRIVATE_KEY, "RS256");
+  const now = Math.floor(Date.now() / 1000);
+  const jwt = await new SignJWT()
+    .setProtectedHeader({ alg: "RS256" })
+    .setIssuer(env.APP_ID)
+    .setIssuedAt(now - 60)
+    .setExpirationTime(now + 300)
+    .sign(key);
+  const response = await fetch(
+    `https://api.github.com/app/installations/${env.INSTALLATION_ID}/access_tokens`,
+    {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(3000),
+      headers: {
+        ...headers,
+        Authorization: `Bearer ${jwt}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        repository_ids: [Number(env.REPOSITORY_ID)],
+        permissions: { pull_requests: "read" },
+      }),
+    },
+  );
+  if (!response.ok) throw new Error("Cannot authenticate GitHub installation");
+  return installation.parse(await response.json()).token;
+}
+
+export async function getPullRequest(
+  env: Bindings,
+  number: number,
+): Promise<Response> {
+  const token = await installationToken(env);
+  const url = `https://api.github.com/repos/${env.REPOSITORY}/pulls/${number}`;
+  return fetch(url, {
+    headers: token ? { ...headers, Authorization: `Bearer ${token}` } : headers,
+    redirect: "manual",
+    signal: AbortSignal.timeout(4000),
+  });
+}

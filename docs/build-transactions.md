@@ -194,9 +194,9 @@ when #99 is no longer supported for new transactions or rollback.
 ## Coordinator identity format (staging)
 
 Python and Cloudflare Worker tests share `tests/fixtures/identity.json`.
-Run `python3 -m unittest discover -s tests -p test_identity.py` with Node 20 or
-later to check both implementations. The current Actions coordinator still uses
-the existing checkpoints.
+Run `python3 -m unittest discover -s tests -p test_identity.py` at the repository
+root. Then run `npm ci && npm test` in [worker](../worker/README.md) with Node 24.
+The current Actions coordinator still uses the existing checkpoints.
 
 Each record is one ASCII JSON object with keys in ascending byte order, no
 whitespace, no escapes and no trailing newline. Its ID is the lowercase SHA-256

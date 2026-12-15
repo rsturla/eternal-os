@@ -28,3 +28,8 @@ __pycache__/
 # bootstrap build roots and the local toolchain repository
 .work/
 bootstrap/.work/
+
+# Local Worker tooling
+worker/.wrangler/
+worker/.dev.vars*
+worker/node_modules/
