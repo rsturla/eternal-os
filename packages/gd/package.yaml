@@ -103,10 +103,26 @@ outputs:
         - perl
         - gd-libs = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
-        packages: [gcc, glibc-devel, pkgconf]
+      - name: font-converter
+        packages: [bash-binsh]
         script: |
           perl -c /usr/bin/bdftogd
+      - name: font-cache
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > font-cache.c <<'EOF'
+          #include <gd.h>
+          int main(void) {
+              if (!gdFTUseFontConfig(1) || gdFontCacheSetup() != 0) return 1;
+              gdFontCacheShutdown();
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror font-cache.c $(pkg-config --cflags --libs gdlib) -o font-cache
+          ./font-cache
+      - name: decode-xpm
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
           cat > /tmp/red.xpm <<'EOF'
           /* XPM */
           static char *red[] = {
@@ -115,57 +131,69 @@ outputs:
               "r"
           };
           EOF
-          cat > /tmp/test.c <<'EOF'
+          cat > decode-xpm.c <<'EOF'
           #include <gd.h>
           int main(void) {
-              if (!gdFTUseFontConfig(1) || gdFontCacheSetup() != 0) return 5;
-              gdFontCacheShutdown();
-              gdImagePtr xpm = gdImageCreateFromXpm("/tmp/red.xpm");
-              if (!xpm || gdImageGetTrueColorPixel(xpm, 0, 0) != gdTrueColor(255, 0, 0)) return 6;
-              gdImageDestroy(xpm);
+              gdImagePtr image = gdImageCreateFromXpm("/tmp/red.xpm");
+              if (!image) return 1;
+              int pixel = gdImageGetTrueColorPixel(image, 0, 0);
+              gdImageDestroy(image);
+              if (pixel != gdTrueColor(255, 0, 0)) return 2;
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror decode-xpm.c $(pkg-config --cflags --libs gdlib) -o decode-xpm
+          ./decode-xpm
+      - name: resample
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > resample.c <<'EOF'
+          #include <gd.h>
+          int main(void) {
               gdImagePtr img = gdImageCreateTrueColor(4, 4);
               gdImagePtr small = gdImageCreateTrueColor(2, 2);
               if (!img || !small) return 1;
               gdImageFilledRectangle(img, 0, 0, 3, 3, gdTrueColor(255, 0, 0));
               gdImageCopyResampled(small, img, 0, 0, 0, 0, 2, 2, 4, 4);
-              for (int jpeg = 0; jpeg <= 1; jpeg++) {
-                  int size = 0;
-                  void *data = jpeg ? gdImageJpegPtr(small, &size, 90) : gdImagePngPtr(small, &size);
-                  if (!data || size <= 0) return 2;
-                  gdImagePtr result = jpeg ? gdImageCreateFromJpegPtr(size, data)
-                                           : gdImageCreateFromPngPtr(size, data);
-                  gdFree(data);
-                  if (!result || gdImageSX(result) != 2 || gdImageSY(result) != 2) return 3;
-                  int color = gdImageGetTrueColorPixel(result, 1, 1);
-                  if (gdTrueColorGetRed(color) < 245 || gdTrueColorGetGreen(color) > 10 ||
-                      gdTrueColorGetBlue(color) > 10) return 4;
-                  gdImageDestroy(result);
-              }
-              struct codec {
-                  void *(*encode)(gdImagePtr, int *);
-                  gdImagePtr (*decode)(int, void *);
-              } codecs[] = {
-                  {gdImageWebpPtr, gdImageCreateFromWebpPtr},
-                  {gdImageTiffPtr, gdImageCreateFromTiffPtr},
-                  {gdImageAvifPtr, gdImageCreateFromAvifPtr},
-              };
-              for (size_t i = 0; i < sizeof codecs / sizeof codecs[0]; i++) {
-                  int len = 0;
-                  void *data = codecs[i].encode(img, &len);
-                  if (!data || len <= 0) return 7;
-                  gdImagePtr decoded = codecs[i].decode(len, data);
-                  gdFree(data);
-                  if (!decoded || gdImageSX(decoded) != 4 || gdImageSY(decoded) != 4) return 8;
-                  if (gdTrueColorGetRed(gdImageGetTrueColorPixel(decoded, 1, 1)) < 200) return 9;
-                  gdImageDestroy(decoded);
-              }
+              int pixel = gdImageGetTrueColorPixel(small, 1, 1);
               gdImageDestroy(small);
               gdImageDestroy(img);
+              if (pixel != gdTrueColor(255, 0, 0)) return 2;
               return 0;
           }
           EOF
-          gcc /tmp/test.c $(pkg-config --cflags --libs gdlib) -o /tmp/test
-          /tmp/test
+          gcc -Wall -Werror resample.c $(pkg-config --cflags --libs gdlib) -o resample
+          ./resample
+      - name: png-round-trip
+        packages: [bash-binsh, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Werror "$TEST_FILES/roundtrip.c" $(pkg-config --cflags --libs gdlib) -o png-round-trip
+          ./png-round-trip png
+      - name: jpeg-round-trip
+        packages: [bash-binsh, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Werror "$TEST_FILES/roundtrip.c" $(pkg-config --cflags --libs gdlib) -o jpeg-round-trip
+          ./jpeg-round-trip jpeg
+      - name: webp-round-trip
+        packages: [bash-binsh, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Werror "$TEST_FILES/roundtrip.c" $(pkg-config --cflags --libs gdlib) -o webp-round-trip
+          ./webp-round-trip webp
+      - name: tiff-round-trip
+        packages: [bash-binsh, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Werror "$TEST_FILES/roundtrip.c" $(pkg-config --cflags --libs gdlib) -o tiff-round-trip
+          ./tiff-round-trip tiff
+      - name: avif-round-trip
+        packages: [bash-binsh, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Werror "$TEST_FILES/roundtrip.c" $(pkg-config --cflags --libs gdlib) -o avif-round-trip
+          ./avif-round-trip avif
 
 tests:
   - name: hardening
