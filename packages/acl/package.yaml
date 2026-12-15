@@ -20,12 +20,14 @@ package:
     product: acl
 
 sources:
-  - name: acl-2.4.0.tar.gz
-    kind: archive
-    digest: "sha512:91f82d5620ca35977e917b7f678c86136a48c2500829b31a19aee7f5be8137a7a48a049dc4d51e5f8dc3328be248756bbfee77565eff6c8a4c8fc79cb850ee0c"
+  # Upstream tag v2.4.0
+  - name: acl-2.4.0
+    kind: git
+    digest: sha512:97bf0f99685b35f978f1b5e6141ddca80861452c12fe74a811fea9d48f981a3a2ac17580557ef9f196f85da1c92e122dad4f36c7d9cf847cef5ade9253d80bcc
     locators:
-      - kind: https
-        url: https://download.savannah.nongnu.org/releases/acl/acl-2.4.0.tar.gz
+      - kind: git
+        url: https://git.savannah.nongnu.org/git/acl.git
+        commit: 3589787cd589b34bdd9265936e17190b6d3f17d1
     extract:
       format: tar.gz
       strip-components: 1
@@ -33,9 +35,10 @@ sources:
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, gettext, libtool]
+  packages: [gcc, make, bash, coreutils, gettext, libtool, autoconf, automake]
   sysroot: [libattr-devel]
   pipeline:
+    - runs: ./autogen.sh
     - uses: autotools/configure
       with:
         args:
