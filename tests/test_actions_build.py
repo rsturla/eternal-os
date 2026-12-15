@@ -333,6 +333,32 @@ class SnapshotReuse(unittest.TestCase):
                             ACTIONS.restore(args)
             api.assert_not_called()
 
+    def test_queue_restores_only_binaries_from_a_settled_resume(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            args = self.args(Path(temporary))
+            args.queue, args.run, args.previous_sha = True, None, SHA
+            run = dict(self.api('actions/runs/13'), repository={'full_name': 'owner/repo'})
+
+            def api(path, **kwargs):
+                if path.startswith('actions/workflows/ci.yml/runs?'):
+                    return {'workflow_runs': [run]}
+                return {'artifacts': [{'name': name, 'expired': False}
+                                      for name in ('transaction-w4', 'acceptance-inputs')]}
+
+            def download(run, name, destination, indexes):
+                self.download(run, name, destination, indexes)
+                if name == 'acceptance-inputs':
+                    for directory in ('pool/binary-w3-done-x86_64', 'pool/source-w3-done', 'repository'):
+                        (destination / directory).mkdir(parents=True)
+
+            with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'),
+                  patch.object(ACTIONS, 'api', side_effect=api), patch.object(ACTIONS, 'download', side_effect=download),
+                  patch.object(ACTIONS.subprocess, 'run'), patch.object(ACTIONS.subprocess, 'check_output', return_value=b''),
+                  patch.object(ACTIONS, 'outputs') as outputs):
+                ACTIONS.restore(args)
+                outputs.assert_called_once_with({'restored': True})
+            self.assertEqual([p.name for p in args.artifacts.iterdir()], ['binary-w3-done-x86_64'])
+
     def test_queue_checkpoint_is_scoped_to_the_original_pr(self):
         with tempfile.TemporaryDirectory() as temporary:
             args = self.args(Path(temporary))

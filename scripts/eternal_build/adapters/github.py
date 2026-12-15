@@ -191,7 +191,9 @@ def restore(args):
         names = {item['name'] for item in indexes[run['id']] if not item['expired']}
         snapshots = [(int(name.removeprefix('transaction-w')), name) for name in names
                      if re.fullmatch(r'transaction-w[0-9]+', name)]
-        if not snapshots or 'candidate-pool' not in names:
+        # A settled resume skips build workers and uploads its pool with acceptance.
+        bundled = queue and 'candidate-pool' not in names and 'acceptance-inputs' in names
+        if not snapshots or ('candidate-pool' not in names and not bundled):
             continue
         wave, name = max(snapshots)
         with tempfile.TemporaryDirectory(prefix='eternal-reuse-') as temporary:
@@ -240,8 +242,17 @@ def restore(args):
                     ['git', 'diff', '--name-only', state['commit'], 'HEAD', '--', *CHECKPOINT_INPUTS])):
                 print('Checkpoint inputs changed:', changed.decode().strip())
                 continue
+            if bundled:
+                acceptance = Path(temporary) / 'acceptance'
+                download(run['id'], 'acceptance-inputs', acceptance, indexes)
+                # Only restore binaries. Source artifacts come from their original runs.
+                for binary in (acceptance / 'pool').glob('binary-w*'):
+                    shutil.copytree(binary, args.artifacts / binary.name)
+                if not args.artifacts.exists():
+                    raise ValueError('missing binary pool in acceptance inputs')
+            else:
+                download(run['id'], 'candidate-pool', args.artifacts, indexes)
             shutil.copytree(source, args.output)
-        download(run['id'], 'candidate-pool', args.artifacts, indexes)
         outputs({'restored': True})
         return
     if args.run:
