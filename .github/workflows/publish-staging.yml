@@ -1,0 +1,41 @@
+name: Rehearse rolling publication
+on:
+  push:
+    branches: [build-infrastructure]
+    paths:
+      - .github/workflows/publish-staging.yml
+      - scripts/eternal_build/services/publisher.py
+      - scripts/eternal_build/services/rolling.py
+      - scripts/publish-repo.sh
+      - tests/stage_publication.py
+      - tests/test_publish.py
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-26.04
+    environment: acceptance-staging
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: scripts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rpmx
+      - name: Assemble two complete test repositories
+        run: |
+          python3 -m venv "$RUNNER_TEMP/publisher"
+          "$RUNNER_TEMP/publisher/bin/pip" install boto3==1.44.4
+          python3 tests/stage_publication.py prepare
+      - name: Verify conditional publication and replay in private R2
+        env:
+          AWS_ENDPOINT_URL: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+        run: '"$RUNNER_TEMP/publisher/bin/python" tests/stage_publication.py rehearse'
