@@ -9,12 +9,14 @@ package:
   license: MIT
   upstream: https://editables.readthedocs.io/
 sources:
-- name: editables-0.6.tar.gz
-  kind: archive
-  digest: sha512:9852fa7ab154b8f24572814b79ad2425edca2c5a54307e446674c33366f405c588af5a7c87344513912e7c707c5ecafc415f3b70c3b61eca39ba8fa53524d742
+# Upstream tag 0.6
+- name: editables-0.6
+  kind: git
+  digest: sha512:5583fa891933c71698367ebf55d36d034a11a8303df365f223c7b2ba6b51b9877427443764cde1f4b2151936057ea30825129fc3a105a55380fd4c15be2563c5
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/82/f8/02a4e9a0cb961b0feeb431ac96b231c157ecdcbbeacafe9e2fdb4b1dde39/editables-0.6.tar.gz
+  - kind: git
+    url: https://github.com/pfmoore/editables.git
+    commit: 6bb75a27a5177825e4e178a8f02421802c654b40
   extract:
     format: tar.gz
     strip-components: 1
