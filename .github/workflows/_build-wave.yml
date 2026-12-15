@@ -39,8 +39,8 @@ jobs:
       - name: Reject a branch move since dispatch
         if: inputs.source_sha != github.sha
         run: exit 1
-      - name: Reject build dispatches on merge queue refs
-        if: inputs.phase == 'build' && startsWith(github.ref_name, 'gh-readonly-queue/')
+      - name: Reject build dispatches on validation refs
+        if: inputs.phase == 'build' && (startsWith(github.ref_name, 'gh-readonly-queue/') || startsWith(github.ref_name, 'ci/prepare/'))
         run: |
           echo '::error::Merge groups only accept completed PR builds. Rebuild the PR against main.'
           exit 1

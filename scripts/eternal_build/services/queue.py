@@ -10,7 +10,7 @@ import time
 
 from eternal_build.adapters import github, repository
 from eternal_build.planner.inputs import check_overlap
-from eternal_build.services import integration, production, publication
+from eternal_build.services import integration, production, publication, queue_rebuild
 from eternal_build.services.integration import git
 
 
@@ -38,6 +38,11 @@ def outcome(attempt):
             run = github.api(f'actions/runs/{run_id}')
     if (run['head_branch'] != attempt['ref'] or run['path'] != '.github/workflows/ci.yml' or run['head_sha'] != source
             or run['event'] != 'workflow_dispatch' or run['id'] < attempt['run'] or not run['conclusion']):
+        return None
+    if (status['state'] == 'failure' and status.get('description') == github.REBUILD_REQUIRED
+            and run['conclusion'] == 'success' and run_id == attempt['run']
+            and attempt['ref'].startswith('ci/prepare/')):
+        attempt['stale'] = True
         return None
     if status['state'] != 'success' or run['conclusion'] != 'success':
         attempt['blocked'] = f"preparation failed in CI run {run['id']}"
@@ -102,7 +107,7 @@ def prepare(state, pull, parent=None):
         if attempt.get('run'):
             if attempt.get('verified') or outcome(attempt):
                 previous = dict(ref=attempt['ref'], source=attempt['source'], tree=attempt['tree'])
-            elif not attempt.get('blocked') and time.time() - attempt['sent'] < 3600:
+            elif not attempt.get('blocked') and not attempt.get('stale') and time.time() - attempt['sent'] < 3600:
                 return
         attempt = {}
     if attempt.get('verified') and attempt['verified']['candidate']:
@@ -130,6 +135,9 @@ def prepare(state, pull, parent=None):
                      'commit-tree', tree, '-p', base, '-p', head, '-m', f'Prepare #{number} on {generation}')
         if previous and previous['tree'] != tree:
             previous = None
+        rebuild = state.get('rebuilds', {}).get(number, {})
+        if not previous and rebuild.get('complete') and rebuild['head'] == head:
+            previous = {key: rebuild[key] for key in ('ref', 'source', 'tree')}
         ref = f'ci/prepare/{number}/{base}/{source}/{head}'
         target = 'refs/heads/' + ref
         remote = git('ls-remote', 'origin', target).split()
@@ -143,6 +151,8 @@ def prepare(state, pull, parent=None):
     ref = attempt['ref']
     attempt['future'] = future
     attempt.pop('blocked', None)
+    if attempt.get('stale'):
+        return
     if not attempt.get('verified') and attempt.get('run') and (result := evidence(attempt, state)):
         jobs = github.api(f"actions/runs/{attempt['run']}/jobs")['jobs']
         if not any(job['name'] == 'Lint / Lint' and job['conclusion'] == 'success'
@@ -155,7 +165,7 @@ def prepare(state, pull, parent=None):
             state['ready'][number] = dict(head=head, base=base, tree=attempt['tree'], lint=attempt['run'],
                                           parent=state['generation'], **attempt['verified'])
         return
-    if time.time() - attempt['sent'] < 3600:
+    if attempt.get('stale') or time.time() - attempt['sent'] < 3600:
         return
     # A start job may have finished while a build or acceptance wave is
     # still running. Check the whole preparation, including orphaned runs.
@@ -235,7 +245,7 @@ def reconcile():
                 raise ValueError('coordinator did not persist the pinned main tree')
             print('Verified main coordinator at', main)
             return
-    previous = record['state']['attempts']
+    previous = all_references(record['state'])
     if size:
         state = production.advance(record['state'], main, os.environ['ROLLING_URL'], merged)
         if state is None:
@@ -270,6 +280,9 @@ def reconcile():
         state['attempts'].pop(number)
         state['ready'].pop(number, None)
     if size:
+        queue_rebuild.maintain(state, pulls, outcome)
+        if state != record['state']:
+            record = integration.save(record, state)
         pulls = production.window(pulls, size)
     parent = None
     expected = 0
@@ -282,12 +295,25 @@ def reconcile():
         if pull['draft'] or (pull['head']['repo'] or {}).get('full_name') != os.environ['GITHUB_REPOSITORY']:
             continue
         number = str(pull['number'])
+        recovery = state.get('rebuilds', {}).get(number)
+        if recovery and (position is None or not (recovery.get('complete') or recovery.get('blocked'))):
+            continue
         before = state['attempts'].get(number, {}).get('run')
         try:
             if parent:
                 prepare(state, pull, parent)
             else:
                 prepare(state, pull)
+            attempt = state['attempts'].get(number, {})
+            if size and attempt.get('stale') and queue_rebuild.begin(state, pull, attempt):
+                # Persist the exact queue entry before asking GitHub to remove it.
+                record = integration.save(record, state)
+                queue_rebuild.resume(number, state['rebuilds'][number], outcome)
+                record = integration.save(record, state)
+                # Give the next entry its own pass without waiting for PR CI.
+                github.api('actions/workflows/queue.yml/dispatches', {
+                    'ref': 'main', 'inputs': {'completed_run': str(attempt['run'])}})
+                break  # Remaining positions were computed before the removal.
             if position is not None:
                 expected += 1
                 parent = successor(state['attempts'].get(number))
@@ -299,9 +325,13 @@ def reconcile():
     if state != record['state']:
         integration.save(record, state)
     # A replacement planner must still be able to fetch its provisional SHA.
-    for ref, source in (references(previous) - references(state['attempts'])):
+    for ref, source in (previous - all_references(state)):
         target = 'refs/heads/' + ref
         git('push', f'--force-with-lease={target}:{source}', 'origin', ':' + target)
+
+
+def all_references(state):
+    return references(state['attempts']) | references(state.get('rebuilds', {}))
 
 
 def references(attempts):

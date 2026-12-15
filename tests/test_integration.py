@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
     from eternal_build.adapters import github
-    from eternal_build.services import integration, production, publisher, queue
+    from eternal_build.services import integration, production, publisher, queue, queue_rebuild
     from eternal_build.services.integration import git
 
 
@@ -133,6 +133,94 @@ class Integration(unittest.TestCase):
         with patch.object(github, 'api', side_effect=responses), patch.object(queue.time, 'sleep') as sleep:
             self.assertEqual(queue.evidence(attempt, self.state), {'candidate': None})
             sleep.assert_called_once_with(5)
+
+    def test_stale_validation_dequeues_rebuilds_and_requeues_the_exact_head(self):
+        git('remote', 'add', 'origin', '.')
+        pull = dict(self.queue_head(1, 'packages/app/patch'), position=0, node_id='PR')
+        head = pull['head']['sha']
+        with patch.object(github, 'api', return_value={'statuses': [], 'workflow_runs': [], 'workflow_run_id': 7}):
+            queue.prepare(self.state, pull)
+        attempt = self.state['attempts']['1']
+        status = dict(context='RPM transaction', state='failure', target_url='runs/7',
+                      description=github.REBUILD_REQUIRED)
+        run = dict(id=7, head_branch=attempt['ref'], path='.github/workflows/ci.yml', head_sha=attempt['source'],
+                   event='workflow_dispatch', conclusion='success')
+        with patch.object(github, 'api', side_effect=[{'statuses': [status]}, run]):
+            queue.prepare(self.state, pull)
+        self.assertTrue(attempt['stale'])
+        self.assertNotIn('blocked', attempt)
+        pr = dict(state='OPEN', headRefOid=head, baseRefName='main', isDraft=False,
+                  mergeQueueEntry=dict(position=1, id='entry'), timelineItems=dict(nodes=[dict(id='add')]))
+        removed = dict(pr, mergeQueueEntry=None, timelineItems=dict(nodes=[
+            dict(id='add'), dict(reason='manual', actor=dict(login='github-actions'))]))
+        with patch.object(queue_rebuild, 'live', return_value=pr) as live, \
+                patch.object(queue_rebuild, 'graphql') as mutation, patch.object(github, 'api') as api:
+            api.return_value = dict(object=dict(sha=self.base))
+            self.assertFalse(queue_rebuild.begin(self.state, dict(pull, position=None), attempt))
+            self.assertFalse(queue_rebuild.begin(self.state, pull, dict(attempt, future=True)))
+            self.assertFalse(queue_rebuild.begin(self.state, pull, dict(attempt, generation='other')))
+            mutation.assert_not_called()
+            self.assertTrue(queue_rebuild.begin(self.state, pull, attempt))
+            mutation.assert_not_called()
+            self.assertNotIn('1', self.state['attempts'])
+            rebuild = self.state['rebuilds']['1']
+            self.assertEqual(git('rev-parse', rebuild['source'] + '^{tree}'), attempt['tree'])
+            self.assertEqual(git('rev-parse', rebuild['source'] + '^2'), head)
+            live.return_value = dict(pr, mergeQueueEntry=dict(position=1, id='replacement'))
+            cancelled = rebuild.copy()
+            queue_rebuild.resume('1', cancelled, queue.outcome)
+            self.assertIn('blocked', cancelled)
+            mutation.assert_not_called()
+            live.side_effect = [pr, removed, removed]
+            api.return_value = dict(workflow_run_id=10, object=dict(sha=self.base))
+            queue_rebuild.resume('1', rebuild, queue.outcome)
+            self.assertIn('dequeuePullRequest', mutation.call_args.args[0])
+            self.assertTrue(api.call_args.args[1]['ref'].startswith('ci/rebuild/1/'))
+            api.return_value = dict(statuses=[])
+            queue_rebuild.resume('1', rebuild, queue.outcome)
+            self.assertEqual(mutation.call_count, 1)
+            root = dict(run, id=10, head_branch=rebuild['ref'], head_sha=rebuild['source'])
+            accepted = dict(status, state='success', description='RPM closure and acceptance passed',
+                            target_url='runs/12')
+            api.side_effect = [dict(statuses=[accepted]), dict(root, id=12), root]
+            queue_rebuild.resume('1', rebuild, queue.outcome)
+            queue_rebuild.resume('1', rebuild, queue.outcome)
+            self.assertEqual(mutation.call_count, 2)
+            self.assertIn('jump:false', mutation.call_args.args[0])
+            self.assertEqual(mutation.call_args.kwargs, dict(id='PR', head=head))
+            self.assertFalse(self.state['ready'])
+            api.side_effect = None
+            api.return_value = dict(statuses=[], workflow_runs=[], workflow_run_id=13)
+            queue.prepare(self.state, pull)
+            self.assertEqual(self.state['attempts']['1']['previous']['source'], rebuild['source'])
+            self.assertFalse(queue_rebuild.begin(self.state, pull, attempt))
+            self.assertIn('limit', attempt['blocked'])
+
+    def test_rebuild_cannot_restore_withdrawn_or_changed_intent(self):
+        rebuild = dict(head='head', addition='event')
+        removal = dict(reason='manual', actor=dict(login='github-actions'))
+        pr = dict(state='OPEN', headRefOid='head', baseRefName='main', isDraft=False, mergeQueueEntry=None,
+                  timelineItems=dict(nodes=[dict(id='event'), removal]))
+        self.assertTrue(queue_rebuild.owns_removal(pr, rebuild))
+        for change in [dict(headRefOid='new'), dict(state='CLOSED'), dict(isDraft=True), dict(baseRefName='dev'),
+                       dict(mergeQueueEntry=dict(position=2)), dict(timelineItems=dict(nodes=[])),
+                       dict(timelineItems=dict(nodes=[dict(id='other'), removal])),
+                       dict(timelineItems=dict(nodes=[dict(id='event'), dict(removal, actor=dict(login='user'))]))]:
+            self.assertFalse(queue_rebuild.owns_removal(dict(pr, **change), rebuild))
+
+    def test_failure_cannot_start_rebuild_or_reenqueue(self):
+        for ref in ('ci/rebuild/1/base/head', 'ci/prepare/1/base/head'):
+            attempt = dict(source='sha', ref=ref, run=7, started=queue.time.time())
+            status = dict(context='RPM transaction', state='failure', target_url='runs/7',
+                          description=github.REBUILD_REQUIRED)
+            run = dict(id=7, head_branch=ref, path='.github/workflows/ci.yml', head_sha='sha',
+                       event='workflow_dispatch', conclusion='failure')
+            with patch.object(github, 'api', side_effect=[dict(statuses=[status]), run]), \
+                    patch.object(queue_rebuild, 'graphql') as mutation:
+                queue_rebuild.resume('1', attempt, queue.outcome)
+                self.assertIn('blocked', attempt)
+                self.assertNotIn('stale', attempt)
+                mutation.assert_not_called()
 
     def test_failed_preparation_blocks_only_the_current_attempt(self):
         attempt = dict(source='source', ref='branch', run=42, generation='initial', head='head',
