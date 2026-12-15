@@ -64,13 +64,11 @@ outputs:
       provides:
         - libmpc = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh]
-        script: |
-          for lib in /usr/lib64/libmpc.so.* /usr/lib/libmpc.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-linkage
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libmpc.so.*"]
 
   - name: mpc-devel
     summary: MPC development files
@@ -87,6 +85,70 @@ outputs:
         - mpfr-devel
       provides:
         - libmpc-devel = ${package.version}-${package.release}
+    tests:
+      - name: multiply-and-divide
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <mpc.h>
+          int main(void) {
+              mpc_t a, b;
+              mpc_init2(a, 128);
+              mpc_init2(b, 128);
+              mpc_set_si_si(a, 3, 4, MPC_RNDNN);
+              mpc_mul(b, a, a, MPC_RNDNN);
+              assert(mpfr_cmp_si(mpc_realref(b), -7) == 0 &&
+                    mpfr_cmp_si(mpc_imagref(b), 24) == 0);
+              mpc_div(b, b, a, MPC_RNDNN);
+              assert(mpc_cmp(a, b) == 0);
+              mpc_clear(a);
+              mpc_clear(b);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lmpc -lmpfr -lgmp -o probe
+          ./probe
+      - name: conjugate-product
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <mpc.h>
+          int main(void) {
+              mpc_t a, b;
+              mpc_init2(a, 128);
+              mpc_init2(b, 128);
+              mpc_set_si_si(a, 3, 4, MPC_RNDNN);
+              mpc_conj(b, a, MPC_RNDNN);
+              mpc_mul(b, a, b, MPC_RNDNN);
+              assert(mpfr_cmp_ui(mpc_realref(b), 25) == 0 && mpfr_zero_p(mpc_imagref(b)));
+              mpc_clear(a);
+              mpc_clear(b);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lmpc -lmpfr -lgmp -o probe
+          ./probe
+      - name: invalid-complex
+        packages: [bash-binsh, coreutils, gcc, glibc-devel]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stddef.h>
+          #include <mpc.h>
+          int main(void) {
+              mpc_t b;
+              mpc_init2(b, 128);
+              assert(mpc_set_str(b, "not a number", 10, MPC_RNDNN) == -1);
+              mpc_clear(b);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c -lmpc -lmpfr -lgmp -o probe
+          ./probe
 
   - name: mpc-doc
     summary: MPC documentation
