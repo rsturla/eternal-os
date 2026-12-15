@@ -92,7 +92,11 @@ outputs:
           avifenc --codec aom --speed 10 /tmp/in.y4m /tmp/out.avif
           avifdec --codec dav1d /tmp/out.avif /tmp/out.png
           test -s /tmp/out.png
-          avifgainmaputil help extractgainmap
+      - name: gain-map-help
+        packages: [bash-binsh]
+        script: |
+          help=$(avifgainmaputil help extractgainmap 2>&1) || exit 1
+          [[ $help == *extractgainmap* ]]
 
   - name: libavif-libs
     summary: libavif shared runtime library
@@ -115,6 +119,18 @@ outputs:
       run:
         - libavif-libs = ${package.version}-${package.release}
     tests:
+      - name: runtime-version
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <avif/avif.h>
+          #include <string.h>
+          int main(void) {
+              return strcmp(avifVersion(), "${package.version}") != 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libavif) -o probe
+          ./probe
       - name: functional-encode-decode
         packages: [gcc, glibc-devel, pkgconf]
         script: |
@@ -122,7 +138,6 @@ outputs:
           #include <avif/avif.h>
           #include <string.h>
           int main(void) {
-              if (strcmp(avifVersion(), "${package.version}")) return 1;
               avifImage *img = avifImageCreate(4, 4, 8, AVIF_PIXEL_FORMAT_YUV420);
               if (!img) return 2;
               avifRGBImage rgb;
