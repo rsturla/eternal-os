@@ -79,9 +79,43 @@ outputs:
     license:
     - /usr/share/licenses/python-${matrix.python.version}-packaging/**
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - from packaging.version import Version; from packaging.requirements import Requirement; assert Version("2.0")
-      > Version("1.9"); assert "1.5" in Requirement("demo>=1,<2").specifier
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("packaging") == "${package.version}"
+      PY
+  - name: version-order
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_version_order
+  - name: specifiers
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_specifiers
+  - name: requirements
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_requirements
+  - name: markers
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_markers
+  - name: canonical-name
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_canonical_name
+  - name: wheel-filename
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_wheel_filename
+  - name: system-tags
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_system_tags
+  - name: invalid-inputs
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_invalid_inputs
