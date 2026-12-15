@@ -198,6 +198,18 @@ class Integration(unittest.TestCase):
             after = queue.published_parent(self.state, 'rolling')
         self.assertEqual(len(after['unpublished']), 0)
 
+    def test_docs_can_skip_publication_without_leapfrogging_pending_rpms(self):
+        from types import SimpleNamespace
+        self.state['unpublished'] = [dict(commit='earlier'), dict(commit='later')]
+        args = SimpleNamespace(commit=self.base, include_queue=True, run=None)
+        with patch.dict(os.environ, INTEGRATION_URL='test'), patch.object(integration, 'read', return_value=dict(state=self.state)), \
+                patch.object(github, 'api', return_value=dict(commit=dict(tree=dict(sha=self.tree())))), patch.object(github, 'outputs') as outputs:
+            github.candidate(args)
+            outputs.assert_called_once_with({'skip': True})
+            args.commit = self.state['commit'] = 'later'
+            with self.assertRaisesRegex(ValueError, 'publish first'):
+                github.candidate(args)
+
     def test_two_confirmations_are_published_in_order(self):
         for n in ('one', 'two'):
             main = self.commit(f'packages/{n}/package.yaml')
@@ -211,7 +223,7 @@ class Integration(unittest.TestCase):
                     patch.object(integration, 'published', return_value={'manifest': integration.digest(raw)}):
                 after = queue.published_parent(self.state, 'rolling')
             if item == second:
-                self.assertIs(after, self.state)
+                self.assertEqual(after['unpublished'], [])
             else:
                 self.assertEqual(after['unpublished'], [second])
                 self.assertEqual(after['generation'], 'two')

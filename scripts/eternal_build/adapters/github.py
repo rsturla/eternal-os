@@ -323,7 +323,7 @@ def candidate(args):
         pending = state['unpublished']
         if pending and pending[0]['commit'] == args.commit:
             candidate = pending[0]
-        elif state['commit'] == args.commit and not pending:
+        elif state['commit'] == args.commit and all(item['commit'] != args.commit for item in pending):
             candidate = None
         elif pending:
             raise ValueError('an earlier confirmed generation must publish first')

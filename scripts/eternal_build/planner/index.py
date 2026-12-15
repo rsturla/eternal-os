@@ -48,8 +48,9 @@ class DependencyIndex:
         for name in state['catalog']:
             baseline = state.get('baseline_interfaces', {}).get(name, {}).get(arch, '')
             current = state.get('interfaces', {}).get(name, {}).get(arch, baseline)
-            for library in sonames(history.get(baseline, {}).values()):
-                self.libraries[library].add(name)
+            for key in {baseline, current}:
+                for library in sonames(history.get(key, {}).values()):
+                    self.libraries[library].add(name)
             self.needed[name] = {library for record in history.get(current, {}).values()
                                  for obj in record.get('objects', {}).values() for library in obj['needed']}
         self.policy: dict[str, set[str]] = defaultdict(set)
