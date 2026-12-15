@@ -32,6 +32,10 @@ def verify_results(arch, results):
             continue
         if result.get('clean_install') != 'passed':
             raise ValueError(f'incomplete clean install on {arch}/{name}')
+        if name == 'cascade':
+            size = result.get('restored_bytes')
+            if type(size) is not int or size <= 0:
+                raise ValueError(f'incomplete acceptance restore on {arch}')
         changed = {rpm for rpm in original if original[rpm] != inventory.get(rpm)}
         if inventory.keys() != original.keys() or changed != set(waves) | {'abi-a-devel'}:
             raise ValueError(f'unexpected RPM changes on {arch}/{name}')
