@@ -62,13 +62,11 @@ outputs:
       license:
         - /usr/share/licenses/libcap/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
-        script: |
-          for lib in /usr/lib64/libcap.so.* /usr/lib/libcap.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libcap.so.[0-9]*", "libpsx.so.[0-9]*"]
 
   - name: libcap-utils
     summary: Utilities for manipulating POSIX capabilities
@@ -85,12 +83,19 @@ outputs:
       run:
         - libcap = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: print-state
         packages: [bash-binsh, coreutils]
         script: |
-          capsh --print >/dev/null
-          getpcaps $$ >/dev/null
-          getcap /usr/bin/capsh >/dev/null
+          [[ $(capsh --print) == *"Current:"* ]]
+      - name: process-capabilities
+        packages: [bash-binsh, coreutils]
+        script: |
+          getpcaps $$ > caps 2>&1
+          test -s caps
+      - name: file-capabilities
+        packages: [bash-binsh, coreutils]
+        script: |
+          getcap /usr/bin/capsh
 
   - name: libcap-devel
     summary: Development files for libcap
@@ -103,6 +108,80 @@ outputs:
     dependencies:
       run:
         - libcap = ${package.version}-${package.release}
+    tests:
+      - name: effective-flags
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <sys/capability.h>
+          int main(void) {
+            cap_t c = cap_from_text("cap_chown,cap_net_bind_service=ep");
+            assert(c);
+            cap_flag_value_t value;
+            assert(cap_get_flag(c, CAP_CHOWN, CAP_EFFECTIVE, &value) == 0 && value == CAP_SET);
+            assert(cap_get_flag(c, CAP_SYS_ADMIN, CAP_EFFECTIVE, &value) == 0 && value == CAP_CLEAR);
+            cap_free(c);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c $(pkg-config --cflags --libs libcap) -o probe
+          ./probe
+      - name: independent-copy
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <sys/capability.h>
+          int main(void) {
+            cap_t c = cap_from_text("cap_chown,cap_net_bind_service=ep");
+            assert(c);
+            cap_t copy = cap_dup(c);
+            assert(copy && cap_compare(c, copy) == 0);
+            assert(cap_clear_flag(copy, CAP_EFFECTIVE) == 0);
+            assert(cap_compare(c, copy) != 0);
+            cap_free(copy);
+            cap_free(c);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c $(pkg-config --cflags --libs libcap) -o probe
+          ./probe
+      - name: format-capabilities
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <sys/capability.h>
+          int main(void) {
+            cap_t c = cap_from_text("cap_chown,cap_net_bind_service=ep");
+            assert(c);
+            char *text = cap_to_text(c, NULL);
+            assert(text && strstr(text, "cap_chown"));
+            cap_free(text);
+            cap_free(c);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c $(pkg-config --cflags --libs libcap) -o probe
+          ./probe
+      - name: invalid-name
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <sys/capability.h>
+          int main(void) {
+            assert(cap_from_text("no_such_capability=ep") == NULL);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c $(pkg-config --cflags --libs libcap) -o probe
+          ./probe
 
   - name: libcap-static
     summary: Static libraries for libcap
@@ -115,6 +194,28 @@ outputs:
     dependencies:
       run:
         - libcap-devel = ${package.version}-${package.release}
+    tests:
+      - name: static-flags
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf, binutils, grep]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <string.h>
+          #include <sys/capability.h>
+          int main(void) {
+            cap_t c = cap_from_text("cap_chown,cap_net_bind_service=ep");
+            assert(c);
+            cap_flag_value_t value;
+            assert(cap_get_flag(c, CAP_CHOWN, CAP_EFFECTIVE, &value) == 0 && value == CAP_SET);
+            assert(cap_get_flag(c, CAP_SYS_ADMIN, CAP_EFFECTIVE, &value) == 0 && value == CAP_CLEAR);
+            cap_free(c);
+            return 0;
+          }
+          EOF
+          gcc -Wall -Wextra -Werror probe.c "$(pkg-config --variable=libdir libcap)/libcap.a" -o probe
+          ./probe
+          readelf -d probe > dynamic
+          if grep -F "[libcap.so." dynamic; then exit 1; fi
 
   - name: libcap-doc
     summary: Documentation for libcap
