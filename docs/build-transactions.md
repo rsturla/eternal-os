@@ -114,7 +114,7 @@ by the Git diff. With no common ancestor it selects all recipes. To see why
 a consumer was selected after a wave, run
 `./scripts/eternal-build explain NAME --state .work/transaction/state.json`.
 
-## Prepared merge groups (staging)
+## Prepared merge groups
 
 GitHub owns merge intent, reviews and the one-PR rebase queue. The Python
 planner owns package selection, input locks and repairs. The Worker stores
@@ -140,8 +140,8 @@ sequenceDiagram
 
 The controller reads Git objects from the proposed tree without running its
 code. Automatic preparation is restricted to packages and Markdown documentation.
-Keep the controller disabled for infrastructure changes until CI can dispatch
-from a trusted ref independently of the proposed tree. Only CI runs on `ci/prepare/<PR>/<base>/<head>`. The combined Git tree
+Infrastructure changes use the original merge group checks. The controller
+never dispatches a workflow from a proposed infrastructure change. Only CI runs on `ci/prepare/<PR>/<base>/<head>`. The combined Git tree
 covers the recipes, build policy, tests and tooling. An obsolete preparation
 cannot authorize a different head or base. The required lint job can reuse
 a successful preparation lint run for the same tree and base. Otherwise it
@@ -152,27 +152,41 @@ preparation can wait up to ten minutes in the existing entry. GitHub can
 cancel that entry at any point. After removal or timeout there is no bot
 re-enqueue. A new merge request requires new intent.
 
-The next preparation can use the sealed two-architecture repository from
-`acceptance-inputs` while publication is behind. Its archive, transaction
-and index digests must match the accepted evidence. By default, two RPM
-generations may be outstanding. Documentation merges advance the confirmed
-commit without consuming this budget. Each matching signed publication
-removes the oldest pending generation. New preparations use the newest
-pending snapshot. An expired parent snapshot or unknown main tree stops
-progress. While integration is enabled, require the queue for all main
-changes, including administrator changes. After an out-of-band push, disable
-integration, verify the new main tree against the published baseline and
-reseed from a verified matching generation before re-enabling it.
-Reconciliation walks first parents after a missed push and checks the
-merged PR and queue marker before advancing.
+### Production activation and recovery
 
-**Deployment status.** Staging checks a pinned baseline and stale writes.
-The main workflow is disabled while `INTEGRATION_URL` is unset. Enabling it
-requires a separate main-bound coordinator, an authenticated `INTEGRATION_PIN`
-in the format of `services/coordinator/staging.json`, and a publisher able
-to drain outstanding generations. Keep the four checks below required.
-Measure submission to enqueue separately from enqueue to merge, reporting
-the sample size and p95 for already prepared groups.
+The controller selects up to three open PRs per pass. GitHub queue order
+takes priority. Each new main commit invalidates previous preparations.
+The next admission waits for a successful **Release** push run on that commit.
+The controller verifies the digest of the run's `rolling-pin` artifact. It
+compares the publisher's local manifest and both index hashes with rolling.
+The queue marker and candidate source must also match. A test-only or
+documentation merge can leave the previous RPM generation in place.
+Production does not use the private staging backlog or change RPM signing.
+
+1. Keep the merge queue and all four required checks active for main.
+   Start activation between merge groups. Leave `INTEGRATION_URL` unset.
+2. Point `build-infrastructure` at the reviewed main commit. Dispatch
+   **Build coordinator** on that branch. The deployment uses the existing
+   Cloudflare credential in the branch-restricted `coordinator-staging`
+   environment. The production Worker has separate storage and only
+   accepts updates from the main queue workflow.
+3. Verify the published manifest and both indexes against the last release.
+   Set the repository variable `INTEGRATION_PIN` to a JSON object with
+   `main` (the current main SHA) and `rolling` (the result of
+   `integration.published(rolling_url)`). The published commit can precede
+   main only if the queue baseline check finds no package build changes.
+4. Run **Prepare queue** on main with `bootstrap=true`. Verify that the
+   returned commit, tree and published pin match. If main moves, repeat
+   the pin and bootstrap steps before activation.
+5. Set `INTEGRATION_URL` to
+   `https://eternal-build-production.robertsturla.workers.dev/integration`.
+   Run **Prepare queue** without bootstrap. Confirm a prepared ref, its CI
+   result and the corresponding entry in `state.ready`.
+
+If publication fails, rerun the failed **Release** push run. A manual
+dispatch cannot certify a push. To roll back, let any admitted merge
+finish publication first. Remove `INTEGRATION_URL` and verify the next
+group uses normal planning. Recheck the pin before reactivation.
 
 ## Publishing a generation (private staging)
 
@@ -206,7 +220,7 @@ into separate offline roots. Staging keeps full copies of each generation.
 It never clears the public release backlog or changes the public repository
 URL. The existing release workflow remains responsible for public rolling.
 
-## Merge freshness (current default)
+## Merge freshness
 
 An unrelated change on main can leave a PR's RPMs valid. The merge queue
 checks the exact combined tree before GitHub merges it. **Package builds

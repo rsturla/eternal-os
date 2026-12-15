@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
     from eternal_build.adapters import github
-    from eternal_build.services import integration, publisher, queue
+    from eternal_build.services import integration, production, publisher, queue
     from eternal_build.services.integration import git
 
 
@@ -39,6 +39,78 @@ class Integration(unittest.TestCase):
     def ready(self, number, head, candidate=None):
         self.state['ready'][str(number)] = dict(head=head, base=self.state['commit'], tree=self.tree(),
                                                 parent=self.state['generation'], candidate=candidate)
+
+    def test_production_pin_accepts_only_covered_main_and_exact_indexes(self):
+        docs = self.commit('docs/queue.md')
+        pin = dict(main=docs, rolling=self.pin)
+        with patch.object(integration, 'published', return_value=self.pin):
+            self.assertEqual(production.initial(pin, 'url', docs)['commit'], docs)
+            with self.assertRaisesRegex(ValueError, 'moved'):
+                production.initial(pin, 'url', self.base)
+            with self.assertRaisesRegex(ValueError, 'pinned'):
+                production.initial(dict(pin, rolling=dict(self.pin, indexes={'aarch64': 'bad'})), 'url', docs)
+            changed = self.commit('packages/app/package.yaml')
+            with self.assertRaisesRegex(ValueError, 'cover'):
+                production.initial(dict(pin, main=changed), 'url', changed)
+
+    def test_production_waits_for_verified_release_and_both_indexes(self):
+        main = self.commit('packages/app/package.yaml')
+        self.ready(1, 'head', dict(source='accepted', digest='candidate'))
+        rolling = dict(commit=main, tree=self.tree(), manifest='next', indexes={'aarch64': 'a', 'x86_64': 'b'})
+        receipt = dict(commit=main, tree=self.tree(), source='accepted', rolling=rolling)
+        with patch.object(production, 'receipt', return_value=None) as read, \
+                patch.object(integration, 'published', return_value=rolling):
+            def advance():
+                return production.advance(self.state, main, 'url', lambda *_: True)
+
+            self.assertIsNone(advance())
+            read.return_value = {}
+            with self.assertRaisesRegex(ValueError, 'selection'):
+                advance()
+            for bad in [dict(receipt, source='another'), dict(receipt, rolling=dict(rolling, indexes={}))]:
+                read.return_value = bad
+                with self.assertRaisesRegex(ValueError, 'differs'):
+                    advance()
+            read.return_value = receipt
+            after = advance()
+            self.assertEqual(after['published'], rolling)
+            self.assertEqual(after['generation'], 'next')
+            self.assertEqual(after['ready'], {})
+            self.assertEqual(after['unpublished'], [])
+
+    def test_production_disallows_dispatch_receipts_and_wrong_branches(self):
+        run = dict(path='.github/workflows/release.yml', head_sha=self.base, head_branch='main',
+                   event='push', conclusion='success', repository=dict(full_name='repo'), id=42)
+        runs = [dict(run, event='workflow_dispatch'), dict(run, head_branch='other'),
+                dict(run, head_sha='other'), dict(run, conclusion='failure')]
+        with patch.dict(os.environ, GITHUB_REPOSITORY='repo'), \
+                patch.object(github, 'api', return_value={'workflow_runs': runs}), \
+                patch.object(github, 'download') as download:
+            self.assertIsNone(production.receipt(self.base))
+            download.assert_not_called()
+            runs.append(run)
+            download.side_effect = lambda run, name, dest: (dest / 'pin.json').write_text('{}')
+            self.assertEqual(production.receipt(self.base), {})
+
+    def test_production_infrastructure_requires_queue_marker_for_previous_main(self):
+        main = self.commit('.github/workflows/ci.yml')
+        with patch.object(production, 'receipt', return_value={}), \
+                patch.object(github, 'queued_source', return_value=None) as marker:
+            with self.assertRaisesRegex(ValueError, 'marker'):
+                production.advance(self.state, main, 'url', None)
+            marker.assert_called_once_with(self.tree(), self.base)
+            marker.return_value = 'queue'
+            after = production.advance(self.state, main, 'url', None)
+            self.assertEqual(after['commit'], main)
+            self.assertEqual(after['published'], self.pin)
+
+    def test_production_prioritizes_queue_over_newer_pull_requests(self):
+        pulls = [dict(number=i, draft=False, head=dict(repo=dict(full_name='owner/repo'))) for i in range(5)]
+        nodes = [dict(pullRequest=dict(number=i)) for i in [4, 2]]
+        result = dict(data=dict(repository=dict(mergeQueue=dict(entries=dict(nodes=nodes)))))
+        with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'), \
+                patch.object(production.subprocess, 'check_output', return_value=json.dumps(result)):
+            self.assertEqual([p['number'] for p in production.window(pulls, 3)], [4, 2, 0])
 
     def test_crash_after_rebase_and_lost_push(self):
         self.commit('packages/app/package.yaml')

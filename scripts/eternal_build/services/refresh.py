@@ -16,6 +16,15 @@ from eternal_build.planner.inputs import CHECKPOINT_INPUTS, entries, git, owner,
 from eternal_build.planner.readiness import resolve_targets
 
 
+def covers(root: Path, commit: str, base: str) -> bool:
+    git(root, 'merge-base', '--is-ancestor', commit, base)
+    paths = entries(git(root, 'diff', '--no-renames', '--name-only', '-z',
+                        commit, base, '--', 'packages', '.rpmx-revision'))
+    return not any(path == '.rpmx-revision' or (name := owner(path)) and
+                   (path != f'packages/{name}/package.yaml' or not tests_only(root, commit, base, name))
+                   for path in paths)
+
+
 def queue_baseline(root: Path, url: str, base: str) -> Published:
     """Wait for the previous package merge, ignoring commits that publish no RPMs."""
     for attempt in range(31):
@@ -24,12 +33,7 @@ def queue_baseline(root: Path, url: str, base: str) -> Published:
         commit = manifest.get('commit')
         if not commit:
             raise ValueError('queue requires a published rolling generation')
-        git(root, 'merge-base', '--is-ancestor', commit, base)
-        paths = entries(git(root, 'diff', '--no-renames', '--name-only', '-z',
-                            commit, base, '--', 'packages', '.rpmx-revision'))
-        if not any(path == '.rpmx-revision' or (name := owner(path)) and
-                   (path != f'packages/{name}/package.yaml' or not tests_only(root, commit, base, name))
-                   for path in paths):
+        if covers(root, commit, base):
             return manifest
         if attempt < 30:
             print(f'Waiting for rolling publication of {base} (currently {commit})', file=sys.stderr, flush=True)

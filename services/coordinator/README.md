@@ -1,4 +1,10 @@
-# Staging build coordinator
+# Build coordinator
+
+The [production queue](../../docs/build-transactions.md#production-activation-and-recovery)
+uses the production Worker only for the integration record. It has no GitHub
+App secrets. Its branch is `main` and it does not serve `/next`.
+
+## Staging
 
 Run `gh workflow run ci.yml --ref build-infrastructure` to start a transaction.
 Only manual CI runs on this branch use the Worker. PR and merge queue builds
@@ -26,4 +32,4 @@ Only the configured branch's controller can update it. Each update uses
 a GitHub Actions OIDC audience bound to the request digest and an expected
 record version. Deployment checks the [staging pin](staging.json) and
 replays a stale write to verify rejection. See the
-[queue handoff](../../docs/build-transactions.md#prepared-merge-groups-staging).
+[queue handoff](../../docs/build-transactions.md#prepared-merge-groups).

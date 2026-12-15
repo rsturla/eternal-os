@@ -134,7 +134,7 @@ def preflight(args):
     selected = json.loads(subprocess.check_output(
         [root / 'scripts/affected.sh', '--json', '--base', args.base]))
     try:
-        if selected and (preparing() or not all(tests_only(root, args.base, 'HEAD', p) for p in selected)):
+        if selected and not all(tests_only(root, args.base, 'HEAD', p) for p in selected):
             return
         if provenance.load():
             return  # A mandatory repair can select work even on a docs change.
@@ -145,9 +145,12 @@ def preflight(args):
 
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     if preparing():
-        outputs({'empty': True})
-        return
-    if args.queue:
+        from eternal_build.services import integration
+        state = integration.read()['state']
+        if not state or state['commit'] != args.base or state['unpublished']:
+            return
+        manifest, _, _ = integration.baseline(args.published, args.base, Path('.work/integrated'))
+    elif args.queue:
         subprocess.run(['git', 'merge-base', '--is-ancestor', args.base, head], check=True)
         manifest = refresh.queue_baseline(root, args.published, args.base)
     else:
@@ -339,7 +342,7 @@ def restore(args):
     outputs({'restored': False})
 
 
-def queued_source(tree: str) -> str | None:
+def queued_source(tree: str, base: str | None = None) -> str | None:
     """Find the queue SHA even after GitHub rebases and deletes its temporary ref."""
     name = f'queued-tree-{tree}'
     markers = api(f'actions/artifacts?name={name}&per_page=100')['artifacts']
@@ -347,6 +350,8 @@ def queued_source(tree: str) -> str | None:
         if marker['expired'] or marker['name'] != name:
             continue
         run = api(f"actions/runs/{marker['workflow_run']['id']}")
+        if base and not re.fullmatch(r'gh-readonly-queue/main/pr-[1-9][0-9]*-' + re.escape(base), run['head_branch']):
+            continue
         if (run['event'] == 'merge_group' and run['path'] == '.github/workflows/ci.yml'
                 and run['repository']['full_name'] == os.environ['GITHUB_REPOSITORY']
                 and api(f"commits/{run['head_sha']}")['commit']['tree']['sha'] == tree):
@@ -358,8 +363,13 @@ def candidate(args):
     """Locate successful CI evidence for exactly the target tree, including rebases."""
     target = api(f'commits/{args.commit}')['commit']['tree']['sha']
     if not args.run and getattr(args, 'include_queue', False) and os.getenv('INTEGRATION_URL'):
-        from eternal_build.services import integration
+        from eternal_build.services import integration, production
         state = integration.read()['state']
+        if (state and not state['unpublished'] and state['commit'] != args.commit
+                and not production.eligible(state['commit'], target)):
+            if not queued_source(target, state['commit']):
+                raise ValueError('missing queue marker for infrastructure change')
+            return ordinary_candidate(args, target)
         pending = state['unpublished']
         if pending and pending[0]['commit'] == args.commit:
             candidate = pending[0]
@@ -380,6 +390,10 @@ def candidate(args):
         else:
             outputs({'skip': True})
         return
+    return ordinary_candidate(args, target)
+
+
+def ordinary_candidate(args, target):
     if args.run:
         runs = [api(f'actions/runs/{args.run}')]
         sources = None
@@ -439,10 +453,13 @@ def freshness(args):
     # Titles can change without a push. Recheck the live title on the group tree.
     check_title(pull['title'], args.base)
     if os.getenv('INTEGRATION_URL'):
-        from eternal_build.services import integration
+        from eternal_build.services import integration, production
         tree = integration.git('rev-parse', args.commit + '^{tree}')
-        match = integration.wait_for_admission(args.pr_number, head, args.base, tree)
-        outputs({'prepared': 'accepted' if match['candidate'] else 'empty'})
+        if production.eligible(args.base, tree):
+            match = integration.wait_for_admission(args.pr_number, head, args.base, tree)
+            outputs({'prepared': 'accepted' if match['candidate'] else 'empty'})
+        elif integration.read()['state']['commit'] != args.base:
+            raise ValueError('wait for the previous release before infrastructure changes')
     outputs({'head': head, 'ref': pull['head']['ref'], 'number': args.pr_number})
 
 
@@ -609,11 +626,13 @@ def status(sha, result, description, url=None):
                     or api(f'git/ref/heads/{ref}')['object']['sha'] != sha
                     or api('git/ref/heads/main')['object']['sha'] != group[2]):
                 raise ValueError('merge group is no longer current')
-            admission = integration.admit(integration.read()['state'], group[1], pull['head']['sha'],
-                                          group[2], integration.git('rev-parse', sha + '^{tree}'))
-            if admission['candidate']:
-                integration.check_artifact(admission['candidate'])
-                description = 'RPM closure and acceptance passed'
+            from eternal_build.services import production
+            tree = integration.git('rev-parse', sha + '^{tree}')
+            if production.eligible(group[2], tree):
+                admission = integration.admit(integration.read()['state'], group[1], pull['head']['sha'], group[2], tree)
+                if admission['candidate']:
+                    integration.check_artifact(admission['candidate'])
+                    description = 'RPM closure and acceptance passed'
     api(f'statuses/{sha}', {'state': result, 'context': 'RPM transaction',
                           'description': description,
                           'target_url': url or f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'})

@@ -11,7 +11,46 @@
     "REPOSITORY_ID": "1449535699"
   },
   "durable_objects": {
-    "bindings": [{ "name": "DELIVERIES", "class_name": "Deliveries" }]
+    "bindings": [
+      {
+        "name": "DELIVERIES",
+        "class_name": "Deliveries"
+      }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Deliveries"] }]
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Deliveries"
+      ]
+    }
+  ],
+  "env": {
+    "production": {
+      "name": "eternal-build-production",
+      "vars": {
+        "INTEGRATION_BRANCH": "main",
+        "REPOSITORY": "rsturla/eternal-os",
+        "OWNER_ID": "112133344",
+        "REPOSITORY_ID": "1449535699"
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "DELIVERIES",
+            "class_name": "Deliveries"
+          }
+        ]
+      },
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": [
+            "Deliveries"
+          ]
+        }
+      ]
+    }
+  }
 }
