@@ -62,13 +62,53 @@ outputs:
       run:
         - zstd-libs = ${package.version}-${package.release}
     tests:
-      - name: installed
+      - name: file-roundtrip
         packages: [bash-binsh, coreutils]
         script: |
           printf '%s\n' hello > /tmp/file
           zstd /tmp/file -o /tmp/file.zst
           zstd -d /tmp/file.zst -o /tmp/file.out
           test "$(cat /tmp/file.out)" = hello
+      - name: known-stream
+        packages: [bash-binsh, coreutils, diffutils]
+        files: tests
+        script: |
+          zstd -qd -c "$TEST_FILES/vectors/known.zst" > known.output
+          cmp "$TEST_FILES/vectors/payload.bin" known.output
+      - name: binary-roundtrip
+        packages: [bash-binsh, coreutils, diffutils]
+        script: |
+          for i in {1..200}; do printf 'repeated payload %04d\000binary\377\n' "$i"; done > original
+          zstd -q -c original > compressed
+          zstd -q -t compressed
+          zstd -qd -c compressed > restored
+          cmp original restored
+      - name: empty-stream
+        packages: [bash-binsh, coreutils]
+        script: |
+          : > empty
+          zstd -q -c empty > empty.compressed
+          zstd -qd -c empty.compressed > empty.restored
+          [[ ! -s empty.restored ]]
+      - name: invalid-stream
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'not a compressed stream' > corrupt
+          status=0
+          zstd -d -c corrupt > invalid.out 2> invalid.log || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
+          test -s invalid.log
+      - name: truncated-stream
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          head -c 12 "$TEST_FILES/vectors/known.zst" > truncated
+          status=0
+          zstd -d -c truncated > partial.out 2> truncated.log || status=$?
+          test "$status" -gt 0
+          test "$status" -lt 126
+          test -s truncated.log
 
   - name: zstd-libs
     summary: Zstandard runtime library
@@ -81,13 +121,16 @@ outputs:
         - /usr/share/licenses/zstd-libs/COPYING
         - /usr/share/licenses/zstd-libs/LICENSE
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libzstd.so.[0-9]*"]
+      - name: runtime-roundtrip
+        packages: [python3.14]
+        files: tests
         script: |
-          for lib in /usr/lib64/libzstd.so.* /usr/lib/libzstd.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3.14 -I "$TEST_FILES/runtime.py"
 
   - name: zstd-devel
     summary: Zstandard development files
@@ -106,6 +149,13 @@ outputs:
         - zstd-libs = ${package.version}-${package.release}
       provides:
         - libzstd-devel = ${package.version}-${package.release}
+    tests:
+      - name: devel-api
+        packages: [gcc, glibc-devel]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/compression-api.c" -lzstd -o probe
+          ./probe
 
   - name: zstd-static
     summary: Zstandard static library
@@ -123,13 +173,12 @@ outputs:
       provides:
         - libzstd-static = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils]
+      - name: static-api
+        packages: [gcc, glibc-devel]
+        files: tests
         script: |
-          for lib in /usr/lib64/libzstd.a /usr/lib/libzstd.a; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          gcc -Wall -Wextra -Werror "$TEST_FILES/compression-api.c" /usr/lib*/libzstd.a -o probe
+          ./probe
 
   - name: zstd-doc
     summary: Zstandard documentation
