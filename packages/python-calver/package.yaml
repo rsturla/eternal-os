@@ -9,12 +9,14 @@ package:
   license: Apache-2.0
   upstream: https://github.com/di/calver
 sources:
-- name: calver-2025.10.20.tar.gz
-  kind: archive
-  digest: sha512:7fd26bc607328ee62b4bc8f19eb356c2b5f3d604c4ed7ea7a345b48e452e4cb3c64db9100ed8087c00e03b0cb0bee7aa69b93cca0f1ed9fa1dc1150a63799743
+# Upstream tag 2025.10.20
+- name: calver-2025.10.20
+  kind: git
+  digest: sha512:4923e7e9f1c3dcd4b64650ac35468534fa830b1270a038685821d80c1ba318ef342eafd2ebad8a3a51b8859866cd454e27bdb5e7c15cb5d3bae4bff813070d00
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/4a/96/0c57e3e228ffc54074867406b659b197678674f1f0bf600d114965289834/calver-2025.10.20.tar.gz
+  - kind: git
+    url: https://github.com/di/calver.git
+    commit: 36c6977d6e2d9b9912c2afb83b4e36bb1289dbdd
   extract:
     format: tar.gz
     strip-components: 1
@@ -53,6 +55,9 @@ build:
   - ${matrix.python.package}
   - python-3.14-setuptools
   pipeline:
+  - runs: |
+      # Supply the release version without a Git checkout or build-time date.
+      printf 'Version: %s\n' "${package.version}" > PKG-INFO
   - uses: python/build-wheel
     with:
       python: python3.14
