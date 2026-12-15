@@ -66,17 +66,61 @@ outputs:
       run:
         - libtiff-libs = ${package.version}-${package.release}
     tests:
-      - name: process-image
-        packages: [coreutils, grep]
+      - name: zip-round-trip
+        packages: [bash-binsh, coreutils, grep]
         script: |
-          printf 'P6\n1 1\n255\n\377\000\000' > /tmp/red.ppm
-          ppm2tiff /tmp/red.ppm /tmp/red.tiff
-          for codec in zip jpeg lzma webp zstd; do
-            tiffcp -c "$codec" /tmp/red.tiff /tmp/compressed.tiff
-            tiffcp -c none /tmp/compressed.tiff /tmp/red.tiff
-          done
-          tiffinfo /tmp/red.tiff > /tmp/info.txt
-          grep -q 'Image Width: 1 Image Length: 1' /tmp/info.txt
+          work=$(mktemp -d)
+          cd "$work"
+          printf 'P6\n1 1\n255\n\377\000\000' > red.ppm
+          ppm2tiff red.ppm original.tiff
+          tiffcp -c zip original.tiff compressed.tiff
+          tiffcp -c none compressed.tiff restored.tiff
+          tiffinfo restored.tiff > info
+          grep -q 'Image Width: 1 Image Length: 1' info
+      - name: jpeg-round-trip
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          work=$(mktemp -d)
+          cd "$work"
+          printf 'P6\n1 1\n255\n\377\000\000' > red.ppm
+          ppm2tiff red.ppm original.tiff
+          tiffcp -c jpeg original.tiff compressed.tiff
+          tiffcp -c none compressed.tiff restored.tiff
+          tiffinfo restored.tiff > info
+          grep -q 'Image Width: 1 Image Length: 1' info
+      - name: lzma-round-trip
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          work=$(mktemp -d)
+          cd "$work"
+          printf 'P6\n1 1\n255\n\377\000\000' > red.ppm
+          ppm2tiff red.ppm original.tiff
+          tiffcp -c lzma original.tiff compressed.tiff
+          tiffcp -c none compressed.tiff restored.tiff
+          tiffinfo restored.tiff > info
+          grep -q 'Image Width: 1 Image Length: 1' info
+      - name: webp-round-trip
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          work=$(mktemp -d)
+          cd "$work"
+          printf 'P6\n1 1\n255\n\377\000\000' > red.ppm
+          ppm2tiff red.ppm original.tiff
+          tiffcp -c webp original.tiff compressed.tiff
+          tiffcp -c none compressed.tiff restored.tiff
+          tiffinfo restored.tiff > info
+          grep -q 'Image Width: 1 Image Length: 1' info
+      - name: zstd-round-trip
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          work=$(mktemp -d)
+          cd "$work"
+          printf 'P6\n1 1\n255\n\377\000\000' > red.ppm
+          ppm2tiff red.ppm original.tiff
+          tiffcp -c zstd original.tiff compressed.tiff
+          tiffcp -c none compressed.tiff restored.tiff
+          tiffinfo restored.tiff > info
+          grep -q 'Image Width: 1 Image Length: 1' info
 
   - name: libtiff-libs
     summary: TIFF runtime library
@@ -123,8 +167,8 @@ outputs:
         - zlib-devel
         - libjpeg-turbo-devel
     tests:
-      - name: compile-and-run
-        packages: [gcc, gcc-c++, glibc-devel, pkgconf]
+      - name: scanline-round-trip
+        packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
           #include <stdint.h>
@@ -166,13 +210,18 @@ outputs:
           gcc /tmp/test.c $(pkg-config --cflags --libs libtiff-4) -o /tmp/test
           /tmp/test
 
-          cat > /tmp/stream.cc <<'EOF'
+      - name: cpp-stream
+        packages: [bash-binsh, gcc-c++, glibc-devel, pkgconf, libtiff, coreutils]
+        script: |
+          printf 'P5\n1 1\n255\n\052' > gray.pgm
+          ppm2tiff gray.pgm gray.tiff
+          cat > stream.cc <<'EOF'
           #include <fstream>
           #include <tiffio.hxx>
 
           int main() {
-              std::ifstream stream("/tmp/test.tiff", std::ios::binary);
-              TIFF *input = TIFFStreamOpen("test.tiff", &stream);
+              std::ifstream stream("gray.tiff", std::ios::binary);
+              TIFF *input = TIFFStreamOpen("gray.tiff", &stream);
               if (!input) return 1;
               unsigned char pixel = 0;
               int result = TIFFReadScanline(input, &pixel, 0, 0);
@@ -180,8 +229,8 @@ outputs:
               return result != 1 || pixel != 42;
           }
           EOF
-          g++ /tmp/stream.cc -ltiffxx $(pkg-config --cflags --libs libtiff-4) -o /tmp/stream
-          /tmp/stream
+          g++ stream.cc -ltiffxx $(pkg-config --cflags --libs libtiff-4) -o stream
+          ./stream
 
   - name: libtiff-doc
     summary: TIFF documentation
