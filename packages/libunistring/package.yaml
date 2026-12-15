@@ -22,23 +22,32 @@ package:
     product: libunistring
 
 sources:
-  - name: libunistring-1.5.tar.xz
-    kind: archive
-    digest: "sha512:cbf6a1ddb8dbdd922d7650c110adef285133c303e69e943fbe240bc988954912f0fc7fbd205feacb3f6b98bda53df07ee2ad4e9ec241b8e78d0c52083a9f5c32"
+  # Upstream tag v1.5
+  - name: libunistring-1.5
+    kind: git
+    digest: sha512:3f44de48690043f47184e3a7eb4a000dcc19182d9ce80d5c713a94ef3f99f1cc34000c5a46c9708b925114254732fafcd8a8238403c0568bbea06ebbf4d5cf06
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/libunistring/libunistring-1.5.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/libunistring/libunistring-1.5.tar.xz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/libunistring.git
+        commit: 9a0b11a515258048ba17f05009cbd317298de92d
+      - kind: git
+        url: https://git.savannah.gnu.org/git/libunistring.git
+        commit: 9a0b11a515258048ba17f05009cbd317298de92d
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, sed, grep, diffutils]
+  packages: [gnulib, gcc, make, bash, coreutils, sed, grep, diffutils, autoconf, automake, perl, python3, libtool, texinfo, gperf, patch]
   pipeline:
+    - runs: |
+        # Provide the documentation macros before autogen tries to download them.
+        cp /usr/share/gnulib/build-aux/texinfo.tex build-aux/
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: 75a70e9416ab73934c844d5f1c52f743121ef356
     - uses: autotools/configure
       with:
         args:
