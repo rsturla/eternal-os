@@ -9,27 +9,9 @@ import subprocess
 
 from eternal_build.adapters import repodata, repository, storage
 from eternal_build.evidence import generation
+from eternal_build.evidence.base import check_inventory
 
 ROOT = Path(__file__).resolve().parents[3]
-
-
-def check_inventory(transaction: dict, installed: list[str], arch: str) -> None:
-    selected = []
-    requested = []
-    for rpm in transaction['rpms']:
-        name = rpm['nevra']
-        if (rpm['action'] != 'Install' or rpm['repo_id'] != '@stored_transaction(eternal)'
-                or not name.endswith(('.' + arch, '.noarch'))):
-            raise ValueError(f'unexpected package transaction for {name}')
-        selected.append(name)
-        if rpm['reason'] == 'User':
-            requested.append(name)
-        elif rpm['reason'] != 'Dependency':
-            raise ValueError(f'unexpected package reason for {name}')
-    if len(requested) != 1 or not requested[0].startswith('eternal-base-rolling-'):
-        raise ValueError('expected only eternal-base as the image request')
-    if (len(set(selected)) != len(selected) or sorted(selected) != sorted(installed)):
-        raise ValueError(f'installed inventory differs from the solver transaction: {set(selected) ^ set(installed)}')
 
 
 def startup(arch: str) -> list[str]:
