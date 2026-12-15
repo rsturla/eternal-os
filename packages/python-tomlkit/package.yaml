@@ -76,9 +76,35 @@ outputs:
     license:
     - /usr/share/licenses/python-${matrix.python.version}-tomlkit/**
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - import tomlkit; d = tomlkit.parse("# retained\nanswer = 42\n"); assert d["answer"] == 42; assert "# retained"
-      in tomlkit.dumps(d)
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("tomlkit") == "${package.version}"
+      PY
+  - name: lossless-roundtrip
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" TomlTests.test_lossless_roundtrip
+  - name: types-and-nested-values
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" TomlTests.test_types_and_nested_values
+  - name: edit-preserves-other-formatting
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" TomlTests.test_edit_preserves_other_formatting
+  - name: table-and-array-mutation
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" TomlTests.test_table_and_array_mutation
+  - name: build-and-escape-document
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" TomlTests.test_build_and_escape_document
+  - name: invalid-toml-and-duplicate-keys
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" TomlTests.test_invalid_toml_and_duplicate_keys
