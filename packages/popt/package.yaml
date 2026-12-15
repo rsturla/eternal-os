@@ -60,13 +60,20 @@ outputs:
       license:
         - /usr/share/licenses/popt/**
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libpopt.so.[0-9]*"]
+      - name: load-libpopt
+        packages: [bash-binsh, python3]
         script: |
-          for lib in /usr/lib64/libpopt.so.* /usr/lib/libpopt.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I - <<'PY'
+          import ctypes, glob, os
+          paths = glob.glob('/usr/lib*/libpopt.so.*')
+          assert paths, 'libpopt'
+          ctypes.CDLL(paths[0], mode=os.RTLD_NOW)
+          PY
 
   - name: popt-devel
     summary: Development files for popt
@@ -80,12 +87,18 @@ outputs:
       run:
         - popt = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc, pkgconf]
+      - name: parse-options
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
         script: |
-          printf '#include <popt.h>\nint main(void){return 0;}\n' > /tmp/popt.c
-          gcc /tmp/popt.c $(pkg-config --cflags --libs popt) -o /tmp/popt-test
-          /tmp/popt-test
+          gcc -Wall -Wextra -Werror "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs popt) -o probe
+          ./probe
+      - name: unknown-option
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/unknown.c" $(pkg-config --cflags --libs popt) -o probe
+          ./probe
 
   - name: popt-doc
     summary: Documentation for popt
