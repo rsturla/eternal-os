@@ -98,16 +98,41 @@ outputs:
     license:
     - /usr/share/licenses/audit-libs/**
   tests:
-  - name: load
-    packages:
-      - python3
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libaudit.so.[0-9]*", "libauparse.so.[0-9]*"]
+  - name: message-type
+    packages: [bash-binsh, python3]
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libaudit.so.1")'
-  - name: load-auparse
-    packages:
-      - python3
+      python3 -I - <<'PY'
+      import ctypes as C
+
+      l = C.CDLL("libaudit.so.1")
+      l.audit_name_to_msg_type.argtypes = [C.c_char_p]
+      assert l.audit_name_to_msg_type(b"SYSCALL") == 1300
+      assert l.audit_name_to_msg_type(b"NO_SUCH_TYPE") == -1
+      PY
+  - name: parse-buffer
+    packages: [bash-binsh, python3]
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libauparse.so.0")'
+      python3 -I - <<'PY'
+      import ctypes as C
+      p = C.CDLL("libauparse.so.0")
+      p.auparse_init.argtypes = [C.c_int, C.c_char_p]
+      p.auparse_init.restype = C.c_void_p
+      p.auparse_next_event.argtypes = [C.c_void_p]
+      p.auparse_get_type.argtypes = [C.c_void_p]
+      p.auparse_destroy.restype = None
+      p.auparse_destroy.argtypes = [C.c_void_p]
+      AUSOURCE_BUFFER = 3  # auparse-defs.h
+      a = p.auparse_init(
+          AUSOURCE_BUFFER, b"type=SYSCALL msg=audit(1700000000.001:7): syscall=59 uid=1000\n"
+      )
+      assert a and p.auparse_next_event(a) == 1 and p.auparse_get_type(a) == 1300
+      p.auparse_destroy(a)
+      PY
 - name: audit-devel
   files:
     license:
@@ -121,17 +146,57 @@ outputs:
     provides:
     - audit-libs-devel = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc
-      - glibc-devel
+  - name: message-round-trip
+    packages: [bash-binsh, coreutils, gcc, glibc-devel]
     script: |
-      cat > /tmp/test.c <<'EOF'
+      cat > probe.c <<'EOF'
+      #include <auparse.h>
       #include <libaudit.h>
-      int main(void) { return audit_name_to_msg_type("SYSCALL") != AUDIT_SYSCALL; }
+      #include <string.h>
+      int main(void) {
+        if (audit_name_to_msg_type("SYSCALL") != AUDIT_SYSCALL)
+          return 1;
+        if (strcmp(audit_msg_type_to_name(AUDIT_SYSCALL), "SYSCALL"))
+          return 2;
+        return 0;
+      }
       EOF
-      gcc /tmp/test.c -laudit -o /tmp/test
-      /tmp/test
+      gcc -Wall -Wextra -Werror probe.c -laudit -o probe
+      ./probe
+  - name: unknown-type
+    packages: [bash-binsh, coreutils, gcc, glibc-devel]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <libaudit.h>
+      int main(void) {
+        return audit_name_to_msg_type("NO_SUCH_TYPE") != -1;
+      }
+      EOF
+      gcc -Wall -Wextra -Werror probe.c -laudit -o probe
+      ./probe
+  - name: event-uid
+    packages: [bash-binsh, coreutils, gcc, glibc-devel]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <auparse.h>
+      #include <libaudit.h>
+      #include <string.h>
+      int main(void) {
+        const char *record = "type=SYSCALL msg=audit(1700000000.001:7): "
+                             "arch=c000003e syscall=59 success=yes exit=0 uid=1000\n";
+        auparse_state_t *a = auparse_init(AUSOURCE_BUFFER, record);
+        if (!a)
+          return 4;
+        if (auparse_next_event(a) != 1 || auparse_get_type(a) != AUDIT_SYSCALL)
+          return 5;
+        const char *uid = auparse_find_field(a, "uid");
+        int result = !uid || strcmp(uid, "1000");
+        auparse_destroy(a);
+        return result;
+      }
+      EOF
+      gcc -Wall -Wextra -Werror probe.c -lauparse -laudit -o probe
+      ./probe
 tests:
 - name: hardening
   pipeline:
