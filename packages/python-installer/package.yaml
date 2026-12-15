@@ -77,9 +77,31 @@ outputs:
     license:
     - /usr/share/licenses/python-${matrix.python.version}-installer/**
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - from installer.utils import parse_entrypoints; assert list(parse_entrypoints("[console_scripts]\ndemo
-      = demo:main\n"))
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("installer") == "${package.version}"
+      PY
+  - name: install-module
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_install_module
+  - name: console-script
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_console_script
+  - name: record-hashes
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_record_hashes
+  - name: parse-entrypoints
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_parse_entrypoints
+  - name: corrupt-wheel
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" BehaviorTests.test_corrupt_wheel
