@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import fixture from "../../tests/fixtures/wave.json";
+import fixture from "../../../tests/fixtures/wave.json";
 import { readWave } from "../src/wave";
 
 it("uses the sources selected by the Python planner", () => {

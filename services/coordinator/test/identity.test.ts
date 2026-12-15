@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canonical, digest, read, verifyAssignment } from "../src/identity";
-import vectors from "../../tests/fixtures/identity.json";
+import vectors from "../../../tests/fixtures/identity.json";
 
 describe("Python and Worker wire format", () => {
   for (const vector of vectors) {
