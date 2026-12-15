@@ -65,7 +65,7 @@ outputs:
       run:
         - libsm = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
+      - name: free-property
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
@@ -80,6 +80,30 @@ outputs:
           EOF
           gcc /tmp/test.c $(pkg-config --cflags --libs sm) -o /tmp/test
           /tmp/test
+      - name: free-reasons
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <X11/SM/SMlib.h>
+          #include <stdlib.h>
+          #include <string.h>
+          int main(void) {
+              char **reasons = calloc(2, sizeof *reasons);
+              if (!reasons) return 1;
+              reasons[0] = strdup("busy");
+              reasons[1] = strdup("unsaved");
+              if (!reasons[0] || !reasons[1]) {
+                  free(reasons[0]);
+                  free(reasons[1]);
+                  free(reasons);
+                  return 1;
+              }
+              SmFreeReasons(2, reasons);
+              return 0;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs sm) -o probe
+          ./probe
 
 tests:
   - name: hardening
