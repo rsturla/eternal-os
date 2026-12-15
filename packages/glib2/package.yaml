@@ -85,15 +85,31 @@ outputs:
         - pcre2
         - zlib
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libglib-2.0.so.[0-9]*", "libgobject-2.0.so.[0-9]*", "libgio-2.0.so.[0-9]*", "libgmodule-2.0.so.[0-9]*"]
+      - name: gdbus-help
+        packages: [bash-binsh, coreutils]
         script: |
-          gdbus --help >/dev/null
-          glib-compile-schemas --help >/dev/null
-          for lib in /usr/lib64/libglib-2.0.so.* /usr/lib/libglib-2.0.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          gdbus --help > help 2>&1
+          test -s help
+      - name: schema-default
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          mkdir schemas
+          cp "$TEST_FILES/org.eternal.fixture.gschema.xml" schemas/
+          glib-compile-schemas --strict schemas
+          test "$(GSETTINGS_BACKEND=memory gsettings --schemadir schemas get org.eternal.fixture answer)" = 42
+      - name: invalid-schema
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          status=0
+          glib-compile-schemas --strict --dry-run "$TEST_FILES/invalid" 2> err || status=$?
+          [[ $status == 1 && -s err ]]
 
   - name: glib2-devel
     summary: Development files for GLib
@@ -107,9 +123,45 @@ outputs:
       run:
         - glib2 = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc, pkgconf]
+      - name: hash-table
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
         script: |
-          printf '#include <glib.h>\nint main(void){return 0;}\n' > /tmp/glib.c
-          gcc /tmp/glib.c $(pkg-config --cflags --libs glib-2.0) -o /tmp/glib-test
-          /tmp/glib-test
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs glib-2.0 gobject-2.0 gio-2.0) -o probe
+          ./probe hash-table
+      - name: utf8
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs glib-2.0 gobject-2.0 gio-2.0) -o probe
+          ./probe utf8
+      - name: variant
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs glib-2.0 gobject-2.0 gio-2.0) -o probe
+          ./probe variant
+      - name: file-contents
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs glib-2.0 gobject-2.0 gio-2.0) -o probe
+          ./probe file-contents
+      - name: missing-file
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs glib-2.0 gobject-2.0 gio-2.0) -o probe
+          ./probe missing-file
+      - name: object-lifetime
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs glib-2.0 gobject-2.0 gio-2.0) -o probe
+          ./probe object-lifetime
+      - name: memory-stream
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs glib-2.0 gobject-2.0 gio-2.0) -o probe
+          ./probe memory-stream
