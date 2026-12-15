@@ -1,0 +1,72 @@
+# Reference: https://github.com/wolfi-dev/os/blob/9ab52e8a8964b8331f6fdd38193d4547949a536c/help2man.yaml
+schema: 2
+
+package:
+  name: help2man
+  version: "1.50.1"
+  release: 1
+  summary: Generate manual pages from command help and version output
+  license: GPL-3.0-or-later
+  upstream: https://www.gnu.org/software/help2man/
+
+sources:
+  # Upstream 1.50.1 from debian/changelog (no Git tag).
+  - name: help2man-1.50.1
+    kind: git
+    digest: sha512:d60116027c364e7fe3a1f88c57d9dd747d949cb87f35c896bcd9ec114c663819fef606c5bebfd401ef327714ccb5591c3d303ea3b8641aa5adcd1b8b307b7e01
+    locators:
+      - kind: git
+        url: https://salsa.debian.org/bod/help2man.git
+        commit: 8fe02612ad71e237b1cf76054131d5b62e0c0da8
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, autoconf, automake, gettext, perl, texinfo]
+  pipeline:
+    - runs: |
+        # Upstream uses these Automake scripts without a Makefile.am.
+        cp /usr/share/automake-*/install-sh /usr/share/automake-*/missing \
+          /usr/share/automake-*/mkinstalldirs build-aux/
+        autoconf
+    - uses: autotools/configure
+    - uses: make/build
+    - uses: make/install
+    - runs: rm -f "$STAGE/usr/share/info/dir"
+    - uses: license/copy
+      with:
+        files: [debian/copyright]
+        outputs: [help2man, help2man-doc]
+
+outputs:
+  - name: help2man
+    arch: noarch
+    files:
+      include: [/usr/bin/help2man, /usr/share/licenses/help2man/**]
+      license: [/usr/share/licenses/help2man/**]
+    dependencies:
+      run: [perl]
+    tests:
+      - name: generate
+        packages: [grep]
+        script: |
+          help2man --name="Generate manual pages" --section=8 -o help2man.8 /usr/bin/help2man
+          grep -q '^\.TH HELP2MAN "8"' help2man.8
+          grep -q 'Generate manual pages' help2man.8
+          grep -q '^\.SH SYNOPSIS' help2man.8
+
+  - name: help2man-doc
+    summary: GNU help2man documentation
+    arch: noarch
+    files:
+      include: ['@man', '@info', /usr/share/licenses/help2man-doc/**]
+      license: [/usr/share/licenses/help2man-doc/**]
+    tests:
+      - name: manuals
+        packages: [grep]
+        script: |
+          grep -q '^\.TH' /usr/share/man/man1/help2man.1
+          test -s /usr/share/info/help2man.info
