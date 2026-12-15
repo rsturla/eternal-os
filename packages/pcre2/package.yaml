@@ -74,12 +74,34 @@ outputs:
       run:
         - pcre2-libs = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh]
+      - name: version
+        packages: [bash-binsh, coreutils]
         script: |
-          pcre2grep --version
-          printf '%s\n' 'abc123' | pcre2grep '\d+'
-          printf '%s\n' '/a+/' 'aaa' | pcre2test
+          pcre2grep --version > version
+          [[ $(<version) == *'${package.version}'* ]]
+      - name: matching-line
+        packages: [bash-binsh, coreutils]
+        script: |
+          test "$(printf '%s\n' 'abc123' 'nomatch' | pcre2grep '\d+')" = abc123
+      - name: capture-groups
+        packages: [bash-binsh, coreutils]
+        script: |
+          result=$(printf '%s\n' '/([a-z]+)-([0-9]+)/' 'hello-42' '' '/a+/' 'bbb' | pcre2test -q)
+          [[ $result == *'0: hello-42'* && $result == *'1: hello'* && $result == *'2: 42'* && $result == *'No match'* ]]
+      - name: invalid-pattern
+        packages: [bash-binsh, coreutils]
+        script: |
+          result=$(printf '%s\n' '/[/' | pcre2test -q)
+          [[ $result == *'Failed: error'* ]]
+      - name: no-match
+        argv:
+          - pcre2grep
+          - missing
+          - /dev/null
+        expect:
+          exit-code: 1
+          stdout: ''
+          stderr: ''
 
   - name: pcre2-libs
     summary: PCRE2 runtime libraries
@@ -90,13 +112,11 @@ outputs:
       license:
         - /usr/share/licenses/pcre2-libs/COPYING
     tests:
-      - name: installed
-        packages: [bash-binsh]
-        script: |
-          for lib in /usr/lib64/libpcre2-*.so.* /usr/lib/libpcre2-*.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["libpcre2-8.so.[0-9]*", "libpcre2-16.so.[0-9]*", "libpcre2-32.so.[0-9]*", "libpcre2-posix.so.[0-9]*"]
 
   - name: pcre2-devel
     summary: PCRE2 development files
@@ -110,6 +130,43 @@ outputs:
     dependencies:
       run:
         - pcre2-libs = ${package.version}-${package.release}
+    tests:
+      - name: capture-offsets
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libpcre2-8) -o probe
+          ./probe capture-offsets
+      - name: no-match
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libpcre2-8) -o probe
+          ./probe no-match
+      - name: jit
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libpcre2-8) -o probe
+          ./probe jit
+      - name: compile-error
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror=implicit-function-declaration "$TEST_FILES/behavior.c" $(pkg-config --cflags --libs libpcre2-8) -o probe
+          ./probe compile-error
+      - name: width-16
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -Wall -Wextra -Werror -DPCRE2_CODE_UNIT_WIDTH=16 "$TEST_FILES/wide.c" $(pkg-config --cflags --libs libpcre2-16) -o wide
+          ./wide
+      - name: width-32
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -std=c17 -Wall -Wextra -Werror -DPCRE2_CODE_UNIT_WIDTH=32 "$TEST_FILES/wide.c" $(pkg-config --cflags --libs libpcre2-32) -o wide
+          ./wide
 
   - name: pcre2-doc
     summary: PCRE2 documentation
@@ -120,22 +177,3 @@ outputs:
         - /usr/share/licenses/pcre2-doc/COPYING
       license:
         - /usr/share/licenses/pcre2-doc/COPYING
-
-tests:
-  - name: link
-    packages: [gcc, glibc-devel, bash-binsh]
-    script: |
-      cat > /tmp/test.c <<'EOF'
-      #define PCRE2_CODE_UNIT_WIDTH 8
-      #include <pcre2.h>
-      int main(void) {
-        int error;
-        PCRE2_SIZE offset;
-        pcre2_code *code = pcre2_compile((PCRE2_SPTR)"a+", 2, 0, &error, &offset, 0);
-        if (code == 0) return 1;
-        pcre2_code_free(code);
-        return 0;
-      }
-      EOF
-      gcc /tmp/test.c -lpcre2-8 -o /tmp/test
-      /tmp/test
