@@ -1,3 +1,4 @@
+import { sha256Hex } from "../sha256";
 import type { Bindings } from "../env";
 import { parseRevision, type Revision } from "./pull-request";
 
@@ -54,10 +55,7 @@ export async function webhook(
   const revision = parseRevision(payload, env);
   if (!revision) return Response.json({ result: "ignored" }, { status: 202 });
   // GitHub signs the bytes, not the delivery header. Fence both replay keys.
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  const body = Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join(
-    "",
-  );
+  const body = await sha256Hex(bytes);
   const ledger = env.DELIVERIES.getByName(env.REPOSITORY_ID);
   const result = await ledger.observe({
     ...revision,

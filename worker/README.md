@@ -47,7 +47,7 @@ The CI workflow checks that generated types match the configuration.
 
 | Binding | Purpose |
 | --- | --- |
-| `REPOSITORY`, `REPOSITORY_ID` | Pin the repository name and numeric ID in Wrangler |
+| `REPOSITORY`, `REPOSITORY_ID`, `OWNER_ID` | Pin the repository name and numeric ID in Wrangler |
 | `DELIVERIES` | Store delivery IDs, body digests, PR numbers, commit IDs and times |
 | `WEBHOOK_SECRET` | Verify GitHub webhook signatures |
 | `APP_ID`, `APP_PRIVATE_KEY`, `INSTALLATION_ID` | Sign a short-lived App JWT and request pull request read access for this repository only |
@@ -78,3 +78,27 @@ use `npx wrangler deployments list` and `npx wrangler rollback VERSION_ID`
 with a compatible SQLite schema and secret configuration. Do not delete
 the namespace. If bindings or migrations are incompatible, redeploy the
 last compatible source with the current bindings.
+
+## One-time hosted read
+
+The [staging workflow](../.github/workflows/staging-replay.yml) runs only
+for an explicitly selected integration commit. It has no checkout and only
+requests an OIDC token. It cannot dispatch a build or satisfy a merge gate.
+
+1. Review the exact commit before pushing. Create an expiring
+   `assignment/v1` with the manifest SHA-256 as its work digest. Generate
+   a short-lived, path-style R2 GET URL scoped to that object only.
+2. Set the Worker secret `STAGING_PROBE` to JSON containing the full commit
+   `sha`, canonical assignment string `assignment`, signed `url` and byte
+   count `size`. Keep this JSON out of GitHub and logs.
+3. Set the GitHub repository variable `ETERNAL_PROBE` to JSON containing
+   only `sha`, the assignment digest as `assignment` and the manifest digest
+   as `manifest`. Push the selected commit.
+4. The Worker verifies GitHub's signature, repository and owner IDs, workflow
+   path, ref, commit, push event, hosted runner, first attempt and assignment
+   audience. It checks the object size and digest before recording the run ID
+   and assignment together in SQLite. The runner verifies the returned bytes
+   and expects HTTP 409 on replay.
+5. Remove both settings after the test. Confirm POST `/staging/replay`
+   returns 404. A lost response requires a new assignment and commit.
+   This test grants no package upload or publication rights.

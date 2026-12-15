@@ -1,3 +1,4 @@
+import { sha256Hex } from "./sha256";
 // Flat ASCII records keep canonical JSON identical to Python domain.identity.
 import { z } from "zod";
 
@@ -32,10 +33,7 @@ export function canonical(value: unknown): string {
 
 export async function digest(record: Identity): Promise<string> {
   const bytes = new TextEncoder().encode(canonical(record));
-  const hash = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(hash), (b) =>
-    b.toString(16).padStart(2, "0"),
-  ).join("");
+  return sha256Hex(bytes);
 }
 
 export function read(text: string): Identity {
