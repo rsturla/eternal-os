@@ -27,16 +27,16 @@ package:
     product: linux_kernel
 
 sources:
-  - name: linux-7.3.3.tar.xz
-    kind: archive
-    digest: "sha512:6308b031942c3c147d6ff0d81611800078eb1de3383206e745b5c3e6a2f3b3cf812c4e7697017bfdb7c5b3dcd96cc15e0e082123b6130fc736a74cf38c81e672"
+  # Upstream tag v7.3.3
+  - name: linux-7.3.3
+    kind: git
+    digest: sha512:2f84f6301cd1ce4adfa3ddadc89b194398abb789b80b44649e48f031098f0f90e78e34e15dda86607f5343e7d4e34384795b7e81db20494a9f12896b302d56e2
     locators:
-      - kind: https
-        url: https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.3.tar.xz
-      - kind: https
-        url: https://mirrors.edge.kernel.org/pub/linux/kernel/v7.x/linux-7.3.3.tar.xz
+      - kind: git
+        url: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+        commit: d50d994bffa3c7c6db2d8bc4c5f0c55e3f46b0cd
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
@@ -44,7 +44,7 @@ build:
     profile: ../../profiles/native.profile.yaml
   packages: [gcc, make, bash, coreutils, findutils, sed, gawk]
   pipeline:
-    # The tarball carries no configuration, so the tree is cleaned instead of
+    # The source tree carries no configuration, so the tree is cleaned instead of
     # configured. `make headers` writes the sanitised UAPI tree to usr/include.
     - runs: |
         set -eu
