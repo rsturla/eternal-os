@@ -2,7 +2,8 @@
 
 Eternal Linux is a rolling RPM distribution for x86_64 and aarch64.
 The [rolling repository](https://packages.eternal.sturla.tech/rolling/)
-supplies the packages for a separate image pipeline.
+supplies RPMs for fresh minimal container builds.
+The [eternal-base](packages/eternal-base/package.yaml) metapackage defines the base system.
 
 On Linux, install Rust, Python 3 with PyYAML, pre-commit, Podman, Bubblewrap,
 DNF 5 and tar. Run `make bootstrap` to install the pinned rpmx, then

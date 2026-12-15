@@ -208,6 +208,44 @@ preserves the history and the 32-wave limit. A changed recipe starts a
 new comparison window. The last saved checkpoint remains available for
 inspection and resume. Only a settled transaction can proceed to sealing.
 
+### Preview a package retirement
+
+Run `./scripts/eternal-build retirement-plan --state "$state"` on a settled
+checkpoint to see which binaries disappear when a rebuilt source replaces its
+published family. Replacement covers both architectures even when a stream
+stops producing an output on only one of them.
+
+To preview removing a whole family, pass `--intent proposal.json`. List the
+exact published binary names in sorted order for each target. Use an empty
+list where the source had no binaries. Use `null` for an unused leaf without
+a successor.
+
+```json
+{
+  "schema": "retirements/v1",
+  "families": {
+    "libexample-1": {
+      "binaries": {
+        "aarch64": ["libexample", "libexample-devel"],
+        "x86_64": ["libexample", "libexample-devel"]
+      },
+      "successor": "libexample-2"
+    }
+  }
+}
+```
+
+The default image root is [eternal-base](../packages/eternal-base/package.yaml).
+Repeat `--root NAME` to inspect another set of package names. The report
+traces potential runtime users through cycles, shows recorded build locks
+and identifies capabilities with no remaining provider. An affected root
+can still work if a compatible successor supplies its dependencies. Missing
+locks can hide build users. This report checks names only. RPM version
+resolution, ELF verification and a fresh install still have to pass.
+
+The report cannot modify a checkpoint, authorize withdrawal or update rolling
+metadata. Recipe deletion remains blocked.
+
 ### Native batch replay
 
 The staging worker accepts a subset of a frozen build wave. Pass the exact

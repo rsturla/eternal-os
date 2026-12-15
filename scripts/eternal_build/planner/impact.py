@@ -10,7 +10,7 @@ from eternal_build.domain.elf import Object
 from eternal_build.planner.index import intermediate_offers
 from eternal_build.evidence.elf import affected, parse
 from eternal_build.evidence.fingerprints import DOCUMENTATION, fingerprint
-from eternal_build.domain.model import Candidate, Surface, Transaction
+from eternal_build.domain.model import Candidate, Surface, Transaction, replaced_sources
 
 
 def digest(value: object) -> str:
@@ -194,8 +194,7 @@ def verify_linkage(state: Transaction) -> None:
 
 def verify_capabilities(state: Transaction) -> None:
     """Reject dangling RPM requirements for capabilities the release removes."""
-    replaced = {rpm['source'] for build in state['builds'].values()
-                for target in build['targets'].values() for rpm in target['rpms']}
+    replaced = replaced_sources(state)
     for arch in state['arches']:
         baseline = state['baseline'][arch]
         current = [record for record in baseline if record['source'] not in replaced]
