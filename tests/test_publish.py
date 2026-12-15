@@ -71,20 +71,15 @@ def command(*args, **kwargs):
     return result.stdout
 
 
-@unittest.skipUnless(all(shutil.which(tool) for tool in TOOLS), 'RPM publishing tools required')
-class PublishTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.fixtures = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls.fixtures.cleanup)
-        cls.fixture_root = Path(cls.fixtures.name)
-        for name, version, payload, requirement in (
-            ('publish-fixture', '1', 'fixture', ''),
-            ('publish-fixture', '2', 'fixture', 'Requires: /opt/publish-test/kept'),
-            ('publish-kept', '1', 'kept', ''),
-        ):
-            spec = cls.fixture_root / f'{name}-{version}.spec'
-            spec.write_text(f'''Name: {name}
+def build_fixtures(root):
+    root.mkdir(exist_ok=True)
+    for name, version, payload, requirement in (
+        ('publish-fixture', '1', 'fixture', ''),
+        ('publish-fixture', '2', 'fixture', 'Requires: /opt/publish-test/kept'),
+        ('publish-kept', '1', 'kept', ''),
+    ):
+        spec = root / f'{name}-{version}.spec'
+        spec.write_text(f'''Name: {name}
 Version: {version}
 Release: 1
 Summary: Repository publication fixture
@@ -99,7 +94,17 @@ printf '%s\\n' '{version}' > %{{buildroot}}/opt/publish-test/{payload}
 %files
 /opt/publish-test/{payload}
 ''')
-            command('rpmbuild', '-ba', '--define', f'_topdir {cls.fixture_root}', spec)
+        command('rpmbuild', '-ba', '--define', f'_topdir {root}', spec)
+
+
+@unittest.skipUnless(all(shutil.which(tool) for tool in TOOLS), 'RPM publishing tools required')
+class PublishTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fixtures = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.fixtures.cleanup)
+        cls.fixture_root = Path(cls.fixtures.name)
+        build_fixtures(cls.fixture_root)
         cls.key = cls.fixture_root / 'signing.asc'
         command('rpmx', 'keygen', '--bits', '2048', '--output', cls.key)
 
