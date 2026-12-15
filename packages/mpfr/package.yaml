@@ -18,24 +18,25 @@ package:
     product: mpfr
 
 sources:
-  - name: mpfr-4.2.2.tar.xz
-    kind: archive
-    digest: "sha512:eb9e7f51b5385fb349cc4fba3a45ffdf0dd53be6dfc74932dc01258158a10514667960c530c47dd9dfc5aa18be2bd94859d80499844c5713710581e6ac6259a9"
+  # Upstream tag 4.2.2
+  - name: mpfr-4.2.2
+    kind: git
+    digest: sha512:aa01ca25995f22856d4083d26735ac0077a7a15555cc13e2828a1d14d396942186261e4729712d4c3253822c26aa1cdb0658fae49e87eb621d686da1af21a7cf
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/mpfr/mpfr-4.2.2.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/mpfr/mpfr-4.2.2.tar.xz
+      - kind: git
+        url: https://gitlab.inria.fr/mpfr/mpfr.git
+        commit: eaa57b856d814af32f97d5e5eb129fb986235323
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, m4]
+  packages: [gcc, make, bash, coreutils, m4, autoconf, automake, libtool, texinfo]
   sysroot: [gmp-devel]
   pipeline:
+    - runs: autoreconf -fi
     - uses: autotools/configure
       with:
         args:
