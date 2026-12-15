@@ -1,0 +1,97 @@
+# yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
+# Reference: https://github.com/wolfi-dev/os/blob/9ab52e8a8964b8331f6fdd38193d4547949a536c/jq.yaml
+schema: 2
+
+package:
+  name: jq
+  version: "1.8.2"
+  release: 1
+  summary: Command-line JSON processor
+  description: Filter, transform and construct JSON values with jq and its C library.
+  license: MIT AND ICU AND dtoa AND BSD-2-Clause AND CC-BY-3.0
+  upstream: https://jqlang.org/
+
+sources:
+  - name: jq-1.8.2.tar.gz
+    kind: archive
+    digest: "sha512:fccc19e0806ea5da0db01bb6bab1538940fc6af4b9cde25bfa0ef3168fba3d884a47335cea9848b4733347f4a5591dc91fe59a092544b870feb4faf64ce4766f"
+    locators:
+      - kind: https
+        url: https://github.com/jqlang/jq/archive/34f7186b86743a083a589741b6cea95293524108.tar.gz
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, autoconf, automake, libtool]
+  sysroot: [oniguruma-devel]
+  pipeline:
+    - runs: |
+        # The archive has no Git metadata for the upstream version helper.
+        printf '%s\n' '#!/bin/sh' 'echo ${package.version}' > scripts/version
+        autoreconf -fi
+    - uses: autotools/configure
+      with:
+        args: [--disable-static]
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        find "$STAGE" -name '*.la' -delete
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [jq, jq-libs, jq-devel, jq-doc]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [tzdata, diffutils, grep, sed, gawk]
+      argv: [make, check]
+
+outputs:
+  - name: jq
+    files:
+      license: [/usr/share/licenses/jq/**]
+    dependencies:
+      run:
+        - jq-libs = ${package.version}-${package.release}
+    tests:
+      - name: regex-filter
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf '%s\n' '[{"id":"a12"},{"id":"b34"}]' |
+            jq -e '[.[] | .id | capture("^a(?<n>[0-9]+)$").n | tonumber] == [12]'
+
+  - name: jq-libs
+    files:
+      include: [/usr/lib*/lib*.so.*, /usr/share/licenses/jq-libs/**]
+      license: [/usr/share/licenses/jq-libs/**]
+
+  - name: jq-devel
+    files:
+      include: ["@dev", /usr/share/licenses/jq-devel/**]
+      license: [/usr/share/licenses/jq-devel/**]
+    dependencies:
+      run:
+        - jq-libs = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [bash-binsh, coreutils, gcc, pkgconf]
+        script: |
+          cat > test.c <<'EOF'
+          #include <jq.h>
+          int main(void) {
+              jq_state *jq = jq_init();
+              if (!jq) return 1;
+              jq_teardown(&jq);
+              return 0;
+          }
+          EOF
+          gcc test.c $(pkg-config --cflags --libs libjq) -o test
+          ./test
+
+  - name: jq-doc
+    files:
+      include: ["@man", "@doc", /usr/share/licenses/jq-doc/**]
+      license: [/usr/share/licenses/jq-doc/**]
