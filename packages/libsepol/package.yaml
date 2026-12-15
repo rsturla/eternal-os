@@ -13,12 +13,14 @@ package:
     vendor: selinuxproject
     product: libsepol
 sources:
-- name: libsepol-3.11.tar.gz
-  kind: archive
-  digest: sha512:38335292be8b8ce8b22bb2a0e481f92e2bbf532d9a2ee5319ada0b3fd294df487e5eba8041bac2a09ef7b048fee13ca0520c34cb3283fea1f95fcc5752f66b81
+# Upstream tag 3.11
+- name: libsepol-3.11
+  kind: git
+  digest: sha512:fe2506916a16c80f12dc70156bd1fb11fd9d02c952b1794afcd41062b2290f5c607ab96b5f1659901614ba98d2b50b430e36ffb88a227a2bbcab15bb420af430
   locators:
-  - kind: https
-    url: https://github.com/SELinuxProject/selinux/releases/download/3.11/libsepol-3.11.tar.gz
+  - kind: git
+    url: https://github.com/SELinuxProject/selinux.git
+    commit: 2233a23a4d4f1bf29054037babec13f30d038e65
   extract:
     format: tar.gz
     strip-components: 1
@@ -35,6 +37,7 @@ build:
   - pkgconf
   pipeline:
   - uses: make/build
+    cwd: ${source.dir}/libsepol
     with:
       args:
       - PREFIX="$PREFIX"
@@ -42,6 +45,7 @@ build:
       - SHLIBDIR="$LIBDIR"
       dir: src
   - uses: make/install
+    cwd: ${source.dir}/libsepol
     with:
       dir: include
       args:
@@ -49,6 +53,7 @@ build:
       - LIBDIR="$LIBDIR"
       - SHLIBDIR="$LIBDIR"
   - uses: make/install
+    cwd: ${source.dir}/libsepol
     with:
       dir: src
       args:
@@ -56,6 +61,7 @@ build:
       - LIBDIR="$LIBDIR"
       - SHLIBDIR="$LIBDIR"
   - uses: make/install
+    cwd: ${source.dir}/libsepol
     with:
       dir: man
       args:
@@ -63,6 +69,7 @@ build:
       - LIBDIR="$LIBDIR"
       - SHLIBDIR="$LIBDIR"
   - uses: license/copy
+    cwd: ${source.dir}/libsepol
     with:
       files:
       - LICENSE
