@@ -44,6 +44,8 @@ def read(data: bytes) -> dict[str, str]:
 
 
 def assign(revision: str, work: str, expires: int, *, now: int) -> dict[str, str]:
+    if type(expires) is not int:
+        raise ValueError('invalid expiry')
     record = {'schema': 'assignment/v1', 'revision': revision, 'work': work,
               'attempt': token_hex(16), 'expires': str(expires)}
     canonical(record)
