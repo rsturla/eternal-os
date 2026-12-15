@@ -159,3 +159,27 @@ requests an OIDC token. It cannot dispatch a build or satisfy a merge gate.
    the Worker value. Confirm POST `/staging/replay`
    returns 404. A lost response requires a new assignment and commit.
    This test grants no package upload or publication rights.
+
+## Transaction recovery in local tests
+
+The [journal](src/transactions/journal.ts) is under test in the Workers
+runtime. The live observer cannot call it. Run `npm test -- test/journal.test.ts`
+to replay the Python planner fixture through SQLite, including object eviction.
+
+Each revision has an append-only history. The greatest committed version
+identifies the current checkpoint and phase. A caller must supply that
+version to change state. A plan records the verified digest of the exact
+Python handoff. Advancing a build increments the wave, sealing changes the
+checkpoint within that wave, and acceptance keeps the sealed checkpoint.
+Only an initial empty decision skips execution.
+
+The [attempt ledger](src/transactions/attempts.ts) records one dispatch
+intent per frozen wave operation before a network request. A build requires
+the digest of its release reservation manifest. The current test policy
+allows three attempts. A retry keeps the same reservation and gets a new
+attempt ID. A live lease can bind one GitHub run. An expired lease or a
+superseded revision cannot advance the journal.
+
+The caller must verify the planner source, reservation contents, GitHub run
+and evidence independently. The journal enforces ordering and identity.
+It does not issue GitHub requests, grant access to R2 or authorize a release.
