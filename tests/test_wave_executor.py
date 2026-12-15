@@ -21,13 +21,21 @@ class WaveExecutor(unittest.TestCase):
     def test_direct_execution_uses_one_tool_for_all_phases(self):
         args = WAVES.Execute(state=Path('state'), artifacts=Path('pool'), output=Path('out'),
                              cache=Path('cache'), rpmx='/pinned/rpmx', previous_candidate=Path('accepted'))
-        with patch.object(WAVES, 'load_state', side_effect=[{'pending': ['p']}, {'pending': []}]), \
+        with patch.object(WAVES, 'load_state', side_effect=[{'pending': ['p'], 'reused_from': {'commit': 'old'}}, {'pending': []}]), \
                 patch.object(WAVES, 'LocalExecutor') as worker, patch.object(WAVES.transaction, 'advance') as advance, \
                 patch.object(WAVES.transaction, 'seal') as seal, patch.object(WAVES.publication, 'pack'):
             WAVES.build(args)
         worker.assert_called_once_with(args.artifacts, args.cache, args.rpmx, args.previous_candidate)
         self.assertEqual(advance.call_args.args[0].rpmx, args.rpmx)
         self.assertEqual(seal.call_args.args[0].rpmx, args.rpmx)
+
+    def test_invalid_previous_candidate_stops_before_build(self):
+        args = WAVES.Execute(state=Path('state'), artifacts=Path('pool'), output=Path('out'),
+                             cache=Path('cache'), rpmx='unused', previous_candidate=Path('accepted'))
+        executor = Mock(spec=WAVES.Executor)
+        with patch.object(WAVES, 'load_state', return_value={'pending': ['p']}), self.assertRaisesRegex(ValueError, 'resume'):
+            WAVES.build(args, executor)
+        executor.build_wave.assert_not_called()
 
     def test_empty_transaction_does_not_build_accept_or_export(self):
         with tempfile.TemporaryDirectory() as temporary:

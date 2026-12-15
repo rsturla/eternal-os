@@ -262,7 +262,9 @@ Run all installed tests against rolling on a native host with the pinned rpmx.
 ```
 
 **Test published RPMs** runs this check weekly and on demand on both
-architectures. Require a successful full run before the first production
+architectures. Each scheduled or manual job records the current rolling commit
+in `generation.json` and rejects a change during the run. PR checks require
+the commit selected during planning. Require a successful full run before the first production
 promotion. These jobs have read-only access and never sign or publish.
 
 The main queue uses rebase, one concurrent build and one PR per group.

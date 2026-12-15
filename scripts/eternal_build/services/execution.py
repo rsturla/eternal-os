@@ -21,6 +21,8 @@ def build(args: Execute, executor: Executor | None = None) -> None:
         raise ValueError('max-waves must be positive')
     executor = executor or LocalExecutor(args.artifacts, args.cache, args.rpmx, args.previous_candidate)
     state = load_state(args.state)
+    if args.previous_candidate and not state.get('reused_from'):
+        raise ValueError('--previous-candidate requires a resumed transaction')
     if not state['pending'] and not state['builds']:
         return
     for iteration in range(args.max_waves):
