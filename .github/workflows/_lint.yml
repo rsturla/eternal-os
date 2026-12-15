@@ -2,6 +2,8 @@ name: Lint
 
 on:
   workflow_call:
+  push:
+    branches: [build-infrastructure]
 
 permissions:
   contents: read
@@ -16,7 +18,7 @@ jobs:
 
       - name: Identify the Python environment
         id: python
-        run: echo "version=$(python3 -VV | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(python3 -VV 2>&1 | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Restore static checks
         id: tools
@@ -27,9 +29,14 @@ jobs:
             ~/.cache/pre-commit
           key: lint-ubuntu-26.04-${{ runner.arch }}-${{ steps.python.outputs.version }}-${{ hashFiles('.github/workflows/_lint.yml', '.pre-commit-config.yaml') }}
 
-      - name: Install static checks
-        if: steps.tools.outputs.cache-hit != 'true'
+      - name: Verify or install static checks
         run: |
+          if [[ "${{ steps.tools.outputs.cache-hit }}" == true ]] &&
+              "$RUNNER_TEMP/pre-commit/bin/pre-commit" --version &&
+              "$RUNNER_TEMP/pre-commit/bin/mypy" --version; then
+            exit 0
+          fi
+          rm -rf "$RUNNER_TEMP/pre-commit" "$HOME/.cache/pre-commit"
           python3 -m venv "$RUNNER_TEMP/pre-commit"
           "$RUNNER_TEMP/pre-commit/bin/pip" install pre-commit==4.7.0 mypy==2.4.1 types-PyYAML==6.0.12.20261206
 

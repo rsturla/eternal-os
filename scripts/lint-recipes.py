@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -13,6 +14,9 @@ def main(root, rpmx, *args):
     if not recipes:
         sys.exit('no recipes found under packages/ or bootstrap/recipes/')
 
+    if not shutil.which(rpmx):
+        sys.exit(f'cannot execute rpmx: {rpmx}')
+
     def lint(recipe):
         return subprocess.run([rpmx, 'lint', recipe, *args], stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT)
@@ -20,8 +24,9 @@ def main(root, rpmx, *args):
     failed = False
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
         for recipe, result in zip(recipes, pool.map(lint, recipes)):
-            print(f'==> lint {recipe.relative_to(root)}', flush=True)
+            sys.stdout.buffer.write(f'==> lint {recipe.relative_to(root)}\n'.encode())
             sys.stdout.buffer.write(result.stdout)
+            sys.stdout.buffer.flush()
             if result.returncode:
                 failed = True
     return int(failed)
