@@ -69,7 +69,9 @@ acceptance check stops the release path.
 ### Cloudflare handoff
 
 Solid arrows show the **live staging observer**. Dashed arrows show the
-**planned scheduling loop**. The Worker currently records observations only.
+**planned scheduling loop**. The Worker records observations and publishes a
+[neutral check](../services/coordinator/README.md#staging-shadow-check).
+A `replan` report identifies a changed base. It does not start a build.
 The [full R2 replay](#shadow-a-candidate-in-private-storage) runs separately on a
 trusted machine. An optional [hosted smoke test](../services/coordinator/README.md#one-time-hosted-read)
 reads one manifest through the Worker. Neither can approve a merge or publish a release.
@@ -79,6 +81,8 @@ flowchart TD
     G["GitHub App"] -->|"Signed PR event and delivery ID"| W["TypeScript Worker · authenticate and filter"]
     W -->|"PR number, head, event base and body hash"| D["Durable Object · deduplicate and record"]
     H["GitHub API"] -->|"Current PR head and live main tip"| D
+    D -->|"Pending report and current delivery ID"| A["Storage alarm · recheck head and main"]
+    A -->|"Observed head and base comparison"| N["GitHub · neutral staging check"]
     D -.->|"Revision and checkpoint reference"| P["Python planner · select the next wave"]
     P -.->|"wave/v1 decision and snapshot digest"| C["Coordinator · schedule the wave"]
     C -.->|"Assignment, attempt and expiry"| J["GitHub Actions · native runners"]
@@ -93,7 +97,7 @@ flowchart TD
 | [Worker](../services/coordinator/src/github/webhook.ts) | Is the delivery authentic and eligible? | A validated PR observation. Forks and drafts cannot start work. |
 | [Durable Object](../services/coordinator/src/deliveries.ts) | Is this a duplicate, a stale head or a changed base? | A recorded observation or a request to replan. The base in the event can lag behind main. |
 | [Planner](../scripts/eternal_build/planner/handoff.py) | Which sources are ready against this snapshot? | A frozen decision bound to a transaction revision, checkpoint digest and wave number. |
-| Coordinator, planned | Which attempts may run, retry or expire? | A bounded assignment for work the planner selected. A retry gets a new attempt. |
+| [Coordinator fixture](../services/coordinator/src/transactions/journal.ts) | Which attempts may run, retry or expire? | A bounded assignment for work the planner selected. A retry gets a new attempt. |
 | Verifier, planned | Do these outputs match the authorized inputs and job? | Verified references for the planner. Uploading bytes grants no authority. |
 | Publisher | Does the accepted candidate match the integrated tree? | A signed generation for fresh container builds. Signing keys stay with the release job. |
 

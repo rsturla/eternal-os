@@ -161,8 +161,9 @@ jobs:
           echo "::add-mask::$jwt"
           url=https://eternal-build-staging.robertsturla.workers.dev/staging/dispatch
           for attempt in 1 2; do
-            status=$(curl -sS -o response.json -w '%{http_code}' -X POST \
+            status=$(curl --retry 2 --retry-delay 2 --max-time 15 -sS -o response.json -w '%{http_code}' -X POST \
               -H "Authorization: Bearer $jwt" -H "X-Assignment: $ASSIGNMENT" "$url")
+            echo "Fixture request $attempt received HTTP $status"
             if [[ "$CONFLICT" == true ]]; then
               [[ "$status" == 409 ]]
               jq -e '.claimed == false and .run == env.GITHUB_RUN_ID' response.json

@@ -9,6 +9,10 @@ const githubKeys = createRemoteJWKSet(new URL("/.well-known/jwks", issuer), {
 const ref = "refs/heads/build-infrastructure";
 const workflow = ".github/workflows/coordinator.yml";
 
+export function bearerToken(request: Request) {
+  return request.headers.get("authorization")?.match(/^Bearer ([\w.-]+)$/)?.[1];
+}
+
 export async function verifyRunner(
   jwt: string,
   env: Bindings,

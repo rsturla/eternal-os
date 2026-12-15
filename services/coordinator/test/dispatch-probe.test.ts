@@ -4,7 +4,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { dispatchProbe } from "../src/dispatch-probe";
 import { verifyRunner } from "../src/github/oidc";
 
-vi.mock("../src/github/oidc", () => ({ verifyRunner: vi.fn() }));
+vi.mock(import("../src/github/oidc"), async (original) => ({
+  ...(await original()),
+  verifyRunner: vi.fn(),
+}));
 const sha = "a".repeat(40);
 const bindings = { ...env, WEBHOOK_SECRET: "local", DISPATCH_PROBE_SHA: sha };
 function send(assignment: string, deploy = sha) {

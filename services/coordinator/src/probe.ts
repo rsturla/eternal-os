@@ -2,7 +2,7 @@
 import { sha256Hex } from "./sha256";
 import { z } from "zod";
 import { read, digest, verifyAssignment } from "./identity";
-import { verifyRunner } from "./github/oidc";
+import { bearerToken, verifyRunner } from "./github/oidc";
 import type { Bindings } from "./env";
 
 const probe = z.strictObject({
@@ -22,9 +22,7 @@ export async function replay(
   const config = env.STAGING_PROBE;
   if (!config || config === "disabled")
     return new Response(null, { status: 404 });
-  const bearer = request.headers
-    .get("authorization")
-    ?.match(/^Bearer ([\w.-]+)$/)?.[1];
+  const bearer = bearerToken(request);
   if (!bearer) return new Response(null, { status: 401 });
 
   const { sha, assignment, url, size } = probe.parse(JSON.parse(config));

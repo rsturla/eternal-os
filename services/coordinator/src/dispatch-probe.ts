@@ -1,5 +1,5 @@
 import type { Bindings } from "./env";
-import { verifyRunner } from "./github/oidc";
+import { bearerToken, verifyRunner } from "./github/oidc";
 
 export async function dispatchProbe(
   request: Request,
@@ -11,9 +11,7 @@ export async function dispatchProbe(
   const dispatch = request.headers.get("x-assignment");
   if (!dispatch || !/^(prepare|[a-f0-9]{64})$/.test(dispatch))
     return new Response(null, { status: 400 });
-  const jwt = request.headers
-    .get("authorization")
-    ?.match(/^Bearer ([\w.-]+)$/)?.[1];
+  const jwt = bearerToken(request);
   if (!jwt) return new Response(null, { status: 401 });
   let run: string;
   try {
