@@ -13,12 +13,14 @@ export async function verifyRunner(
   jwt: string,
   env: Bindings,
   sha: string,
-  assignment: string,
+  target: string | { dispatch: string },
   keys: JWTVerifyGetKey = githubKeys,
 ): Promise<string> {
+  const dispatch = typeof target !== "string";
+  const audience = dispatch ? "fixture:" + target.dispatch : target;
   const { payload } = await jwtVerify(jwt, keys, {
     issuer,
-    audience: `urn:eternal:staging:${assignment}`,
+    audience: `urn:eternal:staging:${audience}`,
     algorithms: ["RS256"],
     requiredClaims: ["exp", "iat", "nbf", "jti", "sub"],
     maxTokenAge: "5m",
@@ -38,7 +40,7 @@ export async function verifyRunner(
       sha: z.literal(sha),
       workflow_ref: z.literal(`${env.REPOSITORY}/${workflow}@${ref}`),
       workflow_sha: z.literal(sha),
-      event_name: z.literal("push"),
+      event_name: z.literal(dispatch ? "workflow_dispatch" : "push"),
       runner_environment: z.literal("github-hosted"),
       run_id: z.string().regex(/^[1-9][0-9]*$/),
       run_attempt: z.literal("1"),

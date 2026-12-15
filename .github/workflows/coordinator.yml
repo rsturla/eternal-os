@@ -1,5 +1,16 @@
 name: Build coordinator
 on:
+  workflow_dispatch:
+    inputs:
+      assignment:
+        description: Prepare the staging fixture or claim its assignment digest
+        type: string
+        required: true
+        default: prepare
+      expect_conflict:
+        description: Verify that a second run cannot claim this assignment
+        type: boolean
+        default: false
   push:
     branches: [build-infrastructure, main]
     paths: &inputs
@@ -19,6 +30,7 @@ permissions:
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-26.04
     defaults:
       run:
@@ -65,6 +77,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           STAGING_PROBE: ${{ github.sha == fromJSON(vars.ETERNAL_PROBE || '{}').sha && secrets.STAGING_PROBE || 'disabled' }}
+          PROBE_SHA: ${{ vars.STAGING_DISPATCH_PROBE == 'enabled' && github.sha || 'disabled' }}
           RECONCILE_PR: ${{ vars.STAGING_RECONCILE_PR }}
           WRANGLER_SEND_METRICS: 'false'
         run: |
@@ -72,7 +85,7 @@ jobs:
           config=$(mktemp --suffix=.json)
           trap 'rm -f "$config"' EXIT
           [[ -z "$RECONCILE_PR" || "$RECONCILE_PR" =~ ^[1-9][0-9]{0,9}$ ]]
-          jq -n '{STAGING_PROBE: env.STAGING_PROBE, RECONCILE: (env.GITHUB_SHA + ":" + env.RECONCILE_PR)}' > "$config"
+          jq -n '{STAGING_PROBE: env.STAGING_PROBE, DISPATCH_PROBE_SHA: env.PROBE_SHA, RECONCILE: (env.GITHUB_SHA + ":" + env.RECONCILE_PR)}' > "$config"
           ./node_modules/.bin/wrangler deploy --no-autoconfig --name eternal-build-staging --secrets-file "$config"
 
   replay:
@@ -127,3 +140,41 @@ jobs:
           echo "PR #$PR observation returned $result"
           [[ "$result" == observed || "$result" == replan ]]
           [[ "$(observe)" == duplicate ]]
+
+  dispatch-fixture:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/build-infrastructure' && vars.STAGING_DISPATCH_PROBE == 'enabled'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Exercise one frozen staging assignment
+        env:
+          ASSIGNMENT: ${{ inputs.assignment }}
+          CONFLICT: ${{ inputs.expect_conflict }}
+        shell: bash
+        run: |
+          [[ "$ASSIGNMENT" == prepare || "$ASSIGNMENT" =~ ^[0-9a-f]{64}$ ]]
+          audience="urn:eternal:staging:fixture:$ASSIGNMENT"
+          jwt=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -er '.value')
+          echo "::add-mask::$jwt"
+          url=https://eternal-build-staging.robertsturla.workers.dev/staging/dispatch
+          for attempt in 1 2; do
+            status=$(curl -sS -o response.json -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer $jwt" -H "X-Assignment: $ASSIGNMENT" "$url")
+            if [[ "$CONFLICT" == true ]]; then
+              [[ "$status" == 409 ]]
+              jq -e '.claimed == false and .run == env.GITHUB_RUN_ID' response.json
+            elif [[ "$ASSIGNMENT" == prepare ]]; then
+              [[ "$status" == 200 ]]
+              digest=$(jq -er '.assignment' response.json)
+              [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+              if [[ "$attempt" == 1 ]]; then first=$digest; fi
+              [[ "$digest" == "$first" ]]
+              echo "Prepared assignment $digest"
+            else
+              [[ "$status" == 200 ]]
+              jq -e '.claimed == true and .run == env.GITHUB_RUN_ID' response.json
+            fi
+          done
