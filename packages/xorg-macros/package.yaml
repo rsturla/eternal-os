@@ -49,4 +49,8 @@ outputs:
         packages: [pkgconf]
         script: |
           test "$(pkg-config --modversion xorg-macros)" = "1.20.2"
-          test -f "$(pkg-config --variable=datadir xorg-macros)/aclocal/xorg-macros.m4"
+      - name: macro-definition
+        packages: [bash-binsh, pkgconf, grep]
+        script: |
+          macros=$(pkg-config --variable=datadir xorg-macros)/aclocal/xorg-macros.m4
+          grep -Fqw 'XORG_MACROS_VERSION' "$macros"
