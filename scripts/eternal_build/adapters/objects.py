@@ -104,7 +104,8 @@ class R2:
         self.client = import_module('boto3').client(
             's3', region_name='auto', endpoint_url=f'https://{account}.r2.cloudflarestorage.com',
             aws_access_key_id=os.environ['R2_STAGING_ACCESS_KEY_ID'],
-            aws_secret_access_key=os.environ['R2_STAGING_SECRET_ACCESS_KEY'], config=config)
+            aws_secret_access_key=os.environ['R2_STAGING_SECRET_ACCESS_KEY'],
+            aws_session_token=os.environ.get('R2_STAGING_SESSION_TOKEN'), config=config)
 
     def create(self, ref: Object, source: BinaryIO) -> None:
         try:
