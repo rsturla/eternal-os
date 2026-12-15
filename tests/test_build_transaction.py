@@ -832,6 +832,21 @@ class TransactionReuse(unittest.TestCase):
             self.assertEqual(state['wave_start'], 4)
             self.assertNotIn('repositories', state)
 
+    def test_resume_rechecks_recipe_hash_even_when_git_inputs_match(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            before, args = self.snapshot(Path(temporary))
+            recipes = copy.deepcopy(before['catalog'])
+            recipes['z']['hash'] = 'new-hash'
+            with (patch.object(TX, 'capture', side_effect=self.capture),
+                  patch.object(TX, 'catalog', return_value=recipes),
+                  patch.object(TX, 'build_inputs', return_value='same'),
+                  patch.object(TX, 'baseline_packages', return_value=[]),
+                  patch.object(TX, 'emit'), patch.object(TX, 'select_wave', return_value=['z'])):
+                TX.reuse(args)
+            state = json.loads(args.state.read_text())
+            self.assertEqual(state['invalidated'], ['z'])
+            self.assertNotIn('z', state['reused_from']['packages'])
+
     def test_explicit_resume_rejects_changed_checkpoint_inputs_before_copying(self):
         with tempfile.TemporaryDirectory() as temporary:
             _, args = self.snapshot(Path(temporary))
