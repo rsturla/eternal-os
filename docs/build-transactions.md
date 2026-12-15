@@ -430,6 +430,13 @@ This comparison uses one conditional PUT per file. It does not support
 multipart uploads or cleanup. It does not grant permission to publish, replace
 GitHub artifacts or establish the identity of an untrusted producer.
 
+The native ABI suite mirrors the export-only candidate into a local store.
+It then commits a documentation change, resumes the sealed transaction and
+requires an empty build queue with identical build records. It re-runs
+acceptance and export under the new tree. For each candidate the test moves
+the original directory aside, restores from the store, verifies every file
+and compares the candidate manifest with its original bytes.
+
 #### First private R2 replay
 
 On 2026-12-15 two concurrent writers mirrored each x86_64 ABI fixture.

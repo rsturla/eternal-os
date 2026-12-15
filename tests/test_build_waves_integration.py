@@ -31,7 +31,8 @@ PACKAGES = ['wave-a', 'wave-b', 'wave-c', 'wave-d']
 def load(project, name):
     # Each fixture has its own checkout, recipe catalog and production inputs.
     modules = {'build-waves': 'execution', 'build-transaction': 'transaction',
-               'transaction-artifacts': 'publication', 'acceptance-inputs': 'acceptance_inputs'}
+               'transaction-artifacts': 'publication', 'acceptance-inputs': 'acceptance_inputs',
+               'shadow': 'shadow'}
     with patch.dict(sys.modules), patch.object(sys, 'path', [str(project / 'scripts'), *sys.path]):
         for key in list(sys.modules):
             if key == 'eternal_build' or key.startswith('eternal_build.'):
@@ -52,6 +53,13 @@ def command(project, *arguments, success=True):
     if success and result.returncode:
         raise AssertionError((project / 'commands.log').read_text()[-12000:])
     return result
+
+
+def copy_builds(source, destination):
+    """Carry forward the build artifacts without prior acceptance evidence."""
+    for path in source.iterdir():
+        if path.name.startswith(('source-w', 'binary-w')):
+            shutil.copytree(path, destination / path.name)
 
 
 @unittest.skipUnless(os.environ.get('RUN_RPM_INTEGRATION') == '1', 'set RUN_RPM_INTEGRATION=1 for real RPM builds')
@@ -205,6 +213,39 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
         self.assertEqual(restored, json.loads((work / 'artifacts' / receipt).read_text()))
         return size
 
+    def verify_candidate_recovery(self, project, work):
+        shadow = load(project, 'shadow')
+        store = shadow.objects.Local(project / '.work/candidate-store')
+        candidate = work / 'candidate'
+        index = (candidate / 'candidate.json').read_bytes()
+        state = json.loads((candidate / 'state.json').read_text())
+        root = shadow.mirror(store, candidate, state['tree'], state['commit'])
+        candidate.rename(work / 'original-candidate')
+        shadow.restore(store, root, candidate, state['tree'], state['commit'])
+        self.assertEqual((candidate / 'candidate.json').read_bytes(), index)
+
+    def verify_full_reuse(self, project, previous):
+        """Resume after a docs change with only source and binary artifacts."""
+        work = project / '.work/full-reuse'
+        pool = work / 'artifacts'
+        state = work / 'transaction/state.json'
+        before = json.loads((previous / 'transaction/state.json').read_text())
+        (project / 'README.md').write_text('ABI fixture with unchanged recipes.\n')
+        command(project, 'git', 'add', 'README.md')
+        command(project, 'git', '-c', 'user.name=RPM wave test', '-c', 'user.email=wave-test@example.invalid',
+                '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'docs: describe ABI fixture')
+        copy_builds(previous / 'artifacts', pool)
+        command(project, 'scripts/eternal-build', 'resume', '--previous', previous / 'transaction/state.json',
+                '--state', state, '--artifacts', pool, '--build-release', '300')
+        planned = json.loads(state.read_text())
+        self.assertNotEqual(planned['tree'], before['tree'])
+        self.assertEqual(planned['pending'], [])
+        self.assertEqual(planned['reused_from']['packages'], sorted(before['builds']))
+        command(project, 'scripts/eternal-build', 'execute', '--state', state, '--artifacts', pool,
+                '--output', work / 'candidate', '--cache', self.cache, '--rpmx', self.rpmx)
+        self.assertEqual(json.loads(state.read_text())['builds'], before['builds'])
+        self.verify_candidate_recovery(project, work)
+
     def test_clean_abi_transition(self):
         project = self.project('abi', chain=False)
         wave_fixture.abi_recipes(project, FIXTURE)
@@ -243,6 +284,9 @@ install -m 0644 LICENSE "$STAGE/usr/share/licenses/{package}/LICENSE"
             print(scenario, result, flush=True)
 
         abi_replay.verify_results(self.arch, results)
+        exported = project / '.work/export'
+        self.verify_candidate_recovery(project, exported)
+        self.verify_full_reuse(project, exported)
         report = {'event': 'complete', 'base': os.getenv('GITHUB_SHA', 'local'), 'arch': self.arch,
                   'attempt': int(os.getenv('GITHUB_RUN_ATTEMPT', '1')), 'results': results,
                   'expected': abi_replay.EXPECTED}
@@ -472,10 +516,7 @@ gcc -static gen.c -o "$STAGE/usr/bin/wave-c"
         command(project, 'git', '-c', 'user.name=RPM wave test', '-c', 'user.email=wave-test@example.invalid',
                 '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'wave-d: change installed marker')
         reused = project / '.work/reused-artifacts'
-        reused.mkdir()
-        for path in (project / '.work/artifacts').iterdir():
-            if path.name.startswith(('source-w', 'binary-w')):
-                shutil.copytree(path, reused / path.name)
+        copy_builds(project / '.work/artifacts', reused)
         state_path = project / '.work/reused/state.json'
         command(project, 'scripts/eternal-build', 'resume', '--previous',
                 '.work/transaction/state.json', '--state', state_path, '--artifacts', reused, '--build-release', '300')
