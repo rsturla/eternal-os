@@ -62,6 +62,10 @@ export async function webhook(
     delivery: delivery.toLowerCase(),
     body,
   });
+  return observationResponse(result);
+}
+
+export function observationResponse(result: import("../deliveries").Outcome) {
   const status = {
     observed: 200,
     replan: 202,

@@ -7,7 +7,7 @@
   "vars": {
     "REPOSITORY": "rsturla/eternal-os",
     "OWNER_ID": "112133344",
-    "SHADOW_CHECKS": false,
+    "SHADOW_CHECKS": true,
     "REPOSITORY_ID": "1449535699"
   },
   "durable_objects": {

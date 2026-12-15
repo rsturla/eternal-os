@@ -55,7 +55,11 @@ afterEach(async () => {
 });
 
 it("recovers pending reports after eviction and supersedes older deliveries", async () => {
-  read.mockResolvedValue({ tip: base });
+  read.mockImplementation(async (_, event) => ({
+    ...initial,
+    ...event,
+    tip: base,
+  }));
   report.mockResolvedValue(71);
   await withLedger(async (ledger) => {
     expect(await ledger.observe(initial)).toBe("observed");
@@ -74,18 +78,18 @@ it("recovers pending reports after eviction and supersedes older deliveries", as
 });
 
 it("does not let a late read replace the current head", async () => {
-  let resolve!: (value: { tip: string }) => void;
-  const promise = new Promise<{ tip: string }>((done) => {
+  let resolve!: (value: typeof initial & { tip: string }) => void;
+  const promise = new Promise<typeof initial & { tip: string }>((done) => {
     resolve = done;
   });
   read
     .mockReturnValueOnce(promise)
-    .mockResolvedValueOnce({ tip: base })
+    .mockResolvedValueOnce({ ...next, tip: base })
     .mockResolvedValueOnce("stale");
   await withLedger(async (ledger) => {
     const old = ledger.observe(initial);
     expect(await ledger.observe(next)).toBe("observed");
-    resolve({ tip: base });
+    resolve({ ...initial, tip: base });
     expect(await old).toBe("stale");
   });
   expect(await states()).toMatchObject([
@@ -94,7 +98,9 @@ it("does not let a late read replace the current head", async () => {
 });
 
 it("rechecks eligibility and stops reporting closed heads", async () => {
-  read.mockResolvedValueOnce({ tip: base }).mockResolvedValueOnce("stale");
+  read
+    .mockResolvedValueOnce({ ...initial, tip: base })
+    .mockResolvedValueOnce("stale");
   await withLedger((ledger) => ledger.observe(initial));
   expect(await wake()).toBeNull();
   expect(report).not.toHaveBeenCalled();
@@ -102,7 +108,9 @@ it("rechecks eligibility and stops reporting closed heads", async () => {
 });
 
 it("bounds recovery attempts through outages", async () => {
-  read.mockResolvedValueOnce({ tip: base }).mockResolvedValue("rate-limited");
+  read
+    .mockResolvedValueOnce({ ...initial, tip: base })
+    .mockResolvedValue("rate-limited");
   await withLedger((ledger) => ledger.observe(initial));
   for (const seconds of [30, 120, 600, 1800]) {
     const start = Date.now();
@@ -114,7 +122,11 @@ it("bounds recovery attempts through outages", async () => {
 });
 
 it("does not enqueue writes in the default read-only deployment", async () => {
-  read.mockResolvedValue({ tip: base });
+  read.mockImplementation(async (_, event) => ({
+    ...initial,
+    ...event,
+    tip: base,
+  }));
   await runInDurableObject(stub(), async (ledger, ctx) => {
     expect(await ledger.observe(initial)).toBe("observed");
     expect(await ctx.storage.getAlarm()).toBeNull();
@@ -123,7 +135,11 @@ it("does not enqueue writes in the default read-only deployment", async () => {
 });
 
 it("does not acknowledge an older delivery if a new head arrives during the write", async () => {
-  read.mockResolvedValue({ tip: base });
+  read.mockImplementation(async (_, event) => ({
+    ...initial,
+    ...event,
+    tip: base,
+  }));
   await withLedger(async (ledger) => {
     await ledger.observe(initial);
     report.mockImplementationOnce(async (_env, _row, _tip, isCurrent) => {

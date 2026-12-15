@@ -59,11 +59,11 @@ const mainRef = z.object({
 });
 
 export type CheckedRevision =
-  { tip: string } | "stale" | "rate-limited" | "unavailable";
+  (Revision & { tip: string }) | "stale" | "rate-limited" | "unavailable";
 
 export async function checkRevision(
   env: Bindings,
-  expected: Revision,
+  expected: { number: number; head?: string },
 ): Promise<CheckedRevision> {
   const { pull, branch } = await readRevision(env, expected.number);
   if (pull.status === 404) return "stale";
@@ -79,8 +79,13 @@ export async function checkRevision(
   if (
     !sameRepository(pr, env) ||
     pr.number !== expected.number ||
-    pr.head.sha !== expected.head
+    (expected.head !== undefined && pr.head.sha !== expected.head)
   )
     return "stale";
-  return { tip: mainRef.parse(await branch.json()).object.sha };
+  return {
+    number: pr.number,
+    head: pr.head.sha,
+    base: pr.base.sha,
+    tip: mainRef.parse(await branch.json()).object.sha,
+  };
 }
