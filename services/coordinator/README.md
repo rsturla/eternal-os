@@ -37,11 +37,34 @@ The CI workflow checks that generated types match the configuration.
    for the PR head and the live main ref. GitHub can return an older base
    in the PR response. Store the event base and the independently read tip.
    Return `replan` when they differ. This records intent only, with no dispatch.
-   A unique insert in SQLite handles deliveries
-   that race during that read. A failed read leaves the delivery eligible
+   If a concurrent observation wins during the GitHub read, check the
+   head again before recording the next observation. A failed read leaves the delivery eligible
    for retry. Redeliver failed events from GitHub during staging.
 4. `identity.ts` defines the execution records for future assignments. An
    observation does not authorize a build or satisfy a required check.
+
+## Optional shadow check
+
+The default `SHADOW_CHECKS: false` keeps the observer read-only. After the
+organization approves **Checks: Read and write** on the staging installation,
+set the boolean to `true` in `wrangler.jsonc`, regenerate types and push the
+change through the staging workflow. Keep **Eternal OS staging observer**
+out of required checks. It always completes with a neutral conclusion.
+It reports the event base and live main tip. It cannot verify build results.
+
+With reporting enabled, the Durable Object saves each observation and its
+pending report in one SQLite transaction. A new observation supersedes any
+pending report for that PR. A storage alarm reads the current head and main
+tip again, drops ineligible requests and asks GitHub for a separate checks-only
+token. Before creating a report it looks up the App's existing check by PR
+and commit. This lets it recover a lost response or update a changed base.
+The delivery ID fences late completions.
+
+The alarm retries after 30 seconds, 2 minutes, 10 minutes and 30 minutes.
+After five failed attempts the report becomes `blocked` and the Worker logs
+the delivery ID. A new eligible delivery starts a fresh attempt. Turning the
+flag off stops further writes. The previous reports remain in GitHub.
+No report can dispatch an Actions workflow or mark a transaction ready.
 
 ## Staging access
 
@@ -50,7 +73,7 @@ The CI workflow checks that generated types match the configuration.
 | `REPOSITORY`, `REPOSITORY_ID`, `OWNER_ID` | Pin the repository name and numeric ID in Wrangler |
 | `DELIVERIES` | Store delivery IDs, body digests, PR numbers, commit IDs and times |
 | `WEBHOOK_SECRET` | Verify GitHub webhook signatures |
-| `APP_ID`, `APP_PRIVATE_KEY`, `INSTALLATION_ID` | Sign a short-lived App JWT and request pull request read access for this repository only |
+| `APP_ID`, `APP_PRIVATE_KEY`, `INSTALLATION_ID` | Sign a short-lived App JWT and request separate repository-scoped tokens for PR reads and optional check writes |
 
 Use Cloudflare secrets for the webhook secret and App configuration. The
 private key must be PKCS#8 PEM. Never add the Cloudflare deployment token to

@@ -2,20 +2,28 @@ import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod";
 import type { Bindings } from "../env";
 
-const headers = {
+export const headers = {
   "User-Agent": "eternal-build-staging",
   Accept: "application/vnd.github+json",
 };
 
-const installation = z.object({
-  token: z.string().min(1),
-  permissions: z.strictObject({
-    pull_requests: z.literal("read"),
-    metadata: z.literal("read").optional(),
-  }),
-});
+const grants = { pull_requests: "read", checks: "write" } as const;
+type Scope = keyof typeof grants;
 
-async function installationToken(env: Bindings): Promise<string | undefined> {
+function installation(scope: Scope) {
+  return z.object({
+    token: z.string().min(1),
+    permissions: z.strictObject({
+      [scope]: z.literal(grants[scope]),
+      metadata: z.literal("read").optional(),
+    }),
+  });
+}
+
+export async function installationToken(
+  env: Bindings,
+  scope: Scope,
+): Promise<string | undefined> {
   // A partial or revoked installation must never silently fall back to anonymous reads.
   if (!env.APP_ID && !env.APP_PRIVATE_KEY && !env.INSTALLATION_ID) return;
   if (
@@ -47,16 +55,16 @@ async function installationToken(env: Bindings): Promise<string | undefined> {
       },
       body: JSON.stringify({
         repository_ids: [Number(env.REPOSITORY_ID)],
-        permissions: { pull_requests: "read" },
+        permissions: { [scope]: grants[scope] },
       }),
     },
   );
   if (!response.ok) throw new Error("Cannot authenticate GitHub installation");
-  return installation.parse(await response.json()).token;
+  return installation(scope).parse(await response.json()).token;
 }
 
 export async function readRevision(env: Bindings, number: number) {
-  const token = await installationToken(env);
+  const token = await installationToken(env, "pull_requests");
   const signal = AbortSignal.timeout(4000);
   function get(path: string) {
     return fetch(`https://api.github.com/repos/${env.REPOSITORY}/${path}`, {
