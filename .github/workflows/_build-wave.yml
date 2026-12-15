@@ -192,6 +192,8 @@ jobs:
           path: .work/acceptance/pool
           merge-multiple: true
       - name: Export verified source and accepted artifacts
+        env:
+          ACCEPTANCE_RUN: ${{ inputs.snapshot_run }}
         run: |
           ./scripts/eternal-build candidate pack --state .work/acceptance/transaction/state.json \
             --artifacts .work/acceptance/pool --output .work/release-candidate

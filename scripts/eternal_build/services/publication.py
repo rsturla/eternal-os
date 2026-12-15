@@ -100,6 +100,7 @@ def pack(args: Export) -> None:
     shutil.copy2(args.state, args.output / 'state.json')
     artifacts.write_json(args.output / 'candidate.json', {
         'schema': 1, 'commit': state['commit'], 'tree': state['tree'],
+        **({'inputs': int(os.environ['ACCEPTANCE_RUN'])} if os.getenv('ACCEPTANCE_RUN') else {}),
         'rpmx': (ROOT / '.rpmx-revision').read_text().strip(),
         'files': {path.relative_to(args.output).as_posix(): artifacts.digest(path)
                   for path in sorted(args.output.rglob('*')) if path.is_file()},

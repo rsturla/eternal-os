@@ -104,6 +104,10 @@ def source_cache(args):
         print('END_SOURCES', file=stream)
 
 
+def preparing():
+    return bool(os.getenv('INTEGRATION_URL') and os.getenv('GITHUB_REF_NAME', '').startswith('ci/prepare/'))
+
+
 def preflight(args):
     """Detect an empty selection without downloading a checkpoint or build tools."""
     from eternal_build.evidence import generation, provenance
@@ -123,6 +127,9 @@ def preflight(args):
         raise
 
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    if preparing():
+        outputs({'empty': True})
+        return
     if args.queue:
         subprocess.run(['git', 'merge-base', '--is-ancestor', args.base, head], check=True)
         refresh.queue_baseline(root, args.published, args.base)
@@ -159,6 +166,9 @@ def restore(args):
     if not args.run and args.previous_sha and not re.fullmatch('[0-9a-f]{40}', args.previous_sha):
         raise ValueError('invalid previous commit SHA')
     queue = getattr(args, 'queue', False)
+    if preparing():
+        args.previous_sha = os.environ['GITHUB_REF_NAME'].split('/')[-1]
+        args.ref = api(f'pulls/{args.pr_number}')['head']['ref']
     if queue:
         if not args.pr_number or not args.previous_sha or args.run:
             raise ValueError('queue restore requires the original PR identity')
@@ -233,8 +243,11 @@ def restore(args):
                     if args.run:
                         raise ValueError('incomplete or foreign wave checkpoint')
                     continue
-            revalidate = False
-            if not queue and getattr(args, 'published', None):
+            revalidate = preparing()
+            if revalidate:
+                if not (settled and same_pr and args.previous_sha == run['head_sha']):
+                    continue
+            elif not queue and getattr(args, 'published', None):
                 from eternal_build.evidence.generation import authenticate
                 from eternal_build.adapters.repository import read_remote
                 current = read_remote(args.published.rstrip('/') + '/build-state.json', json.load)
@@ -288,6 +301,25 @@ def queued_source(tree: str) -> str | None:
 def candidate(args):
     """Locate successful CI evidence for exactly the target tree, including rebases."""
     target = api(f'commits/{args.commit}')['commit']['tree']['sha']
+    if not args.run and getattr(args, 'include_queue', False) and os.getenv('INTEGRATION_URL'):
+        from eternal_build.services import integration
+        state = integration.read()['state']
+        snapshot = state['snapshot']
+        if state['commit'] == args.commit:
+            candidate = snapshot if snapshot and snapshot['commit'] == args.commit else None
+        else:
+            from eternal_build.services.queue import merged
+            matches = [a for number, a in state['ready'].items()
+                       if a['tree'] == target and merged(number, a, args.commit)]
+            if len(matches) != 1:
+                raise ValueError('no unique integrated release for the merged tree')
+            candidate = matches[0]['candidate']
+        if candidate:
+            integration.check_artifact(candidate)
+            outputs({'run': candidate['run'], 'source_sha': candidate['source'], 'skip': False})
+        else:
+            outputs({'skip': True})
+        return
     if args.run:
         runs = [api(f'actions/runs/{args.run}')]
         sources = None
@@ -346,6 +378,11 @@ def freshness(args):
     check_group(Path.cwd(), args.base, head, args.commit)
     # Titles can change without a push. Recheck the live title on the group tree.
     check_title(pull['title'], args.base)
+    if os.getenv('INTEGRATION_URL'):
+        from eternal_build.services import integration
+        tree = integration.git('rev-parse', args.commit + '^{tree}')
+        match = integration.wait_for_admission(args.pr_number, head, args.base, tree)
+        outputs({'prepared': 'accepted' if match['candidate'] else 'empty'})
     outputs({'head': head, 'ref': pull['head']['ref'], 'number': args.pr_number})
 
 
@@ -447,6 +484,17 @@ def status(sha, result, description, url=None):
             raise ValueError('invalid merge group ref')
         pull = api(f'pulls/{group[1]}')
         check_title(pull['title'], group[2])
+        if os.getenv('INTEGRATION_URL'):
+            from eternal_build.services import integration
+            if (pull['draft'] or pull['state'] != 'open' or pull['base']['ref'] != 'main'
+                    or api(f'git/ref/heads/{ref}')['object']['sha'] != sha
+                    or api('git/ref/heads/main')['object']['sha'] != group[2]):
+                raise ValueError('merge group is no longer current')
+            admission = integration.admit(integration.read()['state'], group[1], pull['head']['sha'],
+                                          group[2], integration.git('rev-parse', sha + '^{tree}'))
+            if admission['candidate']:
+                integration.check_artifact(admission['candidate'])
+                description = 'RPM closure and acceptance passed'
     api(f'statuses/{sha}', {'state': result, 'context': 'RPM transaction',
                           'description': description,
                           'target_url': url or f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'})

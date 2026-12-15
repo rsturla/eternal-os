@@ -45,9 +45,10 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 14
-      - name: Confirm no RPM changes
+      - name: Confirm empty or previously accepted transaction
         if: inputs.empty
         env:
+          INTEGRATION_URL: ${{ vars.INTEGRATION_URL }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: ./scripts/eternal-build github status --sha "$SOURCE_SHA" --result empty
       - name: Download the planned transaction

@@ -91,7 +91,15 @@ def initialise(args: Initialise) -> None:
     recipes = catalog(arches)
     previous: Published = {'hashes': {}}
     build_release = args.build_release
-    if (queue_base := getattr(args, 'queue_base', None)):
+    queue_base = getattr(args, 'queue_base', None)
+    baseline_url = args.base_url.rstrip('/') + '/rolling'
+    indexes = {}
+    if os.getenv('INTEGRATION_URL') and os.getenv('GITHUB_REF_NAME', '').startswith('ci/prepare/'):
+        from eternal_build.services.integration import baseline as integrated_baseline
+        previous, baseline_url, indexes = integrated_baseline(
+            args.published, args.published_base, args.state.parent / 'integrated')
+        build_release = max(args.build_release, previous.get('build_release', 0) + 1)
+    elif queue_base:
         from eternal_build.services.refresh import queue_baseline
         if not args.published:
             raise ValueError('queue requires a rolling repository')
@@ -126,9 +134,22 @@ def initialise(args: Initialise) -> None:
     baseline = {}
     for arch in arches:
         repository = args.state.parent / 'baseline' / arch
-        run('mergerepo_c', '--repo', args.base_url.rstrip('/') + '/rolling/' + arch,
+        source = baseline_url + '/' + arch
+        if indexes:
+            from eternal_build.adapters import repodata
+            pinned = args.state.parent / 'pinned' / arch
+            repodata.snapshot(source, pinned, None)
+            if digest(pinned / 'repodata/repomd.xml') != indexes[arch]:
+                raise ValueError('rolling index changed since confirmation')
+        run('mergerepo_c', '--repo', source,
             '--outputdir', repository, '--no-database', '--nogroups', '--noupdateinfo', '--compress-type=gz')
         baseline[arch] = baseline_packages(repository)
+        if indexes:
+            expected = baseline_packages(pinned)
+            for entry in expected:
+                entry['url'] = source + '/' + entry['url']
+            if sorted(expected, key=str) != sorted(baseline[arch], key=str):
+                raise ValueError('rolling packages differ from the pinned index')
     requirements = provenance.load()
     repair_reasons: dict[str, list[str]] = {}
     if requirements:

@@ -18,3 +18,10 @@ environment. Its `CLOUDFLARE_API_TOKEN` is scoped to the staging Worker.
 The account ID comes from `CLOUDFLARE_ACCOUNT_ID`. The Worker uses the
 existing `APP_ID`, `INSTALLATION_ID` and `APP_PRIVATE_KEY` secrets. It needs
 no storage credentials or signing keys.
+
+The `/integration` endpoint exposes public commit and artifact metadata.
+Only the configured branch's controller can update it. Each update uses
+a GitHub Actions OIDC audience bound to the request digest and an expected
+record version. Deployment checks the [staging pin](staging.json) and
+replays a stale write to verify rejection. See the
+[queue handoff](../../docs/build-transactions.md#prepared-merge-groups-staging).

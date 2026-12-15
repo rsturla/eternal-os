@@ -1,0 +1,38 @@
+name: Prepare queue
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency: prepare-queue
+jobs:
+  reconcile:
+    if: vars.INTEGRATION_URL != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: write
+      contents: write
+      id-token: write
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Confirm main and prepare open pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPLETED_WORKFLOW: ${{ github.event.workflow_run.name }}
+          INTEGRATION_URL: ${{ vars.INTEGRATION_URL }}
+          MAX_UNPUBLISHED: ${{ vars.MAX_UNPUBLISHED || '2' }}
+          INTEGRATION_PIN: ${{ vars.INTEGRATION_PIN }}
+          ROLLING_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}/rolling
+          PYTHONPATH: scripts
+        run: python3 -m eternal_build.services.queue
