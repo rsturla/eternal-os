@@ -8,9 +8,6 @@
 # Perl interpreter at run time. It is the reason Perl is imported in the same
 # wave: the alternative is carrying a second converter implementation.
 #
-# The release tarball ships the translated message catalogs, so the build does
-# not need msgfmt. Its own info pages are built with the `texi2any` this build
-# produces.
 schema: 2
 
 package:
@@ -29,16 +26,16 @@ package:
     product: texinfo
 
 sources:
-  - name: texinfo-7.3.tar.xz
-    kind: archive
-    digest: "sha512:fb1a16df67f870e79c31f4b96d8431d9c944eb84e5aa71e9d94890417ce63047918d55620fa63bd582232c47e9b412a6f95a11a2479f53f40e92e49bc018d926"
+  # Upstream tag texinfo-7.3
+  - name: texinfo-7.3
+    kind: git
+    digest: sha512:bde4dd5449613dafb71d470b0ee29a7e9b865a123fb5ece114516a511fcd7ee2b21861feb516d6f9b7b33cea17ec2dd4b739be1054a96084a7f6a784a1915beb
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/texinfo/texinfo-7.3.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/texinfo/texinfo-7.3.tar.xz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/texinfo.git
+        commit: 3fa5d8f7081ab2e38c5590ef852e0732a858bc3f
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
@@ -49,12 +46,15 @@ build:
   # finds into the texi2any shebang, so pin it to the path Perl actually owns.
   environment:
     PERL: /usr/bin/perl
-  packages: [gcc, make, bash, coreutils, perl, gawk, sed, grep, diffutils, findutils]
+  packages: [help2man, gcc, make, bash, coreutils, perl, gawk, sed, grep, diffutils, findutils, autoconf, automake, libtool, gettext, gperf, tar]
   sysroot: [ncurses-devel]
   pipeline:
+    - runs: |
+        sh autogen.sh
     - uses: autotools/configure
       with:
         args:
+          - HELP2MAN=/usr/bin/help2man
           # Keep texi2any independent of the build-time Perl ABI.
           - --disable-perl-xs
           - --disable-nls
