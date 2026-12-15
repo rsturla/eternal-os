@@ -22,6 +22,9 @@ def reuse(state, pool: Path, candidate: Path, run: int | None = None):
             continue
         before, after = inventory(old, arch), inventory(state, arch)
         for package in previous['packages']:
+            if package not in state['builds'] or package not in state['catalog'] or package not in old['builds']:
+                print(f'Test {package}/{arch}: package absent from one transaction')
+                continue
             build = state['builds'][package]
             bundle = pool / f"source-w{build['wave']}-{package}"
             profile = yaml.safe_load((bundle / 'test-profile.yaml').read_bytes())

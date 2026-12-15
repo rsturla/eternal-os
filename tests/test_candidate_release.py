@@ -108,6 +108,11 @@ class AcceptedCandidate(unittest.TestCase):
         EXPORT.pack(argparse.Namespace(state=self.root / 'state.json', artifacts=pool, output=output))
         EXPORT.verify_candidate(output, TREE, SHA)
 
+    def test_resumed_transaction_requires_acceptance_inputs(self):
+        state, _ = self.reuse_inputs()
+        with self.assertRaisesRegex(ValueError, 'missing acceptance inputs'):
+            EXPORT.check_acceptance(state, 'x86_64', {})
+
     def test_stale_receipt_cannot_be_rebound_to_changed_inputs(self):
         state, pool = self.reuse_inputs()
         acceptance.reuse(state, pool, self.candidate, 42)

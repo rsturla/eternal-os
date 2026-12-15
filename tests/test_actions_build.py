@@ -20,6 +20,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
     from eternal_build.adapters import github as ACTIONS
+    from eternal_build.planner import acceptance
 SHA = 'a' * 40
 
 
@@ -83,6 +84,30 @@ class WaveTransport(unittest.TestCase):
         (transaction / 'state.json').write_text(json.dumps(state))
         ACTIONS.save(transaction, context)
         return transaction
+
+    def test_only_sealed_rpms_are_linked_into_the_test_repository(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        transaction = self.snapshot(root)
+        state, context = ACTIONS.read(transaction)
+        args = argparse.Namespace(transaction=transaction, arch='x86_64', packages=['a'])
+        target = transaction / 'tests/repository/x86_64/a.rpm'
+        target.parent.mkdir(parents=True)
+        source = transaction / 'tests/pool/binary-w0-a-x86_64/a/x86_64'
+        source.mkdir(parents=True)
+        binary = source / 'a.rpm'
+        binary.write_bytes(b'candidate')
+        digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+        (source / 'source-manifest.json').write_text(json.dumps(
+            dict(package='a', arch=args.arch, binaries={'a.rpm': digest})))
+        with (patch.object(ACTIONS, 'read', return_value=(state, context)),
+              patch.object(acceptance, 'candidates', return_value=['a']),
+              patch.object(ACTIONS, 'download')):
+            with self.assertRaisesRegex(ValueError, 'differ from the sealed transaction'):
+                ACTIONS.test_inputs(args)
+            self.assertFalse(target.exists())
+            state['builds']['a']['targets'][args.arch]['rpms'][0]['sha256'] = digest
+            ACTIONS.test_inputs(args)
+            self.assertTrue(target.samefile(binary))
 
     def test_summary_carries_prior_runs_and_rebuild_decisions(self):
         with tempfile.TemporaryDirectory() as temporary:

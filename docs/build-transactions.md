@@ -243,9 +243,11 @@ Omit the option or explicitly request a CI checkpoint to force fresh tests.
 
 The planner reads rpmx's installed environment locks for each architecture.
 It checks the subject RPMs, recipe, source manifest, execution policy and
-checksums of installed inputs and competing providers. Index timestamps and
+checksums of installed inputs, competing providers and packages that
+conflict with or obsolete those inputs. Index timestamps and
 unrelated packages can change. Missing locks widen the comparison to the
-entire RPM inventory. Missing or expired candidate evidence schedules tests.
+entire RPM inventory. A report that omits a recorded environment lock fails
+verification. Missing or expired candidate evidence schedules tests.
 A checksum mismatch fails verification.
 
 An edit confined to output tests can use the published packages or the
