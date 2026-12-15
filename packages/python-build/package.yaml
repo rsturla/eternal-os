@@ -9,12 +9,14 @@ package:
   license: MIT
   upstream: https://build.pypa.io/
 sources:
-- name: build-1.6.1.tar.gz
-  kind: archive
-  digest: sha512:6d1a0704a8888cc3ad5728b9c47803248e4d393eeabfde0b6a338b5cacf69ee927b618d696a8e7f491cc596771d63868b490782e2775867ef98e9bc452b36d05
+# Upstream tag 1.6.1
+- name: build-1.6.1
+  kind: git
+  digest: sha512:71e5784a271526693c6a3570ee1ba30e7525a5dd2cefa229b022a8f6f6006c13c77ff96600950a07786181e841edd2e220941efa79df34307d25b024a24789c2
   locators:
-  - kind: https
-    url: https://files.pythonhosted.org/packages/bd/67/4898a44ea4f3f8e213b0954ec0aa0a16971d62a6212d6ea3931e97115b99/build-1.6.1.tar.gz
+  - kind: git
+    url: https://github.com/pypa/build.git
+    commit: 89cccef40df9011f03bec18cf52c53d1096ed6ee
   extract:
     format: tar.gz
     strip-components: 1
