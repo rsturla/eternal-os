@@ -101,16 +101,71 @@ outputs:
         - filesystem(unmerged-sbin-symlinks) = 1
       conflicts:
         - filesystem < 3.18
+    tests:
+      - name: installed-merged-usr
+        packages: [bash-binsh, coreutils]
+        script: |
+          for name in bin sbin lib lib64; do
+            test "$(readlink "/$name")" = "usr/$name"
+          done
+      - name: installed-runtime-links
+        packages: [bash-binsh, coreutils]
+        script: |
+          test "$(readlink "/var/run")" = ../run
+          test "$(readlink "/var/lock")" = ../run/lock
+      - name: installed-standard-directories
+        packages: [bash-binsh, coreutils]
+        script: |
+          for path in /usr/bin /usr/lib /usr/lib64 /usr/local/share /var/cache /var/lib /var/log /var/empty; do
+            test -d "$path"
+            test ! -L "$path"
+            test "$(stat -c %a "$path")" = 755
+          done
+      - name: installed-root-home
+        packages: [bash-binsh, coreutils]
+        script: |
+          test "$(stat -c %a "/root")" = 700
+      # The sandbox mounts /tmp. Check its packaged mode in the payload below.
+      - name: installed-var-tmp
+        packages: [bash-binsh, coreutils]
+        script: |
+          test -d /var/tmp
+          test ! -L /var/tmp
+          test "$(stat -c %a /var/tmp)" = 1777
 
 tests:
-  - name: layout
+  - name: payload-merged-usr
+    packages: [bash-binsh, coreutils]
     script: |
-      test -L "$TEST_PACKAGE_ROOT/bin" && test "$(readlink "$TEST_PACKAGE_ROOT/bin")" = usr/bin
-      test -L "$TEST_PACKAGE_ROOT/sbin" && test "$(readlink "$TEST_PACKAGE_ROOT/sbin")" = usr/sbin
-      test -L "$TEST_PACKAGE_ROOT/lib" && test "$(readlink "$TEST_PACKAGE_ROOT/lib")" = usr/lib
-      test -L "$TEST_PACKAGE_ROOT/lib64" && test "$(readlink "$TEST_PACKAGE_ROOT/lib64")" = usr/lib64
-      test -d "$TEST_PACKAGE_ROOT/usr/bin" && test -d "$TEST_PACKAGE_ROOT/usr/lib64"
-      test "$(stat -c %a "$TEST_PACKAGE_ROOT/tmp")" = 1777
+      for name in bin sbin lib lib64; do
+        test "$(readlink "$TEST_PACKAGE_ROOT/$name")" = "usr/$name"
+      done
+  - name: payload-runtime-links
+    packages: [bash-binsh, coreutils]
+    script: |
+      test "$(readlink "$TEST_PACKAGE_ROOT/var/run")" = ../run
+      test "$(readlink "$TEST_PACKAGE_ROOT/var/lock")" = ../run/lock
+  - name: payload-standard-directories
+    packages: [bash-binsh, coreutils]
+    script: |
+      for path in /usr/bin /usr/lib /usr/lib64 /usr/local/share /var/cache /var/lib /var/log /var/empty; do
+        test -d "$TEST_PACKAGE_ROOT$path"
+        test ! -L "$TEST_PACKAGE_ROOT$path"
+        test "$(stat -c %a "$TEST_PACKAGE_ROOT$path")" = 755
+      done
+  - name: payload-root-home
+    packages: [bash-binsh, coreutils]
+    script: |
       test "$(stat -c %a "$TEST_PACKAGE_ROOT/root")" = 700
-      test "$(stat -c %a "$TEST_PACKAGE_ROOT/var/empty")" = 755
+  - name: payload-temporary-directories
+    packages: [bash-binsh, coreutils]
+    script: |
+      for path in /tmp /var/tmp; do
+        test -d "$TEST_PACKAGE_ROOT$path"
+        test ! -L "$TEST_PACKAGE_ROOT$path"
+        test "$(stat -c %a "$TEST_PACKAGE_ROOT$path")" = 1777
+      done
+  - name: mount-table
+    packages: [bash-binsh, coreutils]
+    script: |
       test "$(readlink "$TEST_PACKAGE_ROOT/etc/mtab")" = /proc/mounts

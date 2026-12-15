@@ -86,43 +86,113 @@ outputs:
           mode: "0750"
           user: root
           group: root
+    tests:
+      - name: installed-directories
+        packages: [bash-binsh, coreutils]
+        script: |
+          for path in /etc/eternal /usr/lib/eternal /usr/share/eternal /var/lib/eternal; do
+            test -d "$path"
+            test ! -L "$path"
+            test "$(stat -c %a "$path")" = 755
+          done
+      - name: installed-private-log-directory
+        packages: [bash-binsh, coreutils]
+        script: |
+          path="/var/log/eternal"
+          test -d "$path"
+          test ! -L "$path"
+          test "$(stat -c %a "$path")" = 750
+      - name: installed-marker
+        packages: [bash-binsh, coreutils, diffutils]
+        script: |
+          marker="/usr/lib/eternal/baselayout"
+          test -f "$marker"
+          test ! -L "$marker"
+          test "$(stat -c %a "$marker")" = 644
+          printf 'Eternal Linux base layout\n' | cmp - "$marker"
+      - name: localhost-v4
+        packages: [python-3.15]
+        script: |
+          python3.15 -I - <<'PY'
+          import socket
+          results = socket.getaddrinfo("localhost", "https", socket.AF_INET, socket.SOCK_STREAM)
+          assert {entry[4][:2] for entry in results} == {("127.0.0.1", 443)}, results
+          PY
+      - name: localhost-v6
+        packages: [python-3.15]
+        script: |
+          python3.15 -I - <<'PY'
+          import socket
+          results = socket.getaddrinfo("localhost", "https", socket.AF_INET6, socket.SOCK_STREAM)
+          assert {entry[4][:2] for entry in results} == {("::1", 443)}, results
+          PY
+      - name: dns-service
+        packages: [python-3.15]
+        script: |
+          python3.15 -I - <<'PY'
+          import socket
+          assert socket.getservbyname("domain", "udp") == 53
+          PY
+      - name: protocol-numbers
+        packages: [python-3.15]
+        script: |
+          python3.15 -I - <<'PY'
+          import socket
+          assert socket.getprotobyname("tcp") == socket.IPPROTO_TCP
+          assert socket.getprotobyname("udp") == socket.IPPROTO_UDP
+          PY
+      - name: root-account
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          test "$(id -u root)" = 0
+          test "$(id -g root)" = 0
+          grep -Fx 'root:!:0:0:root:/root:/bin/sh' /etc/passwd
+      - name: nobody-account
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          test -x /usr/bin/false
+          test "$(id -u nobody)" = 65534
+          test "$(id -g nobody)" = 65534
+          test "$(id -gn nobody)" = nobody
+          grep -Fx 'nobody:!:65534:65534:Unprivileged user:/:/usr/bin/false' /etc/passwd
+      - name: host-resolution-order
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          grep -Fx 'hosts: files dns' /etc/nsswitch.conf
+      - name: login-shell
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          grep -Fx /bin/sh /etc/shells
+      - name: default-locale
+        packages: [bash-binsh, coreutils]
+        script: |
+          env -u LANG /bin/sh -c '. /etc/profile; test "$LANG" = C.UTF-8'
+      - name: preserve-locale
+        packages: [bash-binsh, coreutils]
+        script: |
+          LANG=C /bin/sh -c '. /etc/profile; test "$LANG" = C'
 
 tests:
-  - name: layout
+  - name: payload-directories
+    packages: [bash-binsh, coreutils]
     script: |
-      test -d "$TEST_PACKAGE_ROOT/etc/eternal"
-      test -d "$TEST_PACKAGE_ROOT/usr/lib/eternal"
-      test -d "$TEST_PACKAGE_ROOT/usr/share/eternal"
-      test -d "$TEST_PACKAGE_ROOT/var/lib/eternal"
-      test -d "$TEST_PACKAGE_ROOT/var/log/eternal"
-      test -f "$TEST_PACKAGE_ROOT/usr/lib/eternal/baselayout"
-  - name: local-resolution
-    packages: [python-3.15]
+      for path in /etc/eternal /usr/lib/eternal /usr/share/eternal /var/lib/eternal; do
+        test -d "$TEST_PACKAGE_ROOT$path"
+        test ! -L "$TEST_PACKAGE_ROOT$path"
+        test "$(stat -c %a "$TEST_PACKAGE_ROOT$path")" = 755
+      done
+  - name: payload-private-log-directory
+    packages: [bash-binsh, coreutils]
     script: |
-      python3.15 - <<'PY'
-      import socket
-      for family, address in [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")]:
-          results = socket.getaddrinfo("localhost", "https", family, socket.SOCK_STREAM)
-          assert {entry[4][:2] for entry in results} == {(address, 443)}, results
-      assert socket.getservbyname("domain", "udp") == 53
-      assert socket.getprotobyname("tcp") == socket.IPPROTO_TCP
-      assert socket.getprotobyname("udp") == socket.IPPROTO_UDP
-      PY
-  - name: account-lookup
-    packages: [coreutils, grep]
+      path="$TEST_PACKAGE_ROOT/var/log/eternal"
+      test -d "$path"
+      test ! -L "$path"
+      test "$(stat -c %a "$path")" = 750
+  - name: payload-marker
+    packages: [bash-binsh, coreutils, diffutils]
     script: |
-      test "$(id -u root)" = 0
-      test "$(id -g root)" = 0
-      grep -qx 'root:!:0:0:root:/root:/bin/sh' /etc/passwd
-      test -x /usr/bin/false
-      test "$(id -u nobody)" = 65534
-      test "$(id -g nobody)" = 65534
-      test "$(id -gn nobody)" = nobody
-      grep -qx 'nobody:!:65534:65534:Unprivileged user:/:/usr/bin/false' /etc/passwd
-  - name: login-defaults
-    packages: [bash-binsh, coreutils, grep]
-    script: |
-      grep -qx 'hosts: files dns' /etc/nsswitch.conf
-      grep -qx /bin/sh /etc/shells
-      env -u LANG /bin/sh -c '. /etc/profile; test "$LANG" = C.UTF-8'
-      LANG=C /bin/sh -c '. /etc/profile; test "$LANG" = C'
+      marker="$TEST_PACKAGE_ROOT/usr/lib/eternal/baselayout"
+      test -f "$marker"
+      test ! -L "$marker"
+      test "$(stat -c %a "$marker")" = 644
+      printf 'Eternal Linux base layout\n' | cmp - "$marker"
