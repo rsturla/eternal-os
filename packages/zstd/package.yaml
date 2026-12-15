@@ -18,12 +18,14 @@ package:
     product: zstd
 
 sources:
-  - name: zstd-1.5.7.tar.gz
-    kind: archive
-    digest: "sha512:b4de208f179b68d4c6454139ca60d66ed3ef3893a560d6159a056640f83d3ee67cdf6ffb88971cdba35449dba4b597eaa8b4ae908127ef7fd58c89f40bf9a705"
+  # Upstream tag v1.5.7
+  - name: zstd-1.5.7
+    kind: git
+    digest: sha512:1db008462ac4f4517f5c7b95d2d4e04634a1e709a7181a05baa3998c4e73e1efb94b327e4f628ced58ed408d4cbe9c4c97da2e21d49d0d82e88626a8dd6f09d5
     locators:
-      - kind: https
-        url: https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+      - kind: git
+        url: https://github.com/facebook/zstd.git
+        commit: f8745da6ff1ad1e7bab384bd1f9d742439278e99
     extract:
       format: tar.gz
       strip-components: 1
