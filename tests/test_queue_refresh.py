@@ -71,6 +71,32 @@ class QueueRefresh(unittest.TestCase):
         self.assertEqual(self.now, initial)
         self.assertFalse((self.args.state.parent / 'readiness').exists())
 
+    def test_preparation_keeps_independent_builds_and_schedules_changed_locks(self):
+        arches = ('x86_64', 'aarch64')
+        self.old = checkpoint(completed={'app': 0, 'other': 0}, wave=1, arches=arches)
+        for name, build in self.old['builds'].items():
+            for target in build['targets'].values():
+                target['rpms'][0].update(source=name, provides=[name])
+        self.now = checkpoint(pending=['app', 'other'], arches=arches, commit='combined')
+        self.now.update(tree='new', published={'hashes': {'other': 'new'}})
+        for arch in arches:
+            self.write(self.root / 'readiness/wave-0/other' / arch, arch)
+        self.record.side_effect = lambda directory, name, arch: {
+            'view': {}, 'consumed': [], 'binaries': {name + '.rpm': 'a' * 64}}
+
+        def probe(tool, recipe, arch, snapshot, cache, output, release):
+            if recipe.parent.name == 'app' and arch == 'aarch64':
+                return {'reason': 'changed dependency'}
+            self.write(output, arch)
+
+        self.resolve.side_effect = probe
+        with patch.object(refresh.github, 'preparing', return_value=True):
+            self.assertTrue(self.run_refresh())
+        self.assertEqual(self.resolve.call_count, 4)
+        self.assertEqual(self.now['invalidated'], ['app'])
+        self.assertEqual(self.now['reused_from']['packages'], ['other'])
+        self.assertEqual(set(transaction.next_packages(self.now)), {'app'})
+
     def test_docs_only_skips_resolution(self):
         self.now['published'] = self.old['published']
         self.assertTrue(self.run_refresh())

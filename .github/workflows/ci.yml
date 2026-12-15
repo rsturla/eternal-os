@@ -188,3 +188,22 @@ jobs:
       snapshot_run: ${{ inputs.snapshot_run }}
       wave: ${{ inputs.wave }}
       source_sha: ${{ inputs.source_sha }}
+
+  notify-queue:
+    name: Notify the queue controller
+    needs: [plan, packages, blocked, wave]
+    if: >-
+      always() && github.event_name == 'workflow_dispatch'
+      && startsWith(github.ref_name, 'ci/prepare/')
+      && (failure() || inputs.phase == 'accept' || needs.plan.outputs.empty == 'true')
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: write
+    steps:
+      - name: Reconcile completed preparation on main
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/queue.yml/dispatches" \
+            -f ref=main -f "inputs[completed_run]=$GITHUB_RUN_ID"

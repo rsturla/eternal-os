@@ -141,7 +141,7 @@ sequenceDiagram
 The controller reads Git objects from the proposed tree without running its
 code. Automatic preparation is restricted to packages and Markdown documentation.
 Infrastructure changes use the original merge group checks. The controller
-never dispatches a workflow from a proposed infrastructure change. Only CI runs on `ci/prepare/<PR>/<base>/<head>`. The combined Git tree
+never dispatches a workflow from a proposed infrastructure change. Only CI runs on `ci/prepare/<PR>/<base>/<source>/<head>`. The combined Git tree
 covers the recipes, build policy, tests and tooling. An obsolete preparation
 cannot authorize a different head or base. The required lint job can reuse
 a successful preparation lint run for the same tree and base. Otherwise it
@@ -157,9 +157,23 @@ re-enqueue. A new merge request requires new intent.
 The controller selects up to three PRs per pass in GitHub queue order.
 For A, B and C it constructs the trees for main + A, main + A + B and
 main + A + B + C. It fetches each PR head and checks both parents locally.
-A test-only or documentation change can start the next preparation immediately.
-For an RPM change the next preparation needs its predecessor's accepted
-repository. A conflict or an infrastructure change stops the prediction.
+Each preparation starts against the latest available RPM snapshot. The
+controller can dispatch B and C while A still builds. A conflict or an
+infrastructure change stops the prediction.
+
+When A supplies an accepted repository, the controller lets B finish any
+active build. It then starts a fresh plan on that repository. Only a
+checkpoint for the same PR head and combined tree can supply provisional
+binaries. The planner checks dependency locks on both architectures. It
+rebuilds packages with changed inputs and any affected consumers. Missing
+evidence or incompatible plans can require a complete rebuild. The same
+checks apply to C as its predecessors finish.
+
+The merge group never dispatches an RPM build. It waits for independent
+preparation CI and rejects a confirmed failure for its current base and
+head. A provisional result cannot pass or fail a different group. Preparation
+CI requests reconciliation on main when it finishes. Scheduled reconciliation
+also checks for missed completions.
 Extra slots can prepare unqueued PRs against the current main commit.
 
 Speculative results cannot authorize a merge. After a rebase, the controller

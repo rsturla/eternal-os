@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 
-from eternal_build.adapters import repository, rpmx
+from eternal_build.adapters import github, repository, rpmx
 from eternal_build.adapters.storage import load_state, readiness_lock
 from eternal_build.domain.model import Published, Transaction
 from eternal_build.evidence import generation
@@ -67,6 +67,7 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
         return False
     artifacts = args.artifacts
     locks = []
+    invalidated: set[str] = set()
     for name, build in old['builds'].items():
         for arch, target in build['targets'].items():
             if not args.queue_base:
@@ -130,13 +131,21 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
             for (name, arch), result in sorted(results.items()):
                 if result is not None:
                     print(f'Checkpoint inputs changed for {name}/{arch}: {result}', file=sys.stderr)
-                    return False
+                    if args.queue_base or not github.preparing():
+                        return False
+                    invalidated.add(name)
+            if invalidated == set(old['builds']):
+                return False
+            if invalidated:
+                # The existing wave planner replaces these providers and
+                # propagates any changes to their consumers before sealing.
+                trial['invalidated'] = sorted(invalidated)
     # A refreshed PR may face another base change at queue admission.
     # Preserve the original readiness locks for that next comparison.
     for path in locks:
         destination = args.state.parent / path
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(previous.parent / path, destination)
-    trial['reused_from'] = {'commit': old['commit'], 'tree': old['tree'], 'packages': sorted(old['builds'])}
+    trial['reused_from'] = {'commit': old['commit'], 'tree': old['tree'], 'packages': sorted(set(old['builds']) - invalidated)}
     current.update(trial)
     return True

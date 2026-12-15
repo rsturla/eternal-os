@@ -9,6 +9,9 @@ on:
     - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
+      completed_run:
+        description: Preparation run that requested reconciliation
+        type: string
       bootstrap:
         description: Seed the main coordinator from INTEGRATION_PIN before activation
         type: boolean
@@ -38,6 +41,7 @@ jobs:
       - name: Confirm main and prepare open pull requests
         env:
           GH_TOKEN: ${{ github.token }}
+          COMPLETED_PREPARATION: ${{ inputs.completed_run }}
           COMPLETED_WORKFLOW: ${{ github.event.workflow_run.name }}
           INTEGRATION_URL: ${{ vars.INTEGRATION_URL || 'https://eternal-build-production.robertsturla.workers.dev/integration' }}
           BOOTSTRAP: ${{ inputs.bootstrap && !vars.INTEGRATION_URL }}

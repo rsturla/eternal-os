@@ -10,7 +10,7 @@ import time
 
 from eternal_build.adapters import github, repository
 from eternal_build.planner.inputs import check_overlap
-from eternal_build.services import integration, production, publication, refresh
+from eternal_build.services import integration, production, publication
 from eternal_build.services.integration import git
 
 
@@ -20,17 +20,38 @@ def merged(number, admission, commit):
             and pull['head']['sha'] == admission['head'] and bool(github.queued_source(admission['tree'])))
 
 
-def evidence(attempt, state):
-    """Only a successful CI run on this exact preparation can admit its artifacts."""
+def outcome(attempt):
+    """Ignore pending statuses, other workflows and failures from earlier retries."""
     source = attempt['source']
     statuses = github.api(f'commits/{source}/status')['statuses']
     status = next((s for s in statuses if s['context'] == 'RPM transaction'), None)
-    if not status or status['state'] != 'success':
+    if not status or status['state'] == 'pending':
         return None
-    run = github.api(f"actions/runs/{int(status['target_url'].split('/')[-1])}")
+    run_id = int(status['target_url'].split('/')[-1])
+    run = github.api(f'actions/runs/{run_id}')
+    # The last CI job can dispatch reconciliation before GitHub closes its run.
+    if str(run_id) == os.getenv('COMPLETED_PREPARATION'):
+        for _ in range(6):
+            if run['conclusion']:
+                break
+            time.sleep(5)
+            run = github.api(f'actions/runs/{run_id}')
     if (run['head_branch'] != attempt['ref'] or run['path'] != '.github/workflows/ci.yml' or run['head_sha'] != source
-            or run['event'] != 'workflow_dispatch' or run['conclusion'] != 'success'):
+            or run['event'] != 'workflow_dispatch' or run['id'] < attempt['run'] or not run['conclusion']):
         return None
+    if status['state'] != 'success' or run['conclusion'] != 'success':
+        attempt['blocked'] = f"preparation failed in CI run {run['id']}"
+        return None
+    return status, run
+
+
+def evidence(attempt, state):
+    """Only a successful CI run on this exact preparation can admit its artifacts."""
+    source = attempt['source']
+    completed = outcome(attempt)
+    if not completed:
+        return None
+    status, run = completed
     if status['description'] == 'No RPM changes':
         if run['id'] != attempt['run']:
             raise ValueError('empty selection must come from the dispatched start run')
@@ -66,13 +87,24 @@ def prepare(state, pull, parent=None):
     generation = snapshot['digest'] if snapshot else state['generation']
     base_tree = git('rev-parse', base + '^{tree}')
     attempt = state['attempts'].get(number, {})
-    if (attempt.get('head'), attempt.get('base_tree'), attempt.get('generation')) != (head, base_tree, generation):
+    previous = None
+    if (attempt.get('head'), attempt.get('base_tree')) != (head, base_tree):
         attempt = {}
     if attempt and attempt['base'] != base:
         # A real GitHub rebase can have different ancestry than our prediction.
         check_overlap(Path.cwd(), base, head)
         if git('merge-tree', '--write-tree', base, head) != attempt['tree']:
             attempt = {}
+    if attempt and attempt['generation'] != generation:
+        # Keep an in-flight build alive. Its output can supply binaries and
+        # locks, but only a new plan against the new parent can admit them.
+        state['ready'].pop(number, None)
+        if attempt.get('run'):
+            if attempt.get('verified') or outcome(attempt):
+                previous = dict(ref=attempt['ref'], source=attempt['source'], tree=attempt['tree'])
+            elif not attempt.get('blocked') and time.time() - attempt['sent'] < 3600:
+                return
+        attempt = {}
     if attempt.get('verified') and attempt['verified']['candidate']:
         try:
             integration.check_artifact(attempt['verified']['candidate'])
@@ -96,13 +128,17 @@ def prepare(state, pull, parent=None):
             raise ValueError('automatic preparation only supports packages and documentation')
         source = git('-c', 'user.name=Queue preparation', '-c', 'user.email=queue@users.noreply.github.com',
                      'commit-tree', tree, '-p', base, '-p', head, '-m', f'Prepare #{number} on {generation}')
-        ref = f'ci/prepare/{number}/{base}/{head}'
+        if previous and previous['tree'] != tree:
+            previous = None
+        ref = f'ci/prepare/{number}/{base}/{source}/{head}'
         target = 'refs/heads/' + ref
         remote = git('ls-remote', 'origin', target).split()
         observed = remote[0] if remote else ''
         git('push', f'--force-with-lease={target}:{observed}', 'origin', f'{source}:{target}')
         attempt = dict(ref=ref, source=source, tree=tree, count=0, sent=0, base=base, head=head,
                        base_tree=base_tree, generation=generation, snapshot=snapshot)
+        if previous:
+            attempt['previous'] = previous
         state['attempts'][number] = attempt
     ref = attempt['ref']
     attempt['future'] = future
@@ -113,6 +149,7 @@ def prepare(state, pull, parent=None):
                    and job['head_sha'] == attempt['source'] and job['head_branch'] == ref for job in jobs):
             raise ValueError('missing successful lint on the prepared merge')
         attempt['verified'] = result
+        attempt.pop('previous', None)
     if attempt.get('verified'):
         if not future:
             state['ready'][number] = dict(head=head, base=base, tree=attempt['tree'], lint=attempt['run'],
@@ -125,11 +162,13 @@ def prepare(state, pull, parent=None):
     runs = github.api(f"actions/workflows/ci.yml/runs?head_sha={attempt['source']}&per_page=100")['workflow_runs']
     if any(run['head_branch'] == ref and run['status'] != 'completed' for run in runs):
         return
-    if attempt['count'] >= 2 and os.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch':
+    manual = os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch' and not os.getenv('COMPLETED_PREPARATION')
+    if attempt['count'] >= 2 and not manual:
         attempt['blocked'] = 'preparation retry limit reached; rerun Prepare queue'
         raise ValueError(attempt['blocked'])
     dispatched = github.api('actions/workflows/ci.yml/dispatches', {
         'ref': ref, 'inputs': {'phase': 'start', 'pr_number': number}})
+    attempt.pop('blocked', None)
     attempt.update(run=dispatched['workflow_run_id'], sent=int(time.time()), count=attempt['count'] + 1)
 
 
@@ -168,7 +207,7 @@ def stage_publication(state):
 
 
 def successor(attempt):
-    """Predict no publication only for changes that leave rolling usable."""
+    """Extend the Git chain immediately using the latest available RPM snapshot."""
     if not attempt or not attempt.get('run') or attempt.get('blocked'):
         return None
     result = attempt.get('verified')
@@ -176,8 +215,6 @@ def successor(attempt):
     if result and result['candidate']:
         candidate = result['candidate']
         snapshot = dict(candidate, commit=attempt['source'])
-    elif not result and not refresh.covers(Path.cwd(), attempt['base'], attempt['source']):
-        return None
     return attempt['source'], snapshot
 
 
@@ -261,11 +298,15 @@ def reconcile():
             record = integration.save(record, state)
     if state != record['state']:
         integration.save(record, state)
-    for number, old in previous.items():
-        if old['ref'] != state['attempts'].get(number, {}).get('ref'):
-            # Only delete our original scratch SHA, even if someone moved the ref.
-            ref = 'refs/heads/' + old['ref']
-            git('push', f"--force-with-lease={ref}:{old['source']}", 'origin', ':' + ref)
+    # A replacement planner must still be able to fetch its provisional SHA.
+    for ref, source in (references(previous) - references(state['attempts'])):
+        target = 'refs/heads/' + ref
+        git('push', f'--force-with-lease={target}:{source}', 'origin', ':' + target)
+
+
+def references(attempts):
+    return {(entry['ref'], entry['source']) for attempt in attempts.values()
+            for entry in (attempt, attempt.get('previous')) if entry}
 
 
 if __name__ == '__main__':
