@@ -66,10 +66,39 @@ outputs:
     run:
     - file-libs = ${package.version}-${package.release}
   tests:
-  - name: identify
+  - name: text-mime
+    packages: [bash-binsh]
     script: |
-      printf "plain text\n" > /tmp/text
-      test "$(file --brief --mime-type /tmp/text)" = text/plain
+      export LC_ALL=C
+      printf 'plain text\n' > plain
+      [[ $(file -b --mime-type plain) == text/plain ]]
+  - name: png-mime
+    packages: [bash-binsh]
+    script: |
+      export LC_ALL=C
+      printf '\211PNG\r\n\032\n\000\000\000\015IHDR\000\000\000\001\000\000\000\001\010\002\000\000\000' > image
+      [[ $(file -b --mime-type image) == image/png ]]
+  - name: elf-mime
+    packages: [bash-binsh]
+    script: |
+      export LC_ALL=C
+      mime=$(file -b --mime-type /usr/bin/file)
+      [[ $mime == application/x-executable || $mime == application/x-pie-executable ]]
+  - name: custom-magic
+    packages: [bash-binsh]
+    script: |
+      export LC_ALL=C
+      printf '0 string ETERNAL Eternal fixture format\n' > custom.magic
+      printf 'ETERNALdata' > custom
+      [[ $(file -b -m custom.magic custom) == 'Eternal fixture format' ]]
+  - name: compiled-magic
+    packages: [bash-binsh]
+    script: |
+      export LC_ALL=C
+      printf '0 string ETERNAL Eternal fixture format\n' > custom.magic
+      printf 'ETERNALdata' > custom
+      file -C -m custom.magic
+      [[ $(file -b -m custom.magic.mgc custom) == 'Eternal fixture format' ]]
 - name: file-libs
   files:
     license:
@@ -79,11 +108,24 @@ outputs:
     - /usr/share/misc/magic*
     - /usr/share/licenses/file-libs/**
   tests:
-  - name: load
-    packages:
-      - python3
+  - name: buffer-mime
+    packages: [bash-binsh, python3]
     script: |
-      python3 -c 'import ctypes; ctypes.CDLL("libmagic.so.1")'
+      python3 -I - <<'PY'
+      import ctypes as C
+
+      l = C.CDLL("libmagic.so.1")
+      l.magic_open.argtypes = [C.c_int]
+      l.magic_open.restype = C.c_void_p
+      l.magic_load.argtypes = [C.c_void_p, C.c_char_p]
+      l.magic_buffer.argtypes = [C.c_void_p, C.c_void_p, C.c_size_t]
+      l.magic_buffer.restype = C.c_char_p
+      l.magic_close.argtypes = [C.c_void_p]
+      m = l.magic_open(0x10)
+      assert m and l.magic_load(m, None) == 0
+      assert l.magic_buffer(m, b"plain text\n", 11) == b"text/plain"
+      l.magic_close(m)
+      PY
 - name: file-devel
   files:
     license:
@@ -95,17 +137,28 @@ outputs:
     run:
     - file-libs = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
-    packages:
-      - gcc
-      - glibc-devel
+  - name: magic-buffer
+    packages: [bash-binsh, coreutils, gcc, glibc-devel]
     script: |
-      cat > /tmp/test.c <<'EOF'
+      cat > probe.c <<'EOF'
       #include <magic.h>
-      int main(void) { magic_t m = magic_open(MAGIC_NONE); if (!m) return 1; int r = magic_load(m, 0); magic_close(m); return r; }
+      #include <string.h>
+      int main(void) {
+        magic_t m = magic_open(MAGIC_MIME_TYPE);
+        if (!m)
+          return 1;
+        if (magic_load(m, 0)) {
+          magic_close(m);
+          return 2;
+        }
+        const char *kind = magic_buffer(m, "plain text\n", 11);
+        int result = !kind || strcmp(kind, "text/plain");
+        magic_close(m);
+        return result;
+      }
       EOF
-      gcc /tmp/test.c -lmagic -o /tmp/test
-      /tmp/test
+      gcc -Wall -Wextra -Werror probe.c -lmagic -o probe
+      ./probe
 - name: file-doc
   files:
     license:
