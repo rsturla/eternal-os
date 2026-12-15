@@ -132,19 +132,36 @@ def _validate_index(data: dict, arch: str, packages: list[str]) -> None:
         raise ValueError('wrong acceptance manifest')
 
 
-def batch_objects(store: objects.Readable, root: objects.Object, arch: str,
-                  packages: list[str]) -> set[objects.Object]:
-    """The trusted scheduler supplies both the sealed index and the assigned batch."""
-    _validate_request(arch, packages)
+def _index(store: objects.Readable, root: objects.Object) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / 'manifest.json'
         objects.fetch(store, root, path)
-        data = read_json(path)
-    _validate_index(data, arch, packages)
+        return read_json(path)
+
+
+def _references(root: objects.Object, data: dict, packages: list[str]) -> set[objects.Object]:
     refs = {root, objects.Object(**data['state'])}
     for entries in [data['repository'], *(data['subjects'][name] for name in packages)]:
         refs.update(objects.Object(**entry) for entry in entries.values())
     return refs
+
+
+def inventory(store: objects.Readable, root: objects.Object) -> set[objects.Object]:
+    """Retain every subject for retries, including packages outside the active batch."""
+    data = _index(store, root)
+    packages = list(data['subjects'])
+    _validate_request(data['arch'], packages)
+    _validate_index(data, data['arch'], packages)
+    return _references(root, data, packages)
+
+
+def batch_objects(store: objects.Readable, root: objects.Object, arch: str,
+                  packages: list[str]) -> set[objects.Object]:
+    """The trusted scheduler supplies both the sealed index and the assigned batch."""
+    _validate_request(arch, packages)
+    data = _index(store, root)
+    _validate_index(data, arch, packages)
+    return _references(root, data, packages)
 
 
 def materialize(store: objects.Readable, root: objects.Object, arch: str, packages: list[str],
