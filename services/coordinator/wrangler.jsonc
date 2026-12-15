@@ -5,6 +5,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "vars": {
+    "INTEGRATION_BRANCH": "build-infrastructure",
     "REPOSITORY": "rsturla/eternal-os",
     "OWNER_ID": "112133344",
     "REPOSITORY_ID": "1449535699"

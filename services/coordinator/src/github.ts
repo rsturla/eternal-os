@@ -142,3 +142,58 @@ export async function dispatch(env: GitHub, step: Step) {
       .workflow_run_id,
   );
 }
+
+// Only the repository controller may change the integration record. Bind the
+// exact update (including its expected revision) to a short-lived Actions JWT.
+export async function integrationUpdate(
+  env: GitHub,
+  request: Request,
+  branch: string,
+) {
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > 110000)
+    throw new Error("Integration record too large");
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hash = Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  const token = request.headers
+    .get("authorization")
+    ?.match(/^Bearer ([\w.-]+)$/)?.[1];
+  if (!token) throw new Error("Missing identity");
+  const { payload } = await jwtVerify(token, keys, {
+    issuer,
+    audience: "urn:eternal:integration:" + hash,
+    algorithms: ["RS256"],
+    maxTokenAge: "5m",
+    requiredClaims: ["exp", "iat", "nbf", "jti", "sub"],
+  });
+  const source = "refs/heads/" + branch;
+  const workflow = branch === "main" ? "queue" : "coordinator";
+  z.object({
+    repository: z.literal(env.REPOSITORY),
+    repository_id: z.literal(env.REPOSITORY_ID),
+    repository_owner_id: z.literal(env.OWNER_ID),
+    ref: z.literal(source),
+    runner_environment: z.literal("github-hosted"),
+    event_name: z.enum([
+      "push",
+      "schedule",
+      "workflow_run",
+      "workflow_dispatch",
+    ]),
+    workflow_ref: z.literal(
+      `${env.REPOSITORY}/.github/workflows/${workflow}.yml@${source}`,
+    ),
+    sha: z.string().regex(/^[a-f0-9]{40}$/),
+    workflow_sha: z.string(),
+  })
+    .refine((p) => p.sha === p.workflow_sha)
+    .parse(payload);
+  return z
+    .strictObject({
+      version: z.int().nonnegative(),
+      state: z.record(z.string(), z.unknown()),
+    })
+    .parse(JSON.parse(new TextDecoder().decode(bytes)));
+}
