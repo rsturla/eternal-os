@@ -29,6 +29,38 @@ it("binds GitHub's signature to the workflow, runner, repository and assignment"
     run_id: "123",
     run_attempt: "1",
   };
+  const acceptance = async (
+    role: "offer" | "claim",
+    signer: boolean,
+    path = "acceptance-storage.yml",
+  ) => {
+    const jwt = await new SignJWT({
+      ...claims,
+      aud: `urn:eternal:staging:acceptance:${role}:${assignment}`,
+      workflow_ref: `${env.REPOSITORY}/.github/workflows/${path}@${ref}`,
+      event_name: "workflow_dispatch",
+      ...(signer
+        ? {
+            sub: `repo:${env.REPOSITORY}:environment:acceptance-staging`,
+            environment: "acceptance-staging",
+          }
+        : {}),
+    })
+      .setProtectedHeader({ alg: "RS256" })
+      .sign(privateKey);
+    return verifyRunner(
+      jwt,
+      { ...env, WEBHOOK_SECRET: "test" },
+      sha,
+      { acceptance: role, assignment },
+      async () => publicKey,
+    );
+  };
+  expect(await acceptance("offer", true)).toBe("123");
+  expect(await acceptance("claim", false)).toBe("123");
+  await expect(acceptance("offer", false)).rejects.toThrow();
+  await expect(acceptance("claim", true)).rejects.toThrow();
+  await expect(acceptance("claim", false, "coordinator.yml")).rejects.toThrow();
   const verify = async (change: Record<string, unknown>, dispatch = false) => {
     const jwt = await new SignJWT({ ...claims, ...change })
       .setProtectedHeader({ alg: "RS256" })

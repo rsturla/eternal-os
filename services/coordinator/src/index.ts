@@ -1,3 +1,4 @@
+import { acceptance } from "./acceptance";
 import { dispatchProbe } from "./dispatch-probe";
 import { reconcile } from "./reconcile";
 import { replay } from "./probe";
@@ -10,6 +11,10 @@ export { Deliveries } from "./deliveries";
 export default {
   async fetch(request: Request, env: Bindings) {
     const { pathname } = new URL(request.url);
+    if (request.method === "POST" && pathname === "/staging/acceptance/offer")
+      return acceptance(request, env, "offer");
+    if (request.method === "POST" && pathname === "/staging/acceptance/claim")
+      return acceptance(request, env, "claim");
     if (request.method === "POST" && pathname === "/staging/dispatch")
       return dispatchProbe(request, env);
     if (request.method === "POST" && pathname === "/staging/reconcile")

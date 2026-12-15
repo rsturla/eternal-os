@@ -22,6 +22,8 @@ on:
       - scripts/eternal_build/domain/identity.py
       - tests/test_identity.py
       - .github/workflows/coordinator.yml
+      - .github/workflows/acceptance-storage.yml
+      - tests/hosted_acceptance.py
   pull_request:
     paths: *inputs
 
@@ -77,6 +79,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           STAGING_PROBE: ${{ github.sha == fromJSON(vars.ETERNAL_PROBE || '{}').sha && secrets.STAGING_PROBE || 'disabled' }}
+          ACCEPTANCE_SHA: ${{ vars.STAGING_ACCEPTANCE == 'enabled' && github.sha || 'disabled' }}
           PROBE_SHA: ${{ vars.STAGING_DISPATCH_PROBE == 'enabled' && github.sha || 'disabled' }}
           RECONCILE_PR: ${{ vars.STAGING_RECONCILE_PR }}
           WRANGLER_SEND_METRICS: 'false'
@@ -85,7 +88,7 @@ jobs:
           config=$(mktemp --suffix=.json)
           trap 'rm -f "$config"' EXIT
           [[ -z "$RECONCILE_PR" || "$RECONCILE_PR" =~ ^[1-9][0-9]{0,9}$ ]]
-          jq -n '{STAGING_PROBE: env.STAGING_PROBE, DISPATCH_PROBE_SHA: env.PROBE_SHA, RECONCILE: (env.GITHUB_SHA + ":" + env.RECONCILE_PR)}' > "$config"
+          jq -n '{ACCEPTANCE_SHA: env.ACCEPTANCE_SHA, STAGING_PROBE: env.STAGING_PROBE, DISPATCH_PROBE_SHA: env.PROBE_SHA, RECONCILE: (env.GITHUB_SHA + ":" + env.RECONCILE_PR)}' > "$config"
           ./node_modules/.bin/wrangler deploy --no-autoconfig --name eternal-build-staging --secrets-file "$config"
 
   replay:

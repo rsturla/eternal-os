@@ -10,13 +10,19 @@ on:
       - scripts/shadow-acceptance.py
       - tests/test_acceptance_inputs.py
   workflow_dispatch:
+    inputs:
+      arch:
+        description: Run the native coordinator replay for this architecture
+        type: choice
+        options: [synthetic, x86_64, aarch64]
+        default: synthetic
 
 permissions:
   contents: read
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/build-infrastructure'
+    if: github.ref == 'refs/heads/build-infrastructure' && (github.event_name == 'push' || inputs.arch == 'synthetic')
     runs-on: ubuntu-26.04
     environment: acceptance-staging
     timeout-minutes: 5
@@ -24,7 +30,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the staging SDK
+      - &sdk
+        name: Install the staging SDK
         run: |
           python3 -m venv "$RUNNER_TEMP/staging"
           "$RUNNER_TEMP/staging/bin/pip" install boto3==1.44.4 PyYAML==6.0.3
@@ -38,3 +45,107 @@ jobs:
         run: |
           "$RUNNER_TEMP/staging/bin/python" -m unittest -v \
             tests.test_acceptance_inputs.AcceptanceInputs.test_private_staging_round_trip
+
+  build:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/build-infrastructure' &&
+      vars.STAGING_ACCEPTANCE == 'enabled' && github.run_attempt == 1 &&
+      (inputs.arch == 'x86_64' || inputs.arch == 'aarch64')
+    runs-on: &native ${{ inputs.arch == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 35
+    outputs:
+      index: ${{ steps.prepare.outputs.index }}
+      size: ${{ steps.prepare.outputs.size }}
+      receipt: ${{ steps.prepare.outputs.receipt }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rpmx
+      - name: Build and accept the ABI cascade without storage access
+        env:
+          RUN_RPM_INTEGRATION: '1'
+          RPM_WAVE_TEST_OUTPUT: ${{ runner.temp }}/native
+          RPM_WAVE_CACHE: /tmp/abi-tools
+        run: python3 -m unittest tests.test_build_waves_integration.BuildWavesIntegration.test_clean_abi_transition
+      - id: prepare
+        run: python3 tests/hosted_acceptance.py prepare "$RUNNER_TEMP/native"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sealed-objects
+          path: ${{ runner.temp }}/native/objects
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-tools
+          path: /tmp/abi-tools/${{ inputs.arch }}/mirror
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  offer:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    environment: acceptance-staging
+    permissions: &oidc
+      contents: read
+      id-token: write
+    outputs:
+      assignment: ${{ steps.offer.outputs.assignment }}
+      account: ${{ steps.offer.outputs.account }}
+      bucket: ${{ steps.offer.outputs.bucket }}
+    steps:
+      - *checkout
+      - *sdk
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sealed-objects
+          path: ${{ runner.temp }}/native/objects
+      - name: Verify staged bytes and grant the assigned batch
+        id: offer
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          R2_STAGING_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          R2_STAGING_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
+          TARGET_ARCH: ${{ inputs.arch }}
+          INDEX: ${{ needs.build.outputs.index }}
+          SIZE: ${{ needs.build.outputs.size }}
+        run: '"$RUNNER_TEMP/staging/bin/python" tests/hosted_acceptance.py offer "$RUNNER_TEMP/native"'
+
+  accept:
+    needs: [build, offer]
+    runs-on: *native
+    timeout-minutes: 15
+    permissions: *oidc
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-rpmx
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-tools
+          path: /tmp/abi-tools/${{ inputs.arch }}/mirror
+      - name: Claim once and restore selected inputs from R2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ needs.offer.outputs.account }}
+          R2_STAGING_BUCKET: ${{ needs.offer.outputs.bucket }}
+          ASSIGNMENT: ${{ needs.offer.outputs.assignment }}
+          INDEX: ${{ needs.build.outputs.index }}
+          SIZE: ${{ needs.build.outputs.size }}
+        run: python3 tests/hosted_acceptance.py restore "$RUNNER_TEMP"
+      - name: Run installed tests and compare the original acceptance receipt
+        env:
+          RECEIPT: ${{ needs.build.outputs.receipt }}
+          ARCH: ${{ inputs.arch }}
+        run: |
+          cd "$RUNNER_TEMP/fixture"
+          batch="$RUNNER_TEMP/batch"
+          ./scripts/eternal-build worker accept-batch --arch "$ARCH" --packages '["abi-app"]' \
+            --state "$batch/transaction/state.json" --artifacts "$batch/pool" \
+            --repository "$batch/repository" --output "$RUNNER_TEMP/results"
+          receipt="$RUNNER_TEMP/results/accepted-abi-app-$ARCH/abi-app/$ARCH/source-manifest.json"
+          echo "$RECEIPT  $receipt" | sha256sum -c -
+          jq -e '.acceptance == "passed"' "$receipt"

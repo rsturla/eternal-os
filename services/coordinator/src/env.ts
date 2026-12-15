@@ -4,6 +4,7 @@ export interface Bindings extends Omit<Env, "SHADOW_CHECKS"> {
   APP_ID?: string;
   APP_PRIVATE_KEY?: string;
   INSTALLATION_ID?: string;
+  ACCEPTANCE_SHA?: string;
   STAGING_PROBE?: string;
   RECONCILE?: string;
   DISPATCH_PROBE_SHA?: string;
