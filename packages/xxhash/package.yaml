@@ -1,0 +1,89 @@
+# yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
+# Reference: https://github.com/wolfi-dev/os/blob/9ab52e8a8964b8331f6fdd38193d4547949a536c/xxhash.yaml
+schema: 2
+
+package:
+  name: xxhash
+  version: "0.8.4"
+  release: 1
+  summary: Fast non-cryptographic checksum tools
+  description: Compute and verify non-cryptographic file checksums with the xxHash family of algorithms.
+  license: BSD-2-Clause AND GPL-2.0-or-later
+  upstream: https://xxhash.com/
+
+sources:
+  - name: xxHash-0.8.4.tar.gz
+    kind: archive
+    digest: "sha512:1585ae3f3feded2492e43f4dd5dd43183329c57ffe92afa907f71eb26deaf34beab4434458a2d87e8795a4226339c5b0b493bd8a9186bb6f0c752fa1fdef10e3"
+    locators:
+      - kind: https
+        url: https://github.com/Cyan4973/xxHash/archive/refs/tags/v0.8.4.tar.gz
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils]
+  pipeline:
+    - runs: |
+        # The upstream Makefile enables runtime dispatch only on x86.
+        export CFLAGS="$CFLAGS -DXXH_FORCE_MEMORY_ACCESS=1 -flto=auto -O2"
+        make PREFIX=/usr LIBDIR="$LIBDIR"
+        make PREFIX=/usr LIBDIR="$LIBDIR" DESTDIR="$STAGE" install
+        rm "$STAGE$LIBDIR/libxxhash.a"
+    - uses: license/copy
+      with:
+        files: [LICENSE, cli/COPYING]
+        outputs: [xxhash, xxhash-libs, xxhash-devel, xxhash-doc]
+    - uses: strip
+  tests:
+    - name: upstream
+      packages: [grep]
+      argv: [make, check]
+
+outputs:
+  - name: xxhash
+    files:
+      license: [/usr/share/licenses/xxhash/**]
+    dependencies:
+      run:
+        - xxhash-libs = ${package.version}-${package.release}
+    tests:
+      - name: checksums
+        packages: [bash-binsh, coreutils]
+        script: |
+          printf 'eternal' > input
+          for tool in xxh32sum xxh64sum xxh128sum; do
+            "$tool" input > checksums
+            xxhsum --check checksums
+          done
+
+  - name: xxhash-libs
+    files:
+      include: [/usr/lib*/lib*.so.*, /usr/share/licenses/xxhash-libs/**]
+      license: [/usr/share/licenses/xxhash-libs/**]
+
+  - name: xxhash-devel
+    files:
+      include: ["@dev", /usr/share/licenses/xxhash-devel/**]
+      license: [/usr/share/licenses/xxhash-devel/**]
+    dependencies:
+      run:
+        - xxhash-libs = ${package.version}-${package.release}
+    tests:
+      - name: compile-and-run
+        packages: [bash-binsh, coreutils, gcc, pkgconf]
+        script: |
+          cat > test.c <<'EOF'
+          #include <xxhash.h>
+          int main(void) { return XXH64("", 0, 0) != 0xef46db3751d8e999ULL; }
+          EOF
+          gcc test.c $(pkg-config --cflags --libs libxxhash) -o test
+          ./test
+
+  - name: xxhash-doc
+    files:
+      include: ["@man", "@doc", /usr/share/licenses/xxhash-doc/**]
+      license: [/usr/share/licenses/xxhash-doc/**]
