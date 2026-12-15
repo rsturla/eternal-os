@@ -58,6 +58,17 @@ outputs:
           EOF
           gcc /tmp/lookup.c -o /tmp/lookup
           /tmp/lookup
+      - name: case-insensitive-lookup
+        packages: [gcc, glibc-devel, coreutils]
+        script: |
+          printf 'alpha\nbeta\n' | gperf --ignore-case -L ANSI-C -I > lookup.c
+          cat >> lookup.c <<'EOF'
+          int main(void) {
+              return !in_word_set("ALPHA", 5) || in_word_set("GAMMA", 5) != 0;
+          }
+          EOF
+          gcc lookup.c -o lookup
+          ./lookup
 
   - name: gperf-doc
     files:
