@@ -77,11 +77,43 @@ outputs:
     license:
     - /usr/share/licenses/python-${matrix.python.version}-pyproject-hooks/**
   tests:
-  - name: functional
-    argv:
-    - /usr/bin/python${matrix.python.version}
-    - -c
-    - 'from pyproject_hooks import BuildBackendHookCaller; import tempfile, pathlib; p = pathlib.Path(tempfile.mkdtemp());
-      (p / "backend.py").write_text("def get_requires_for_build_wheel(config_settings): return [\"demo>=1\"]\n");
-      c = BuildBackendHookCaller(str(p), "backend", backend_path=["."]); assert c.get_requires_for_build_wheel()
-      == ["demo>=1"]'
+  - name: distribution-version
+    script: |
+      /usr/bin/python${matrix.python.version} -I - <<'PY'
+      import sys
+      from importlib.metadata import version
+      assert sys.version_info[:2] == tuple(map(int, "${matrix.python.version}".split(".")))
+      assert version("pyproject-hooks") == "${package.version}"
+      PY
+  - name: requirement-settings-are-transported
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" HookTests.test_requirement_settings_are_transported
+  - name: build-wheel-uses-the-selected-interpreter
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" HookTests.test_build_wheel_uses_the_selected_interpreter
+  - name: metadata-falls-back-to-wheel-hook
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" HookTests.test_metadata_falls_back_to_wheel_hook
+  - name: source-archive-hook
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" HookTests.test_source_archive_hook
+  - name: optional-and-missing-hooks
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" HookTests.test_optional_and_missing_hooks
+  - name: missing-backend-and-backend-error
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" HookTests.test_missing_backend_and_backend_error
+  - name: backend-path-cannot-escape-source
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" HookTests.test_backend_path_cannot_escape_source
+  - name: custom-subprocess-runner
+    files: tests
+    script: |
+      /usr/bin/python${matrix.python.version} -I "$TEST_FILES/test_behavior.py" HookTests.test_custom_subprocess_runner
