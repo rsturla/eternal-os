@@ -182,6 +182,9 @@ def wait_for_admission(number, head, base, tree):
         state = read()['state']
         if state and state['commit'] == base and state['ready'].get(str(number), {}).get('head') == head:
             return admit(state, number, head, base, tree)
+        preparation = (state or {}).get('attempts', {}).get(str(number), {})
+        if preparation.get('ref') == f'ci/prepare/{number}/{base}/{head}' and preparation.get('blocked'):
+            raise ValueError(preparation['blocked'])
         if attempt == 40 or github.api('git/ref/heads/main')['object']['sha'] != base:
             raise ValueError('no current preparation for this merge group')
         time.sleep(15)

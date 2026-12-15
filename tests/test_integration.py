@@ -102,6 +102,20 @@ class Integration(unittest.TestCase):
                 integration.baseline('unreachable', self.base, Path('out'))
             download.assert_not_called()
 
+    def test_preparation_never_dispatches_changed_workflows(self):
+        git('checkout', '-qb', 'pr')
+        head = self.commit('.github/workflows/ci.yml')
+        git('checkout', '-q', 'main')
+        git('merge', '--no-ff', '-qm', 'test merge', head)
+        git('update-ref', 'refs/pull/1/merge', 'HEAD')
+        git('remote', 'add', 'origin', '.')
+        with patch.object(github, 'api', return_value={'statuses': []}) as api:
+            with self.assertRaisesRegex(ValueError, 'only supports'):
+                queue.prepare(self.state, dict(number=1, head=dict(sha=head)))
+            api.assert_called_once_with(f'commits/{head}/status')
+        self.assertFalse(git('branch', '--list', 'ci/prepare/*'))
+
+    @patch.dict(os.environ, GITHUB_EVENT_NAME='schedule')
     def test_off_branch_preparation_and_bounded_retries(self):
         git('checkout', '-qb', 'pr')
         head = self.commit('packages/app/package.yaml')
@@ -124,6 +138,12 @@ class Integration(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'retry limit'):
                 queue.prepare(self.state, pull)
             self.assertEqual(api.call_count, 3)
+            with patch.object(integration, 'read', return_value={'state': self.state}):
+                with self.assertRaisesRegex(ValueError, 'rerun Prepare queue'):
+                    integration.wait_for_admission(1, head, self.base, self.tree())
+            with patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch'):
+                queue.prepare(self.state, pull)
+            self.assertEqual(api.call_count, 4)
         job = dict(name='Lint / Lint', conclusion='success', head_sha=attempt['source'], head_branch=attempt['ref'])
         with patch.object(queue, 'evidence', return_value={'candidate': None}), \
                 patch.object(github, 'api', return_value={'jobs': [job]}):

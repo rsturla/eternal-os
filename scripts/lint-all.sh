@@ -37,12 +37,12 @@ echo "Lint scope: $scope"
 case "$scope" in
   docs) exit 0 ;;
   recipes)
-    python3 -m unittest tests.test_recipe_policy tests.test_production_profiles
     args+=(--base "$base")
     ;;
-  full) python3 -m unittest discover -s "$root/tests" -p 'test_*.py' ;;
+  full) ;;
   *) exit 1 ;;
 esac
+python3 -m unittest discover -s "$root/tests" -p 'test_*.py'
 python3 "$root/scripts/check-package-names.py"
 
 exec python3 "$root/scripts/lint-recipes.py" "$rpmx" "${args[@]}"

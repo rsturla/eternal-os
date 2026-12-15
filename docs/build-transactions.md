@@ -139,12 +139,15 @@ sequenceDiagram
 ```
 
 The controller reads Git objects from the proposed tree without running its
-code. Only CI runs on `ci/prepare/<PR>/<base>/<head>`. The combined Git tree
+code. Automatic preparation is restricted to packages and Markdown documentation.
+Keep the controller disabled for infrastructure changes until CI can dispatch
+from a trusted ref independently of the proposed tree. Only CI runs on `ci/prepare/<PR>/<base>/<head>`. The combined Git tree
 covers the recipes, build policy, tests and tooling. An obsolete preparation
 cannot authorize a different head or base. The required lint job can reuse
 a successful preparation lint run for the same tree and base. Otherwise it
 runs the usual checks. The controller retries dispatch
-once after an hour. The queue itself never dispatches builds. A missing
+once after an hour. A manual Prepare queue run can retry exhausted attempts
+after the same cooldown. The queue itself never dispatches builds. A missing
 preparation can wait up to ten minutes in the existing entry. GitHub can
 cancel that entry at any point. After removal or timeout there is no bot
 re-enqueue. A new merge request requires new intent.
