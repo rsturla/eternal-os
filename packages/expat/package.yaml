@@ -18,24 +18,27 @@ package:
     product: libexpat
 
 sources:
-  - name: expat-2.10.0.tar.xz
-    kind: archive
-    digest: "sha512:bd61f361d823f67586dad246fa4d4abbe3d22f5a0f9a28401e7a2fc96753d5bae33fbe4068fae72f016998d0da9d8c92edc4abd2fe8a8e4aafc775a8ab547c44"
+  # Upstream tag R_2_10_0
+  - name: expat-2.10.0
+    kind: git
+    digest: sha512:7a09fcd7608b570775fae614960f81f9230454ec56bfbab4d41cbb1abf3689c48c8d14864e54c336dfb659249eea48fb85fa3610db9172e69eb195464370ff81
     locators:
-      - kind: https
-        url: https://github.com/libexpat/libexpat/releases/download/R_2_10_0/expat-2.10.0.tar.xz
-      - kind: https
-        url: https://downloads.sourceforge.net/project/expat/expat/2.10.0/expat-2.10.0.tar.xz
+      - kind: git
+        url: https://github.com/libexpat/libexpat.git
+        commit: a70841d9ffa64ddde29ab824ed6305035ebe4c47
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, gcc-c++, make, bash, coreutils]
+  packages: [gcc, gcc-c++, make, bash, coreutils, autoconf, automake, libtool]
   pipeline:
+    - runs: autoreconf -fi
+      cwd: ${source.dir}/expat
     - uses: autotools/configure
+      cwd: ${source.dir}/expat
       with:
         args:
           - --disable-static
@@ -43,10 +46,14 @@ build:
           - --without-docbook
           - --without-examples
     - uses: make/build
+      cwd: ${source.dir}/expat
     - uses: make/install
-    - runs: |
+      cwd: ${source.dir}/expat
+    - cwd: ${source.dir}/expat
+      runs: |
         rm -f "$STAGE/usr/share/info/dir"
     - uses: license/copy
+      cwd: ${source.dir}/expat
       with:
         files: [COPYING]
         outputs: [expat, expat-libs, expat-devel, expat-doc]
