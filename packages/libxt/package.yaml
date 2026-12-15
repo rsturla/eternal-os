@@ -65,7 +65,7 @@ outputs:
       run:
         - libxt = ${package.version}-${package.release}
     tests:
-      - name: compile-and-run
+      - name: application-context
         packages: [gcc, glibc-devel, pkgconf]
         script: |
           cat > /tmp/test.c <<'EOF'
@@ -81,6 +81,23 @@ outputs:
           EOF
           gcc /tmp/test.c $(pkg-config --cflags --libs xt) -o /tmp/test
           /tmp/test
+      - name: resize-buffer
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        script: |
+          cat > probe.c <<'EOF'
+          #include <X11/Intrinsic.h>
+          #include <string.h>
+          int main(void) {
+              char *buffer = XtMalloc(4);
+              memcpy(buffer, "abc", 4);
+              buffer = XtRealloc(buffer, 32);
+              int valid = !memcmp(buffer, "abc", 4);
+              XtFree(buffer);
+              return !valid;
+          }
+          EOF
+          gcc -Wall -Werror probe.c $(pkg-config --cflags --libs xt) -o probe
+          ./probe
 
   - name: libxt-doc
     summary: X Toolkit Intrinsics library documentation
