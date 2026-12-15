@@ -24,15 +24,4 @@ done
 python3 -m unittest discover -s "$root/tests" -p 'test_*.py'
 python3 "$root/scripts/check-package-names.py"
 
-found=0
-for recipe in "$root"/packages/*/package.yaml "$root"/bootstrap/recipes/*/package.yaml; do
-  [[ -f "$recipe" ]] || continue
-  found=1
-  echo "==> lint ${recipe#"$root"/}"
-  "$rpmx" lint "$recipe" "${args[@]}"
-done
-
-if ((found == 0)); then
-  echo "no recipes found under packages/ or bootstrap/recipes/" >&2
-  exit 1
-fi
+exec python3 "$root/scripts/lint-recipes.py" "$rpmx" "${args[@]}"
