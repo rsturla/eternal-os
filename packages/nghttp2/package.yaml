@@ -63,6 +63,11 @@ outputs:
     - python3
     script: |
       python3 -c 'import ctypes; ctypes.CDLL("libnghttp2.so.14")'
+  - name: runtime-closure
+    pipeline:
+      - uses: test/runtime-linkage
+        with:
+          libraries: ["libnghttp2.so.[0-9]*"]
 - name: nghttp2-devel
   files:
     include:
@@ -76,7 +81,7 @@ outputs:
     provides:
     - libnghttp2-devel = ${package.version}-${package.release}
   tests:
-  - name: compile-and-run
+  - name: session-callbacks
     packages:
     - gcc
     - glibc-devel
@@ -88,6 +93,67 @@ outputs:
       EOF
       gcc /tmp/test.c $(pkg-config --cflags --libs libnghttp2) -o /tmp/test
       /tmp/test
+  - name: hpack-round-trip
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    files: tests
+    script: |
+      gcc -Wall -Werror "$TEST_FILES/roundtrip.c" $(pkg-config --cflags --libs libnghttp2) -o probe
+      ./probe
+  - name: static-index
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <string.h>
+      #include <nghttp2/nghttp2.h>
+      int main(void) {
+        nghttp2_hd_inflater *decoder = NULL;
+        assert(nghttp2_hd_inflate_new(&decoder) == 0);
+        int flags = 0;
+        /* RFC 7541 section 6.1 / appendix A: static index 2 means :method GET.
+           Decode fixed wire bytes so a matching encoder defect cannot pass. */
+        const uint8_t indexed[] = {0x82};
+        nghttp2_nv nv;
+        assert(nghttp2_hd_inflate_hd3(decoder, &nv, &flags, indexed, sizeof indexed,
+                                     1) == 1);
+        assert(flags & NGHTTP2_HD_INFLATE_EMIT);
+        assert(nv.namelen == 7 && !memcmp(nv.name, ":method", 7));
+        assert(nv.valuelen == 3 && !memcmp(nv.value, "GET", 3));
+        if (!(flags & NGHTTP2_HD_INFLATE_FINAL)) {
+          assert(nghttp2_hd_inflate_hd3(decoder, &nv, &flags, indexed + sizeof indexed,
+                                       0, 1) == 0);
+          assert(!(flags & NGHTTP2_HD_INFLATE_EMIT));
+        }
+        assert(flags & NGHTTP2_HD_INFLATE_FINAL);
+        assert(nghttp2_hd_inflate_end_headers(decoder) == 0);
+        nghttp2_hd_inflate_del(decoder);
+        return 0;
+      }
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libnghttp2) -o probe
+      ./probe
+  - name: invalid-index
+    packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+    script: |
+      cat > probe.c <<'EOF'
+      #include <assert.h>
+      #include <string.h>
+      #include <nghttp2/nghttp2.h>
+      int main(void) {
+        nghttp2_hd_inflater *decoder = NULL;
+        assert(nghttp2_hd_inflate_new(&decoder) == 0);
+        int flags = 0;
+        nghttp2_nv nv;
+        /* Index zero is forbidden by section 6.1. */
+        const uint8_t invalid[] = {0x80};
+        assert(nghttp2_hd_inflate_hd3(decoder, &nv, &flags, invalid, sizeof invalid,
+                                     1) == NGHTTP2_ERR_HEADER_COMP);
+        nghttp2_hd_inflate_del(decoder);
+        return 0;
+      }
+      EOF
+      gcc -Wall -Werror probe.c $(pkg-config --cflags --libs libnghttp2) -o probe
+      ./probe
 - name: nghttp2-doc
   files:
     include:
