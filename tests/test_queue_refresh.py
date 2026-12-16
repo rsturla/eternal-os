@@ -83,7 +83,7 @@ class QueueRefresh(unittest.TestCase):
         self.assertEqual(self.frozen.call_count, 2)
         self.assertEqual({(call.args[1].parent.name, call.args[2]): call.args[3]
                           for call in self.resolve.call_args_list},
-                         {(name, arch): (self.root / ('gzip-zlib' if wave else 'baseline')).as_uri()
+                         {(name, arch): (self.root / ('gzip-zlib' if wave else 'baseline')).resolve().as_uri()
                           for name, wave in waves.items() for arch in arches})
         self.assertEqual(self.now['builds'], self.old['builds'])
 
@@ -191,6 +191,30 @@ class DependencyRefresh(unittest.TestCase):
         lock_refresh.verify_refresh(self.old, self.now, 'app', self.arch, self.planned, self.resolved,
                                     lock_refresh.dependency_interfaces(self.old),
                                     lock_refresh.dependency_interfaces(self.now))
+
+    def test_corrupt_baseline_stops_queue_refresh(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        previous = root / 'previous.json'
+        previous.write_text(json.dumps(self.old))
+        lock = root / refresh.readiness_lock(0, 'app', self.arch)
+        lock.parent.mkdir(parents=True)
+        lock.write_text(json.dumps(self.planned))
+        args = Initialise(state=root / 'current/state.json', cache=root, commit='combined',
+                          build_release=100, base_url='', published='', packages='changed',
+                          arch=self.arch, queue_base='base')
+
+        def resolve(tool, recipe, arch, snapshot, cache, output, release):
+            (output / 'inputs').mkdir(parents=True)
+            (output / 'inputs' / lock.name).write_text(json.dumps(self.resolved))
+
+        record = dict(view={}, consumed=['lib'], locked={'lib': ['lib']}, binaries={'app.rpm': 'a' * 64})
+        with (patch.object(refresh, 'git', side_effect=[b'tree', b'']),
+              patch.object(refresh.repository, 'checked_binaries', return_value=record),
+              patch.object(refresh.repository, 'frozen_view', return_value=root),
+              patch.object(refresh.rpmx, 'resolve', side_effect=resolve),
+              patch.object(refresh.repository, 'baseline_rpm', side_effect=ValueError('published package checksum mismatch')),
+              self.assertRaisesRegex(RuntimeError, 'published package checksum mismatch')):
+            refresh.refresh(root, self.now, args, previous)
 
     def test_release_and_payload_change_preserve_original_worker_locks(self):
         self.verify()
