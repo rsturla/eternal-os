@@ -257,6 +257,41 @@ class Integration(unittest.TestCase):
             reports = [c.args[1]['state'] for c in calls.call_args_list if c.args[0].startswith('statuses/')]
             self.assertEqual(reports, ['failure', 'pending', 'pending'])
 
+    def test_expired_ready_candidate_cannot_displace_running_work(self):
+        git('remote', 'add', 'origin', '.')
+        git('update-ref', 'refs/remotes/origin/main', self.base)
+        pulls = [dict(number=i, draft=False, head=dict(sha=str(i), repo=dict(full_name='owner/repo')))
+                 for i in (1, 2)]
+        for pull in pulls:
+            number = str(pull['number'])
+            self.state['attempts'][number] = dict(
+                base=self.base, head=number, generation='initial', tree=self.tree(),
+                ref=f'ci/rebuild/{number}/base/source/head', source='source', sent=queue.time.time(), run=9)
+        self.ready(1, '1', dict(id=10))
+        with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo', PREPARATION_WINDOW='1', ROLLING_URL='url'),
+              patch.object(integration, 'read', return_value=dict(version=1, state=self.state)),
+              patch.object(github, 'api', side_effect=[pulls, dict(object=dict(sha=self.base))]),
+              patch.object(queue, 'evidence', return_value=None), patch.object(queue, 'report') as report,
+              patch.object(integration, 'check_artifact', side_effect=ValueError('expired')) as verify):
+            queue.reconcile()
+            self.assertEqual(report.call_args.args[0], '2')
+            verify.assert_not_called()
+
+    def test_recipe_conflict_is_reported_once_without_dispatch(self):
+        git('remote', 'add', 'origin', '.')
+        pull = self.queue_head(1, 'packages/app/patch')
+        self.state['commit'] = self.commit('packages/app/package.yaml')
+        response = dict(statuses=[dict(context='RPM transaction', state='success')])
+        with (patch.dict(os.environ, GITHUB_SERVER_URL='https://github.com', GITHUB_REPOSITORY='owner/repo'),
+              patch.object(github, 'api', return_value=response) as api):
+            for _ in range(2):
+                queue.prepare(self.state, pull)
+                queue.report('1', self.state['attempts']['1'], False)
+            self.assertEqual(api.call_count, 2)
+            self.assertEqual(api.call_args.args[1]['state'], 'failure')
+            self.assertIn('Rebase', api.call_args.args[1]['description'])
+            self.assertFalse(self.state['ready'])
+
     def test_only_green_heads_can_start_builds(self):
         git('remote', 'add', 'origin', '.')
         pull = self.queue_head(1, 'packages/app/patch')

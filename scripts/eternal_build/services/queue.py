@@ -111,8 +111,11 @@ def prepare(state, pull):
     number, head = str(pull['number']), pull['head']['sha']
     base, generation = state['commit'], state['generation']
     attempt = state['attempts'].get(number, {})
-    if (attempt.get('head'), attempt.get('base'), attempt.get('generation')) != (head, base, generation) or (
-            not attempt.get('ref', '').startswith('ci/rebuild/')):
+    if (attempt.get('head'), attempt.get('base'), attempt.get('generation')) != (head, base, generation):
+        attempt = {}
+    elif attempt.get('conflict'):
+        return  # Both inputs are immutable until the PR or main changes.
+    elif not attempt.get('ref', '').startswith('ci/rebuild/'):
         attempt = {}
     ready = state['ready'].get(number)
     if ready and attempt and ready['head'] == head:
@@ -135,8 +138,15 @@ def prepare(state, pull):
         git('fetch', '--no-tags', 'origin', f'refs/pull/{number}/head')
         if git('rev-parse', 'FETCH_HEAD') != head:
             raise ValueError('pull request head changed during preparation')
-        check_overlap(Path.cwd(), base, head)
-        tree = git('merge-tree', '--write-tree', base, head)
+        try:
+            check_overlap(Path.cwd(), base, head)
+            tree = git('merge-tree', '--write-tree', base, head)
+        except (ValueError, subprocess.CalledProcessError) as error:
+            if isinstance(error, subprocess.CalledProcessError) and error.returncode != 1:
+                raise
+            state['attempts'][number] = dict(head=head, base=base, generation=generation,
+                                             conflict=True, blocked='Rebase conflicting changes')
+            return
         if not production.eligible(base, tree):
             raise ValueError('automatic preparation only supports packages and documentation')
         source = git('-c', 'user.name=Queue preparation', '-c', 'user.email=queue@users.noreply.github.com',
@@ -220,14 +230,18 @@ def stage_publication(state):
 def report(number, attempt, ready):
     """Expose readiness on the PR. Only the saved admission authorizes a merge."""
     status = 'success' if ready else 'failure' if attempt.get('blocked') else 'pending'
-    if attempt.get('reported') == [status, attempt['run']]:
+    run = attempt.get('run')
+    if attempt.get('reported') == [status, run]:
         return
     label = {'success': 'Ready', 'failure': 'Preparation failed', 'pending': 'Preparing'}[status]
+    if attempt.get('conflict'):
+        label = attempt['blocked']
+    target = f'actions/runs/{run}' if run else f'pull/{number}'
     github.api(f"statuses/{attempt['head']}", {
         'context': f'RPM candidate / #{number}', 'state': status,
         'description': f"{label} against main {attempt['base'][:10]}",
-        'target_url': f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{attempt['run']}"})
-    attempt['reported'] = [status, attempt['run']]
+        'target_url': f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/{target}"})
+    attempt['reported'] = [status, run]
 
 
 def reconcile():
@@ -290,23 +304,26 @@ def reconcile():
         state['ready'].pop(number, None)
 
     # Finish current preparations first. A slow PR never blocks verification of another.
-    def active(pull):
-        attempt = state['attempts'].get(str(pull['number']), {})
-        return (attempt.get('base') == main and attempt.get('generation') == state['generation']
+    def running(pull):
+        number = str(pull['number'])
+        attempt = state['attempts'].get(number, {})
+        # Expired ready candidates need a new slot like any other replacement.
+        return (number not in state['ready'] and attempt.get('run') is not None
+                and attempt.get('base') == main and attempt.get('generation') == state['generation']
                 and attempt.get('head') == pull['head']['sha'] and not attempt.get('blocked')
                 and attempt.get('ref', '').startswith('ci/rebuild/'))
 
     slots = size
-    for pull in sorted(eligible, key=active, reverse=True):
+    for pull in sorted(eligible, key=running, reverse=True):
         number = str(pull['number'])
-        if size and slots <= 0 and not active(pull):
+        if size and slots <= 0 and not running(pull):
             continue
         try:
             prepare(state, pull)
         except (ValueError, subprocess.CalledProcessError) as error:
             print(f"::warning::PR #{number} cannot be prepared: {error}")
         attempt = state['attempts'].get(number)
-        if not attempt or not attempt.get('run'):
+        if not attempt or not (attempt.get('run') or attempt.get('conflict')):
             continue
         ready = number in state['ready']
         if not ready and not attempt.get('blocked'):
@@ -320,7 +337,7 @@ def reconcile():
                 print(f'::warning::Cannot report candidate for #{number}: {error}')
     if state != record['state']:
         integration.save(record, state)
-    # A replacement planner must still be able to fetch its provisional SHA.
+    # Keep the previous checkpoint reachable until its replacement is verified.
     for ref, source in (previous - all_references(state)):
         target = 'refs/heads/' + ref
         git('push', f'--force-with-lease={target}:{source}', 'origin', ':' + target)

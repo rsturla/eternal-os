@@ -142,8 +142,10 @@ has read-only access to pull requests. It cannot remove a PR or add it back.
 For package and Markdown changes, check **RPM candidate / #N** before you
 enqueue a PR. The status gives the main commit and links to the preparation
 run. Wait for a successful result on the current main commit. The status
-is informational. Only the admission stored in the coordinator can authorize
-a merge.
+is informational. It appears after PR CI passes and the controller selects
+the PR. Rebase the PR if the status reports a conflict. Infrastructure
+changes do not get this status. Only the admission stored in the coordinator
+can authorize a package merge.
 
 1. PR CI builds and tests the selected packages. The controller on main
    selects open, same-repository PRs with a successful RPM transaction.
