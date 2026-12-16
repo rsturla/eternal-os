@@ -20,14 +20,14 @@ package:
     product: ncurses
 
 sources:
-  - name: ncurses-6.6.tar.gz
-    kind: archive
-    digest: "sha512:02647baae53abc844fbadee5b0a2187ad073125c4e8950df6d1c4feb781cb74ba64fb838cedfee2c246c39932187f6775b1df124f18b99a4233f0d98c72191de"
+  # Upstream tag v6_6
+  - name: ncurses-6.6
+    kind: git
+    digest: sha512:146bc87eeb12f1c470d624330bf6b4e72684375ed72313e6efb8ff8cac5c62fb51e10d9f887b0d5b09792e808d31858b4347d923b79d5c929eae9a8df5617497
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/ncurses/ncurses-6.6.tar.gz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/ncurses/ncurses-6.6.tar.gz
+      - kind: git
+        url: https://github.com/ThomasDickey/ncurses-snapshots.git
+        commit: 0096bd402c4a9c8f39bd7ed266e1b8920327e4d8
     extract:
       format: tar.gz
       strip-components: 1
