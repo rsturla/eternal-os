@@ -19,6 +19,7 @@ CAS_NAME = re.compile(r'(sha256/[0-9a-f]{64}|sha512/[0-9a-f]{128})')
 
 from eternal_build.adapters import rpmx as recipe_inputs
 from eternal_build.planner import acceptance
+from eternal_build.evidence import seed
 from eternal_build.adapters.events import operation, identity
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters.repository import frozen_view
@@ -167,6 +168,7 @@ def prepare_source(args: Prepare, transaction) -> None:
         (bundle / 'test-profile.yaml').write_text(yaml.safe_dump(runtime_profile, sort_keys=False))
         fetch_sources(args.rpmx, recipe, args.cache)
         run(*command)
+    pins = seed.pins(recipe)
     sources = []
     for source in sorted(prepared.glob('*.src.rpm')):
         shutil.copy2(source, bundle / 'src' / source.name)
@@ -178,6 +180,8 @@ def prepare_source(args: Prepare, transaction) -> None:
     for record in sorted((prepared / 'inputs').glob('*.json')):
         arch = record.stem
         data = json.loads(record.read_text())
+        if pins:
+            seed.check_inputs(pins[arch], data['payloads'])
         if transaction and args.transaction is not None:
             planned = (args.transaction.parent / 'readiness' / f'wave-{transaction["wave"]}' /
                        args.package / arch / 'inputs' / record.name)
