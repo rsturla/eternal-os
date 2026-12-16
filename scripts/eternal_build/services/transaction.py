@@ -11,7 +11,7 @@ import urllib.error
 
 ROOT = Path(__file__).resolve().parents[3]
 
-from eternal_build.evidence import generation as evidence, recovery
+from eternal_build.evidence import generation as evidence, recovery, seed
 from eternal_build.adapters.events import event, identity, operation
 from eternal_build.adapters.storage import readiness_lock, save_state
 from eternal_build.domain.state import InvalidTransition
@@ -83,6 +83,8 @@ def catalog(arches=ARCHES, *, root_packages=None) -> dict[str, Package]:
                              {capability(value) for value in output['provides']})} for output in outputs],
             }
         result[recipe.parent.name] = {'hash': hashes[recipe.parent.name], 'targets': targets}
+        if pins := seed.pins(recipe):
+            result[recipe.parent.name]['rhel_seed'] = pins
     return result
 
 
@@ -154,6 +156,9 @@ def initialise(args: Initialise) -> None:
                 entry['url'] = source + '/' + entry['url']
             if sorted(expected, key=str) != sorted(baseline[arch], key=str):
                 raise ValueError('rolling packages differ from the pinned index')
+    for name in selected:
+        if recipes[name].get('rhel_seed'):
+            seed.require_absent(name, baseline)
     requirements = provenance.load()
     repair_reasons: dict[str, list[str]] = {}
     if requirements:

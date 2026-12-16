@@ -64,6 +64,7 @@ class Target(TypedDict):
 
 
 class Package(TypedDict):
+    rhel_seed: NotRequired[dict[str, str]]
     hash: str
     targets: dict[str, Target]
 
@@ -80,6 +81,7 @@ LockHistory = dict[str, dict[str, Locked]]
 
 
 class Published(TypedDict):
+    rhel_seeds: NotRequired[dict[str, dict[str, str]]]
     evidence: NotRequired[dict[str, str]]
     hashes: dict[str, str]
     schema: NotRequired[int]

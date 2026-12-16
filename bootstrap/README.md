@@ -60,3 +60,32 @@ older RPM with the same name and version at the same path.
 Read `bootstrap/.work/downstream-plan/<arch>/initial-0/wave.json` for the plan.
 Build runs write each wave under `bootstrap/.work/downstream/<arch>/`.
 `missing` lists absent capabilities. `unresolved` records resolver diagnostics.
+
+## Publish the first self-hosted tool
+
+Use two separate changes to main. The first change adds the bootstrap
+recipe under `packages/<name>/`. It builds one executable RPM from the
+upstream release archive with the generated sources. Its package-local
+`rhel.profile.yaml` uses Red Hat's public RHEL 10 UBI repositories. No
+subscription credentials or private seed artifacts enter PR jobs.
+
+Before review, resolve both architectures with `rpmx inputs`. Verify each
+payload against its SHA-512 checksum and Red Hat signature using the release
+key from the pinned Red Hat release RPM in `bootstrap/seeds/`. For each
+architecture, record the SHA-256 digest of the sorted `payloads` strings
+joined by a newline, without a trailing newline, in `rhel-inputs.json`.
+A repository update that changes the inputs requires fresh verification.
+
+The normal transaction builds both targets and tests the installed tool
+against Eternal. Release checks the pins against the embedded RPM receipts,
+requires signing and rejects a seed if the name or source already exists on
+either architecture. Check the signed rolling `build-state.json` for the
+package under `rhel_seeds`. Only the built tool enters rolling. The RHEL
+dependency RPMs stay in the build root.
+
+After that publication, replace the temporary recipe with the native Git
+recipe in a second change. Remove its local profile and pins, increment the
+release and use the published tool as a build dependency. Release removes
+the seed marker when it replaces the RPM. Keep the archive recipe under
+`bootstrap/recipes/` for clean RHEL rebuilds. The separate **Rebootstrap
+from RHEL** workflow still only produces evidence.

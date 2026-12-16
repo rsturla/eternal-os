@@ -11,7 +11,7 @@ import urllib.parse
 
 from eternal_build.adapters.storage import load_state
 from eternal_build.adapters import filtering, repodata, repository as repo
-from eternal_build.evidence import generation
+from eternal_build.evidence import generation, seed
 from eternal_build.planner import acceptance, graph
 from eternal_build.domain.requests import Collect, Export, Release, Verify
 from eternal_build.services import artifacts
@@ -212,6 +212,8 @@ def prepare_release(args: Release, *, revision='HEAD') -> None:
     state = verify_candidate(args.candidate, tree, args.source_sha)
     if set(state['arches']) != set(graph.ARCHES):
         raise ValueError('release requires every production architecture')
+    approved = seed.release_pins(ROOT, tree, state['builds'])
+    seeds = seed.verify_release(state, args.candidate / 'packages', args.signing_key, approved)
     if args.output.exists():
         raise ValueError('release destination must be a new directory')
     replaced = {rpm['source'] for build in state['builds'].values()
@@ -254,6 +256,8 @@ def prepare_release(args: Release, *, revision='HEAD') -> None:
                 if args.signing_key:
                     records = generation.read_index(base, arch, prior['evidence'][arch], baseline)
                     unchanged[arch] = [rpm for rpm in records if rpm['source'] not in replaced]
+            for name in seeds:
+                seed.require_absent(name, {arch: baseline})
             published[arch] = baseline
             identity = lambda entries: sorted((e['name'], e['source'], e['checksum'])
                                               for e in entries if e['source'] not in replaced)
@@ -322,6 +326,11 @@ def prepare_release(args: Release, *, revision='HEAD') -> None:
             if rpm not in retained:
                 subprocess.run([os.environ.get('RPMX', 'rpmx'), 'sign', '--signing-key', str(args.signing_key), str(rpm)], check=True)
     build_state = publication_state(state)
+    seed_history = {name: pins for name, pins in state['published'].get('rhel_seeds', {}).items()
+                    if name not in state['builds']}
+    seed_history.update(seeds)
+    if seed_history:
+        build_state['rhel_seeds'] = seed_history
     build_state.update(commit=commit, candidate_commit=state['commit'], tree=tree)
     if args.signing_key:
         generation.publish(args.output, state['arches'], build_state, args.signing_key,
