@@ -1,0 +1,75 @@
+# The release archive includes cmdline.c and cmdline.h. Use it only to
+# build the first generator before rebuilding the Git recipe.
+schema: 2
+package:
+  name: gengetopt
+  version: "2.23.1"
+  release: 1
+  summary: Bootstrap generator for C command-line parsers
+  license: GPL-3.0-or-later AND LGPL-2.1-or-later
+  upstream: https://www.gnu.org/software/gengetopt/
+
+sources:
+  - name: gengetopt-2.23.1.tar.xz
+    kind: archive
+    digest: sha512:dfd38c46d95403936a1c18d8558fcb7d53c69d4319dd9793d23014b33e43b062e7e3e1d7da9d85056857e9d8293c687862c0738851da7cf1d521f6071f92d67c
+    locators:
+      - kind: https
+        url: https://ftp.gnu.org/gnu/gengetopt/gengetopt-2.23.1.tar.xz
+    extract:
+      format: tar.xz
+      strip-components: 1
+
+build:
+  root:
+    profile: rhel.profile.yaml
+  packages: [gcc, gcc-c++, make, bash, coreutils]
+  pipeline:
+    - uses: autotools/configure
+    - runs: |
+        make -C gl -j"$JOBS"
+        make -C src -j"$JOBS"
+        install -Dm755 src/gengetopt "$STAGE/usr/bin/gengetopt"
+    - uses: license/copy
+      with:
+        files: [COPYING, LICENSE]
+        outputs: [gengetopt]
+    - uses: strip
+  tests:
+    - name: regenerate
+      script: |
+        src/gengetopt --input=src/cmdline.ggo
+        test -s cmdline.c
+        test -s cmdline.h
+
+outputs:
+  - name: gengetopt
+    files:
+      license: [/usr/share/licenses/gengetopt/**]
+    tests:
+      - name: generate-parser
+        packages: [gcc, glibc-devel, coreutils]
+        script: |
+          cat > sample.ggo <<'EOF'
+          package "sample"
+          version "1.0"
+          option "count" c "Item count" int required
+          EOF
+          gengetopt --input=sample.ggo
+          cat > main.c <<'EOF'
+          #include <stdio.h>
+          #include "cmdline.h"
+          int main(int argc, char **argv) {
+              struct gengetopt_args_info args;
+              if (cmdline_parser(argc, argv, &args)) return 1;
+              int count = args.count_arg;
+              cmdline_parser_free(&args);
+              printf("%d\n", count);
+              return 0;
+          }
+          EOF
+          gcc main.c cmdline.c -o sample
+          test "$(./sample --count=42)" = 42
+          test "$(./sample -c 7)" = 7
+          if ./sample --count=bad; then exit 1; fi
+          if ./sample; then exit 1; fi
