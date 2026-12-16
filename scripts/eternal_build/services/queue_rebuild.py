@@ -6,6 +6,7 @@ import subprocess
 import time
 
 from eternal_build.adapters import github
+from eternal_build.services import integration
 from eternal_build.services.integration import git
 
 
@@ -79,7 +80,7 @@ def begin(state, pull, attempt):
     git('push', 'origin', f'{source}:refs/heads/{ref}')
     rebuilds[number] = dict(node=node, head=head, base=base, tree=tree, source=source, ref=ref,
                             count=count + 1, addition=addition, entry=pr['mergeQueueEntry']['id'],
-                            started=int(time.time()))
+                            generation=state['generation'], started=int(time.time()))
     state['ready'].pop(number, None)
     state['attempts'].pop(number)
     return True
@@ -91,6 +92,10 @@ def resume(number, rebuild, outcome):
         return
     if time.time() - rebuild['started'] > 86400:
         rebuild['blocked'] = 'Rebuild expired'
+        return
+    if rebuild.get('accepted'):
+        if not owns_removal(live(rebuild['node']), rebuild):
+            rebuild['blocked'] = 'Queue intent changed during preparation'
         return
     if 'run' not in rebuild:
         pr = live(rebuild['node'])
@@ -129,6 +134,22 @@ def resume(number, rebuild, outcome):
         return
     if not owns_removal(live(rebuild['node']), rebuild):
         rebuild['blocked'] = 'Queue intent changed during rebuild'
+        return
+    rebuild['accepted'] = True
+
+
+def requeue(state, number, rebuild):
+    """Only restore our own entry after persisting admission for confirmed main."""
+    if not rebuild.get('accepted') or rebuild.get('complete') or rebuild.get('blocked'):
+        return
+    attempt = state['attempts'][number]
+    admission = integration.admit(state, number, rebuild['head'], state['commit'], attempt['tree'])
+    if admission['candidate']:
+        integration.check_artifact(admission['candidate'])
+    if github.api('git/ref/heads/main')['object']['sha'] != state['commit']:
+        return
+    if not owns_removal(live(rebuild['node']), rebuild):
+        rebuild['blocked'] = 'Queue intent changed during preparation'
         return
     graphql('''mutation($id:ID!, $head:GitObjectID!) {
       enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head, jump:false}) {

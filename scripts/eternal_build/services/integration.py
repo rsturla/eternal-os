@@ -193,7 +193,9 @@ def lint_run(state, base, tree):
 
 def wait_for_admission(number, head, base, tree):
     """Leave intent, approvals, cancellation and queue ordering entirely with GitHub."""
+    from eternal_build.services import queue_rebuild
     deadline = time.monotonic() + 45 * 60
+    entry = None
     while True:
         state = read()['state']
         if state and state['commit'] == base and state['ready'].get(str(number), {}).get('head') == head:
@@ -207,6 +209,17 @@ def wait_for_admission(number, head, base, tree):
         remaining = deadline - time.monotonic()
         if remaining <= 0 or github.api('git/ref/heads/main')['object']['sha'] != base:
             raise ValueError('no current preparation for this merge group')
+        owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
+        result = queue_rebuild.graphql('''query($owner:String!, $repo:String!, $number:Int!) {
+          repository(owner:$owner, name:$repo) {
+            pullRequest(number:$number) { headRefOid mergeQueueEntry { id } }
+          }
+        }''', owner=owner, repo=repo, number=int(number))
+        pull = result['repository']['pullRequest']
+        current = (pull.get('mergeQueueEntry') or {}).get('id') if pull else None
+        if not current or pull['headRefOid'] != head or (entry and current != entry):
+            raise ValueError('merge queue entry withdrawn or replaced')
+        entry = current
         time.sleep(min(15, remaining))
 
 
