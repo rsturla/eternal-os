@@ -12,22 +12,39 @@ package:
   upstream: https://rsync.samba.org/
 
 sources:
-  - name: rsync-3.5.2.tar.gz
-    kind: archive
-    digest: "sha512:751bf76d759d101d2b3a8f800d7512df1973753e0438885e75d4bdbda842e9f2cf265616aaebd48a1a6740903444b29338e54c66c793c3f2c080eb08802f8c14"
+  # Upstream tag v3.5.2
+  - name: rsync-3.5.2
+    kind: git
+    digest: sha512:56efb07c1c69cf8b2cd8fa23e3d05ce81e3f8572fa542e793706b17863354450c485442de2d498edc29a14046d7c516b06dccd90de1584b3c6a8895e8a765645
     locators:
-      - kind: https
-        url: https://download.samba.org/pub/rsync/src/rsync-3.5.2.tar.gz
+      - kind: git
+        url: https://github.com/RsyncProject/rsync.git
+        commit: 41bbd895668767e155b2eb6da64f37afa9cb8724
     extract:
       format: tar.gz
       strip-components: 1
+  # CommonMark 0.9.2 builds the manual pages offline.
+  - name: commonmark-py
+    kind: git
+    digest: sha512:9c63243e9e1170d4d1fe34e3dc57392c79988e55ea64654df4e00c020a3c7aeba7b1393b70df0a5c91bcbf111dbe6a9cf946c24369615ac06a3bae1b1cf23847
+    locators:
+      - kind: git
+        url: https://github.com/readthedocs/commonmark.py.git
+        commit: df7dcb7eae8b092a83654e791244b9fcaf11a871
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: commonmark-py
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, gawk, perl]
+  packages: [gcc, make, bash, coreutils, gawk, perl, autoconf, automake, python3]
   sysroot: [libacl-devel, libattr-devel, lz4-devel, popt-devel, xxhash-devel, zlib-devel, zstd-devel]
+  environment:
+    PYTHONPATH: commonmark-py
   pipeline:
+    - runs: ./prepare-source build
     - uses: autotools/configure
       with:
         args:
@@ -35,7 +52,6 @@ build:
           - --enable-xattr-support
           - --without-included-popt
           - --without-included-zlib
-          - --disable-md2man
           - --disable-openssl
           - --disable-idn
           - --with-rrsync

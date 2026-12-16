@@ -12,26 +12,31 @@ package:
     vendor: libarchive
     product: libarchive
 sources:
-- name: libarchive-3.8.11.tar.xz
-  kind: archive
-  digest: sha512:7e9145c51d389ae5fa4e64c9a791dcbe4960ae064ebefa40d73d6079180af17795d7d0f9dffc939f9d050b9be2669f45115bb89a9466f43617e731edab57ccf1
+# Upstream tag v3.8.11
+- name: libarchive-3.8.11
+  kind: git
+  digest: sha512:ac4bb27218ce964b76918537872e25b5a694e945a791670d22cdd1e9c53cffabb340237f9436122d0ec24fcb5b2e2dc0d9fbd77041c36ba5c45d11a6f6e26c0c
   locators:
-  - kind: https
-    url: https://www.libarchive.org/downloads/libarchive-3.8.11.tar.xz
-  - kind: https
-    url: https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz
+  - kind: git
+    url: https://github.com/libarchive/libarchive.git
+    commit: 03036ffa409a2aa1c5bbad35be2202641a040fda
   extract:
-    format: tar.xz
+    format: tar.gz
     strip-components: 1
 build:
   root:
     profile: ../../profiles/native.profile.yaml
   packages:
+  - autoconf
+  - automake
+  - libtool
+  - perl
   - gcc
   - make
   - bash
   - coreutils
   - pkgconf
+  - pkgconf-devel
   sysroot:
   - zlib-devel
   - bzip2-devel
@@ -40,6 +45,7 @@ build:
   - openssl-devel
   - libacl-devel
   pipeline:
+  - runs: MAKE_LIBARCHIVE_RELEASE=1 sh build/autogen.sh
   - uses: autotools/configure
     with:
       args:
