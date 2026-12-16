@@ -17,12 +17,14 @@ package:
     product: libffi
 
 sources:
-  - name: libffi-3.8.0.tar.gz
-    kind: archive
-    digest: "sha512:a259d50f40b5dcde9cb6227bd105761e667290f107553b204a5a6cfdfbf2e6b022ed04be2ea4596da42961d11396125425def3cb67e2844a9eba90b6750c8c39"
+  # Upstream tag v3.8.0
+  - name: libffi-3.8.0
+    kind: git
+    digest: sha512:fafeafddc22eedc16da73b17e8913bcea7c9d67aff5f6df8cc65115b5628af879443559868109991bf960475e346fc7faf112d818b2662e99b100fbbc49fcbad
     locators:
-      - kind: https
-        url: https://github.com/libffi/libffi/releases/download/v3.8.0/libffi-3.8.0.tar.gz
+      - kind: git
+        url: https://github.com/libffi/libffi.git
+        commit: 12ffd1f9dc56fcea79d2f742f424301ae668d663
     extract:
       format: tar.gz
       strip-components: 1
@@ -30,8 +32,9 @@ sources:
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gcc, make, bash, coreutils, autoconf, automake, libtool, texinfo]
   pipeline:
+    - runs: autoreconf -fi
     - uses: autotools/configure
       with:
         # AX_CC_MAXOPT otherwise tunes libffi for the build runner's CPU.

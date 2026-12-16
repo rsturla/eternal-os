@@ -7,11 +7,6 @@
 # Flex regenerates its own scanner, so `flex` is also a build tool of this
 # recipe. That is the same self-hosting edge Fedora and Wolfi carry, and it
 # resolves from the seed until the Eternal copy is published.
-#
-# The release tarball ships `doc/flex.1`, but dates it before `configure.ac`,
-# so `make` would regenerate the man page with help2man. The shipped page is
-# the 2.6.4 page; it is touched to keep it, which avoids carrying help2man and
-# a full Perl tool chain just for one roff file.
 schema: 2
 
 package:
@@ -30,29 +25,43 @@ package:
     product: flex
 
 sources:
-  - name: flex-2.6.4.tar.gz
-    kind: archive
-    digest: "sha512:e9785f3d620a204b7d20222888917dc065c2036cae28667065bf7862dfa1b25235095a12fd04efdbd09bfd17d3452e6b9ef953a8c1137862ff671c97132a082e"
+  # Upstream tag v2.6.4
+  - name: flex-2.6.4
+    kind: git
+    digest: sha512:6ca895f63b7855db501b37e10865ff5d00c9c993fe19cffa2c9dcc23aac774a51de015c759f4d9abd67218fcc241464a095f2c94a410af42c634b05bfbba280e
     locators:
-      - kind: https
-        url: https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz
-      - kind: https
-        url: https://downloads.sourceforge.net/project/flex/flex-2.6.4.tar.gz
+      - kind: git
+        url: https://github.com/westes/flex.git
+        commit: ab49343b08c933e32de8de78132649f9560a3727
     extract:
       format: tar.gz
       strip-components: 1
 
+  # Automake 1.20 includes help2man 1.49.3 for the manual pages.
+  - name: automake-1.20
+    kind: git
+    digest: sha512:e18d73a9158df74546459470c8f1161a85645ec3abc7ddbd95a3305ef1eacb5c5e8d4664f9d07180518da7082986bc2f40f9a15111703a12d478eece14e54f13
+    locators:
+      - kind: git
+        url: https://git.savannah.gnu.org/git/automake.git
+        commit: a2ccb65b032c2a02ebc63cd59a33c2f4261ddf21
+    extract:
+      format: tar.gz
+      strip-components: 1
+      destination: automake-src
+
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, m4, bison, flex, sed, grep, diffutils]
+  packages: [gcc, make, bash, coreutils, m4, bison, flex, sed, grep, diffutils, autoconf, automake, libtool, gettext, perl, texinfo]
   pipeline:
     - runs: |
         set -eu
-        touch doc/flex.1
+        sh autogen.sh
     - uses: autotools/configure
       with:
         args:
+          - HELP2MAN="$PWD/automake-src/doc/help2man"
           - --disable-nls
           # libfl is a scanner runtime, not a general purpose library; keep
           # the shared object and drop the static archive.
