@@ -244,6 +244,23 @@ def report(number, attempt, ready):
     attempt['reported'] = [status, run]
 
 
+def queue_order():
+    """Use GitHub's order only to allocate spare capacity, never to authorize a merge."""
+    owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
+    try:
+        result = graphql("""query($owner:String!, $repo:String!) {
+          repository(owner:$owner, name:$repo) {
+            mergeQueue(branch:"main") { entries(first:100) { nodes { pullRequest { number } } } }
+          }
+        }""", owner=owner, repo=repo)
+        queue = result['repository']['mergeQueue']
+        if queue:
+            return {entry['pullRequest']['number']: i for i, entry in enumerate(queue['entries']['nodes'])}
+    except (ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        print(f'::warning::Queue order unavailable, using open PR order: {error}')
+    return {}
+
+
 def reconcile():
     record = integration.read()
     main = git('rev-parse', 'origin/main')
@@ -314,7 +331,12 @@ def reconcile():
                 and attempt.get('ref', '').startswith('ci/rebuild/'))
 
     slots = size
-    for pull in sorted(eligible, key=running, reverse=True):
+    order = queue_order() if size else {}
+
+    def priority(pull):
+        return (not running(pull), order.get(pull['number'], len(order)))
+
+    for pull in sorted(eligible, key=priority):
         number = str(pull['number'])
         if size and slots <= 0 and not running(pull):
             continue
