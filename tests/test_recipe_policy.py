@@ -136,7 +136,15 @@ class RecipePolicy(unittest.TestCase):
         native = yaml.safe_load((ROOT / "profiles/native.profile.yaml").read_text())
         self.assertIn("openssf-compiler-options", native["packages"]["install"])
         defaults = yaml.safe_load((ROOT / "rpmx-defaults.yaml").read_text())
-        path = defaults["build"]["environment"]["PATH"].split(":")
+        environment = defaults["build"]["environment"]
+        for key, template in {
+            "RPM_PACKAGE_NAME": "${package.name}",
+            "RPM_PACKAGE_VERSION": "${package.version}",
+            "RPM_PACKAGE_RELEASE": "${package.release}",
+            "RPM_ARCH": "${arch}",
+        }.items():
+            self.assertEqual(environment[key], template)
+        path = environment["PATH"].split(":")
         self.assertLess(path.index("/usr/libexec/eternal/gcc/bin"), path.index("/usr/bin"))
         for profile in (ROOT / "profiles").glob("*.profile.yaml"):
             self.assertNotIn("flags", yaml.safe_load(profile.read_text()), profile)
