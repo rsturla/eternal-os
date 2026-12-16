@@ -1,46 +1,68 @@
-# The release archive includes cmdline.c and cmdline.h. Use it only to
-# build the first generator before rebuilding the Git recipe.
+# Reference: https://github.com/wolfi-dev/os/blob/9ab52e8a8964b8331f6fdd38193d4547949a536c/gengetopt.yaml
 schema: 2
+
 package:
   name: gengetopt
   version: "2.23.1"
-  release: 1
-  summary: Bootstrap generator for C command-line parsers
+  release: 2
+  summary: Generate C command-line parsers from option descriptions
   license: GPL-3.0-or-later AND LGPL-2.1-or-later
   upstream: https://www.gnu.org/software/gengetopt/
 
 sources:
-  - name: gengetopt-2.23.1.tar.xz
-    kind: archive
-    digest: sha512:dfd38c46d95403936a1c18d8558fcb7d53c69d4319dd9793d23014b33e43b062e7e3e1d7da9d85056857e9d8293c687862c0738851da7cf1d521f6071f92d67c
+  # Upstream tag rel_2_23_1
+  - name: gengetopt-2.23.1
+    kind: git
+    digest: sha512:1b2aa7ddf7451e1a97fbbae98ab978d56e72cfedf4dafe2038bf1db67e4af1114248569cc2fadb0f99160de8e27e7162b0acb9563708cedb84caa670c892bc87
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/gengetopt/gengetopt-2.23.1.tar.xz
+      - kind: git
+        url: https://git.savannah.gnu.org/git/gengetopt.git
+        commit: 3c0195448e909efcfd7676526a204b4c78cc6431
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
-    profile: rhel.profile.yaml
-  packages: [gcc, gcc-c++, make, bash, coreutils]
+    profile: ../../profiles/native.profile.yaml
+  packages:
+    - gcc
+    - gcc-c++
+    - make
+    - bash
+    - coreutils
+    - autoconf
+    - automake
+    - m4
+    - perl
+    - bison
+    - flex
+    - gengen
+    # The first rolling release contains the RHEL-built generator.
+    - gengetopt
+    - gnulib
+    - help2man
+    - libtool
+    - texinfo
   pipeline:
-    - uses: autotools/configure
     - runs: |
-        make -C gl -j"$JOBS"
-        make -C src -j"$JOBS"
-        install -Dm755 src/gengetopt "$STAGE/usr/bin/gengetopt"
+        # The Git archive has no history for the ChangeLog rule.
+        sed -i 's/ChangeLog COPYING/ChangeLog.old COPYING/' Makefile.am
+        ./bootstrap
+    - uses: autotools/configure
+    - uses: make/build
+    - uses: make/install
+    - runs: |
+        rm -f "$STAGE/usr/share/info/dir" "$STAGE/usr/share/info/index.info"
     - uses: license/copy
       with:
         files: [COPYING, LICENSE]
-        outputs: [gengetopt]
+        outputs: [gengetopt, gengetopt-devel, gengetopt-doc]
     - uses: strip
   tests:
-    - name: regenerate
-      script: |
-        src/gengetopt --input=src/cmdline.ggo
-        test -s cmdline.c
-        test -s cmdline.h
+    - name: upstream
+      packages: [diffutils]
+      argv: [make, check]
 
 outputs:
   - name: gengetopt
@@ -73,3 +95,45 @@ outputs:
           test "$(./sample -c 7)" = 7
           if ./sample --count=bad; then exit 1; fi
           if ./sample; then exit 1; fi
+
+  - name: gengetopt-devel
+    summary: Standalone getopt sources for generated parsers
+    files:
+      include: [/usr/share/gengetopt/**, /usr/share/licenses/gengetopt-devel/**]
+      license: [/usr/share/licenses/gengetopt-devel/**]
+    dependencies:
+      run:
+        - gengetopt = ${package.version}-${package.release}
+    tests:
+      - name: standalone-getopt
+        packages: [gcc, glibc-devel, coreutils]
+        script: |
+          src=/usr/share/gengetopt
+          cp "$src/gnugetopt.h" getopt.h
+          cat > main.c <<'EOF'
+          #include "getopt.h"
+          int main(int argc, char **argv) {
+              struct option opts[] = {{"verbose", 0, 0, 'v'}, {0}};
+              return getopt_long(argc, argv, "v", opts, 0) != 'v';
+          }
+          EOF
+          gcc -std=gnu17 -I. main.c "$src/getopt.c" "$src/getopt1.c" -o options
+          ./options --verbose
+
+  - name: gengetopt-doc
+    summary: GNU gengetopt documentation and examples
+    files:
+      include: ['@doc', '@man', '@info', /usr/share/licenses/gengetopt-doc/**]
+      license: [/usr/share/licenses/gengetopt-doc/**]
+    tests:
+      - name: manuals
+        packages: [grep]
+        script: |
+          grep -q '^\.TH' /usr/share/man/man1/gengetopt.1
+          test -s /usr/share/info/gengetopt.info
+          test -s /usr/share/doc/gengetopt/examples/sample1.ggo
+
+tests:
+  - name: hardening
+    pipeline:
+      - uses: test/hardening-check

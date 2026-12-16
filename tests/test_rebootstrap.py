@@ -89,7 +89,7 @@ class Rebootstrap(unittest.TestCase):
                 packages = bootstrap.seed_packages(bootstrap.bootstrap_plan(arch))
                 self.assertEqual(len(packages), len(set(packages)))
                 self.assertTrue({'make', 'diffutils', 'gmp-devel', 'golang-bin'} <= set(packages))
-                self.assertFalse({'patch', 'golang-1.26'} & set(packages))
+                self.assertFalse({'patch', 'golang-1.26', 'gengen', 'gnulib', 'help2man', 'gengetopt'} & set(packages))
 
     @patch.object(bootstrap.subprocess, 'check_output')
     def test_capture_sees_only_declared_parents(self, rpmx):
