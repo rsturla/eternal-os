@@ -1,6 +1,7 @@
 """Exercise recipe-level freshness on real, diverging Git histories."""
 
 import argparse
+import json
 from contextlib import chdir
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
     from eternal_build.adapters import github
-    from eternal_build.services import integration
+    from eternal_build.services import integration, release_recovery as recovery
     from eternal_build.planner.inputs import check_group, check_overlap
 
 
@@ -88,52 +89,80 @@ class MergeInputs(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'targeting main'):
                 github.freshness(args)
 
-    def test_seed_repair_plans_from_rolling_but_checks_the_actual_group(self):
+    def test_recovery_binds_manual_dispatch_to_failed_push_and_unchanged_seed(self):
         parent = self.git('rev-parse', 'HEAD')
-        self.change('packages/gengetopt/package.yaml')
+        self.change('packages/tool/package.yaml')
+        pins = self.root / 'packages/tool/rhel-inputs.json'
+        pins.write_text(json.dumps(dict(x86_64='a' * 64, aarch64='b' * 64)))
+        self.git('add', str(pins))
+        self.change('packages/tool/rhel.profile.yaml')
         main = self.git('rev-parse', 'HEAD')
         self.git('switch', '-qc', 'repair')
-        for path in ('bootstrap/README.md', 'scripts/eternal_build/adapters/github.py',
-                     'scripts/eternal_build/evidence/seed.py', 'scripts/eternal_build/services/publication.py',
-                     'tests/test_rolling_seed.py', 'tests/test_merge_inputs.py'):
-            self.change(path)
-        self.git('remote', 'add', 'origin', str(self.root))
+        self.change('scripts/publisher')
         head = self.git('rev-parse', 'HEAD')
         tree = self.git('rev-parse', 'HEAD^{tree}')
-        group = f'gh-readonly-queue/main/pr-225-{main}'
+        ref = f'gh-readonly-queue/main/pr-42-{main}'
+        self.git('remote', 'add', 'origin', str(self.root))
+        repo = dict(full_name='owner/repo')
+        pull = dict(state='open', draft=False, title='release: repair publisher', base=dict(ref='main'),
+                    head=dict(repo=repo, sha=head, ref='repair'), merged=False)
         state = dict(commit=parent, published=dict(commit=parent), unpublished=[])
-        pull = dict(title='release: fix seed signing', state='open', base=dict(ref='main'),
-                    head=dict(sha=head, ref='repair', repo=dict(full_name='owner/repo')))
-        args = argparse.Namespace(pr_number=None, base=main, commit=head)
-        with (chdir(self.root), patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo', INTEGRATION_URL='url',
-                                          GITHUB_REF='refs/pull/225/merge', GITHUB_REF_NAME=group),
-              patch.multiple(github, SEED_PARENT=parent, SEED_MAIN=main, SEED_GROUP=group),
-              patch.object(integration, 'read', return_value=dict(state=state)),
-              patch.object(github, 'api', return_value=pull) as api,
-              patch.object(github, 'outputs') as outputs):
-            github.freshness(args)
-            outputs.assert_called_once_with({'base': parent})
-            outputs.reset_mock()
-            args.pr_number = 225
-            github.freshness(args)
-            outputs.assert_any_call({'base': parent})
-            outputs.assert_any_call({'head': head, 'ref': 'repair', 'number': 225})
-            for change in [dict(unpublished=['pending']), dict(commit='other'), dict(published=dict(commit='other'))]:
-                with patch.dict(state, change), self.assertRaisesRegex(ValueError, 'previous release'):
-                    github.freshness(args)
-            args.pr_number = 226
-            with self.assertRaisesRegex(ValueError, 'previous release'):
-                github.freshness(args)
+        failed = dict(repository=repo, path='.github/workflows/release.yml', event='push', head_branch='main',
+                      head_sha=main, conclusion='failure')
+        steps = [dict(name='Prepare accepted release without rebuilding', conclusion='failure'),
+                 dict(name='Publish repository', conclusion='skipped')]
+        run = dict(repository=repo, path='.github/workflows/ci.yml', event='workflow_dispatch',
+                   head_branch='repair', head_sha=head, conclusion='success')
+        name = recovery.marker(42, main, head)
+        item = dict(id=1, expired=False, name=name, workflow_run=dict(id=8))
+        queue = dict(item, name=f'queued-tree-{tree}', workflow_run=dict(id=9))
+        responses = {
+            'pulls/42': pull, 'actions/runs/7': failed,
+            'actions/runs/7/jobs': dict(jobs=[dict(name='Repository', steps=steps)]),
+            'actions/runs/8': run, 'commits/' + head: dict(commit=dict(tree=dict(sha=tree))),
+            'actions/runs/9': dict(run, event='merge_group', head_branch=ref),
+            f'actions/artifacts?name={name}&per_page=100': dict(artifacts=[item]),
+            f'actions/artifacts?name=queued-tree-{tree}&per_page=100': dict(artifacts=[queue]),
+        }
 
-            marker = dict(id=1, expired=False, name=f'queued-tree-{tree}', workflow_run=dict(id=2))
-            run = dict(event='merge_group', path='.github/workflows/ci.yml', repository=pull['head']['repo'],
-                       head_branch=group, head_sha=head)
-            api.side_effect = [dict(artifacts=[marker]), run, dict(commit=dict(tree=dict(sha=tree)))]
-            self.assertEqual(github.queued_source(tree, parent), head)
-            api.side_effect = [dict(artifacts=[marker]), dict(run, head_branch=group.replace('225-', '226-'))]
+        def download(run_id, artifact, destination):
+            self.assertEqual((run_id, artifact), (8, name))
+            shutil.copy('recovery.json', destination)
+
+        with (chdir(self.root), patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo', INTEGRATION_URL='url',
+                                          ROLLING_URL='rolling', GITHUB_EVENT_NAME='workflow_dispatch',
+                                          GITHUB_REF='refs/heads/repair', GITHUB_REF_NAME=ref),
+              patch.object(integration, 'read', return_value=dict(state=state)),
+              patch.object(integration, 'published', return_value=state['published']),
+              patch.object(github, 'api', side_effect=responses.__getitem__),
+              patch.object(github, 'download', side_effect=download), patch.object(github, 'outputs') as outputs):
+            recovery.authorize(42, 7, main, head)
+            outputs.assert_called_once_with({'base': parent, 'recovery': name})
+            outputs.reset_mock()
+            github.freshness(argparse.Namespace(pr_number=42, base=main, commit=head))
+            outputs.assert_any_call({'base': parent})
+            self.assertFalse(recovery.authorized(parent, ref, tree, 'new-head'))
+            self.assertFalse(recovery.authorized(parent, ref, 'different-tree', head))
+            self.assertFalse(recovery.authorized('stale', ref, tree, head))
+            for fields in [dict(event='push'), dict(conclusion='failure'), dict(head_sha='other')]:
+                with patch.dict(run, fields):
+                    self.assertFalse(recovery.authorized(parent, ref, tree, head))
+            with patch.dict(item, expired=True):
+                self.assertFalse(recovery.authorized(parent, ref, tree, head))
+            with patch.dict(state, unpublished=['pending']), self.assertRaisesRegex(ValueError, 'confirmed'):
+                recovery.baseline(state, main)
+            with patch.dict(failed, head_sha='other'), self.assertRaisesRegex(ValueError, 'failed Release'):
+                recovery.authorize(42, 7, main, head)
+            with patch.dict(steps[1], conclusion='failure'), self.assertRaisesRegex(ValueError, 'before publication'):
+                recovery.authorize(42, 7, main, head)
             self.assertIsNone(github.queued_source(tree, parent))
-            self.change('packages/other/package.yaml')
-            self.assertFalse(github.seed_repair_tree('HEAD'))
+            pull.update(merged=True, state='closed')
+            self.assertEqual(github.queued_source(tree, parent), head)
+            self.change('packages/tool/patch')
+            with self.assertRaisesRegex(ValueError, 'preserve'):
+                recovery.check_seed(parent, main, 'HEAD')
+            with self.assertRaisesRegex(ValueError, 'new pinned'):
+                recovery.check_seed(main, 'HEAD', 'HEAD')
 
     def test_queue_ci_title_ignores_previous_package_merge(self):
         self.git('switch', '-qc', 'ci')

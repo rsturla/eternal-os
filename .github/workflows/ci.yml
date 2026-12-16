@@ -22,6 +22,12 @@ on:
         type: string
       pr_number:
         type: string
+      recovery_pr:
+        description: Open publisher repair PR on this branch. Use with failed_release_run and phase start.
+        type: string
+      failed_release_run:
+        description: Failed Release push run for the unpublished RHEL seed on main.
+        type: string
       reuse_run:
         description: Completed build run whose verified candidates may be reused.
         type: string
@@ -39,6 +45,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.phase == 'start'
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
       prepared: ${{ steps.verify.outputs.prepared }}
@@ -60,6 +67,10 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
           HEAD_REF: ${{ github.event.merge_group.head_ref }}
           INTEGRATION_URL: ${{ vars.INTEGRATION_URL }}
+          ROLLING_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}/rolling
+          RECOVERY_PR: ${{ inputs.recovery_pr }}
+          FAILED_RELEASE_RUN: ${{ inputs.failed_release_run }}
+          REUSE_RUN: ${{ inputs.reuse_run }}
           MERGE_GROUP: ${{ github.event_name == 'merge_group' }}
         run: |
           git fetch --no-tags origin "$BASE_REF"
@@ -69,6 +80,10 @@ jobs:
             echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
           fi
           args=(--commit "$SOURCE_SHA" --base "$BASE_SHA")
+          if [[ -n "$RECOVERY_PR" || -n "$FAILED_RELEASE_RUN" ]]; then
+            [[ -n "$RECOVERY_PR" && -n "$FAILED_RELEASE_RUN" && -z "$REUSE_RUN" && -n "$INTEGRATION_URL" ]] || exit 1
+            args+=(--recovery-pr "$RECOVERY_PR" --failed-release-run "$FAILED_RELEASE_RUN")
+          fi
           if [ "$MERGE_GROUP" = true ]; then
             if [[ ! "$HEAD_REF" =~ ^(refs/heads/)?gh-readonly-queue/main/pr-([0-9]+)- ]]; then
               echo 'merge group does not identify its pull request' >&2
@@ -77,6 +92,16 @@ jobs:
             args+=(--pr-number "${BASH_REMATCH[2]}")
           fi
           ./scripts/eternal-build github freshness "${args[@]}"
+
+      - name: Record recovery for this PR head and main commit
+        if: steps.verify.outputs.recovery != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.verify.outputs.recovery }}
+          path: recovery.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
       - name: Preview changed recipes
         env:

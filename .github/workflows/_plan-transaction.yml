@@ -66,7 +66,7 @@ jobs:
           QUEUE_REF: ${{ inputs.queue_ref }}
           QUEUE_PR: ${{ inputs.queue_pr }}
           SOURCE_REF: ${{ github.event.pull_request.head.ref || github.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.recovery_pr || github.event.inputs.pr_number }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -n "$QUEUE_HEAD" ]; then
@@ -86,7 +86,7 @@ jobs:
         env:
           BASE_REF: ${{ inputs.base }}
           SOURCE_REF: ${{ github.event.pull_request.head.ref || github.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.recovery_pr || github.event.inputs.pr_number }}
           PACKAGES_BASE_URL: ${{ vars.PACKAGES_BASE_URL || 'https://packages.eternal.sturla.tech' }}
           GH_TOKEN: ${{ github.token }}
           RESTORED: ${{ steps.restore.outputs.restored }}
