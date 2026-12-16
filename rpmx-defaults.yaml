@@ -16,6 +16,11 @@ build:
     # The compiler policy package installs its wrappers under /usr/libexec.
     # Put that directory before /usr/bin so every build sees the policy.
     PATH: /usr/libexec/eternal/gcc/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    # Upstream package-notes reads the source identity at GCC link time.
+    RPM_PACKAGE_NAME: "${package.name}"
+    RPM_PACKAGE_VERSION: "${package.version}"
+    RPM_PACKAGE_RELEASE: "${package.release}"
+    RPM_ARCH: "${arch}"
 
 dependencies:
   # Every package installs into the layout, so every output requires it. An
