@@ -28,9 +28,6 @@ def check_failure(run_id: int, main: str) -> None:
 
 def check_seed(parent: str, main: str, tree: str) -> None:
     git('merge-base', '--is-ancestor', parent, main)
-    if git('diff', '--no-renames', '--name-only', main, tree, '--', 'packages', '.rpmx-revision',
-           'profiles', 'rpmx-defaults.yaml', 'rebuild-policy.yaml', 'rebuild-requirements.yaml'):
-        raise ValueError('recovery PR must preserve package and build inputs')
     paths = git('diff', '--no-renames', '--name-only', '-z', parent, main, '--', 'packages',
                 '.rpmx-revision').rstrip('\0').split('\0')
     if not all(re.fullmatch(r'packages/[^/]+/.+', path) for path in paths):
@@ -40,6 +37,13 @@ def check_seed(parent: str, main: str, tree: str) -> None:
             or git('ls-tree', parent, '--', *(f'packages/{name}' for name in names))
             or set(seed.release_pins(Path.cwd(), main, names)) != names):
         raise ValueError('only new pinned RHEL seeds can be recovered')
+    # UBI may rotate signed payloads between the failed release and the repair.
+    changed = git('diff', '--no-renames', '--name-only', '-z', main, tree, '--', 'packages', '.rpmx-revision',
+                  'profiles', 'rpmx-defaults.yaml', 'rebuild-policy.yaml', 'rebuild-requirements.yaml')
+    allowed = {f'packages/{name}/rhel-inputs.json' for name in names}
+    if changed and (set(changed.rstrip('\0').split('\0')) - allowed
+                    or set(seed.release_pins(Path.cwd(), tree, names)) != names):
+        raise ValueError('recovery PR must preserve recipes and profiles and retain valid seed pins')
 
 
 def baseline(state, main: str) -> str:

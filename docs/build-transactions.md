@@ -221,7 +221,9 @@ failed on the current main push, **Publish repository** was skipped and
 rerunning the same publisher cannot fix the error.
 
 1. Open a publisher repair PR from a branch in this repository based on
-   current main. Keep recipes, profiles and build inputs unchanged.
+   current main. Keep recipes and profiles unchanged. If UBI has changed,
+   repeat the checksum and Red Hat signature checks in the bootstrap
+   process and update only the affected seed’s `rhel-inputs.json` pins.
 2. In **Actions → CI → Run workflow**, select the repair branch. Leave
    `phase` at `start`, set `recovery_pr` to the PR number and
    `failed_release_run` to the numeric run ID from the failed Release URL.
