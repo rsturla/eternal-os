@@ -224,12 +224,24 @@ class Integration(unittest.TestCase):
             self.assertIn(self.base[:10], api.call_args.args[1]['description'])
             self.assertFalse(self.state['ready'])
 
-    def test_queue_order_failure_preserves_background_preparation(self):
+    def test_missing_queue_client_returns_no_order(self):
         with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'),
-              patch.object(queue, 'graphql', side_effect=ValueError('unavailable'))):
+              patch.object(queue, 'graphql', side_effect=OSError('unavailable'))):
             self.assertEqual(queue.queue_order(), {})
 
+    def test_queue_order_failure_preserves_background_preparation(self):
+        self.check_background_order([self.queue_page(4, 'next'), TimeoutError('unavailable')], [1, 2, 3])
+
     def test_background_work_is_bounded_and_never_changes_queue_membership(self):
+        self.check_background_order([self.queue_page(4, 'next'), self.queue_page(3, None)], [1, 4, 3])
+
+    @staticmethod
+    def queue_page(number, cursor):
+        entries = dict(nodes=[dict(pullRequest=dict(number=number))],
+                       pageInfo=dict(hasNextPage=bool(cursor), endCursor=cursor))
+        return dict(repository=dict(mergeQueue=dict(entries=entries)))
+
+    def check_background_order(self, pages, expected):
         git('remote', 'add', 'origin', '.')
         git('update-ref', 'refs/remotes/origin/main', self.base)
         pulls = [dict(self.queue_head(i, f'packages/app{i}/patch'), draft=False) for i in (1, 2, 3, 4)]
@@ -253,13 +265,14 @@ class Integration(unittest.TestCase):
               patch.object(integration, 'save', side_effect=lambda old, state: dict(version=2, state=copy.deepcopy(state))) as save,
               patch.object(queue, 'evidence', side_effect=ValueError('missing accepted candidate')),
               patch.object(github, 'api', side_effect=api) as calls, patch.object(queue, 'graphql') as graphql):
-            entries = dict(nodes=[dict(pullRequest=dict(number=i)) for i in (4, 3)])
-            graphql.return_value = dict(repository=dict(mergeQueue=dict(entries=entries)))
+            graphql.side_effect = pages
             queue.reconcile()
-            graphql.assert_called_once()
-            self.assertTrue(graphql.call_args.args[0].startswith('query('))
+            self.assertEqual([c.kwargs['after'] for c in graphql.call_args_list], [None, 'next'])
+            self.assertTrue(all(c.args[0].lstrip().startswith('query') for c in graphql.call_args_list))
             attempts = save.call_args.args[1]['attempts']
-            self.assertEqual(list(attempts), ['1', '4', '3'])
+            self.assertEqual(set(attempts), set(map(str, expected)))
+            paths = [c.args[0] for c in calls.call_args_list if c.args[0].startswith('statuses/')]
+            self.assertEqual(paths, ['statuses/' + pulls[i - 1]['head']['sha'] for i in expected])
             self.assertEqual(attempts['1']['blocked'], 'missing accepted candidate')
             self.assertEqual(attempts['3']['reported'], ['pending', 42])
             reports = [c.args[1]['state'] for c in calls.call_args_list if c.args[0].startswith('statuses/')]
@@ -279,12 +292,13 @@ class Integration(unittest.TestCase):
         with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo', PREPARATION_WINDOW='1', ROLLING_URL='url'),
               patch.object(integration, 'read', return_value=dict(version=1, state=self.state)),
               patch.object(github, 'api', side_effect=[pulls, dict(object=dict(sha=self.base))]),
-              patch.object(queue, 'queue_order', return_value={1: 0}),
+              patch.object(queue, 'queue_order') as order,
               patch.object(queue, 'evidence', return_value=None), patch.object(queue, 'report') as report,
               patch.object(integration, 'check_artifact', side_effect=ValueError('expired')) as verify):
             queue.reconcile()
             self.assertEqual(report.call_args.args[0], '2')
             verify.assert_not_called()
+            order.assert_not_called()
 
     def test_recipe_conflict_is_reported_once_without_dispatch(self):
         git('remote', 'add', 'origin', '.')
