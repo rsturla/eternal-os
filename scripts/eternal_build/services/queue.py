@@ -248,7 +248,7 @@ def queue_order():
     """Use GitHub's order only to allocate spare capacity, never to authorize a merge."""
     try:
         owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
-        order = {}
+        order: dict[int, int] = {}
         after = None
         seen = set()
         while True:
