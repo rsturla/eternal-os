@@ -224,6 +224,11 @@ class Integration(unittest.TestCase):
             self.assertIn(self.base[:10], api.call_args.args[1]['description'])
             self.assertFalse(self.state['ready'])
 
+    def test_queue_order_failure_preserves_background_preparation(self):
+        with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'),
+              patch.object(queue, 'graphql', side_effect=ValueError('unavailable'))):
+            self.assertEqual(queue.queue_order(), {})
+
     def test_background_work_is_bounded_and_never_changes_queue_membership(self):
         git('remote', 'add', 'origin', '.')
         git('update-ref', 'refs/remotes/origin/main', self.base)
@@ -248,10 +253,13 @@ class Integration(unittest.TestCase):
               patch.object(integration, 'save', side_effect=lambda old, state: dict(version=2, state=copy.deepcopy(state))) as save,
               patch.object(queue, 'evidence', side_effect=ValueError('missing accepted candidate')),
               patch.object(github, 'api', side_effect=api) as calls, patch.object(queue, 'graphql') as graphql):
+            entries = dict(nodes=[dict(pullRequest=dict(number=i)) for i in (4, 3)])
+            graphql.return_value = dict(repository=dict(mergeQueue=dict(entries=entries)))
             queue.reconcile()
-            graphql.assert_not_called()
+            graphql.assert_called_once()
+            self.assertTrue(graphql.call_args.args[0].startswith('query('))
             attempts = save.call_args.args[1]['attempts']
-            self.assertEqual(set(attempts), {'1', '2', '3'})
+            self.assertEqual(list(attempts), ['1', '4', '3'])
             self.assertEqual(attempts['1']['blocked'], 'missing accepted candidate')
             self.assertEqual(attempts['3']['reported'], ['pending', 42])
             reports = [c.args[1]['state'] for c in calls.call_args_list if c.args[0].startswith('statuses/')]
@@ -271,6 +279,7 @@ class Integration(unittest.TestCase):
         with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo', PREPARATION_WINDOW='1', ROLLING_URL='url'),
               patch.object(integration, 'read', return_value=dict(version=1, state=self.state)),
               patch.object(github, 'api', side_effect=[pulls, dict(object=dict(sha=self.base))]),
+              patch.object(queue, 'queue_order', return_value={1: 0}),
               patch.object(queue, 'evidence', return_value=None), patch.object(queue, 'report') as report,
               patch.object(integration, 'check_artifact', side_effect=ValueError('expired')) as verify):
             queue.reconcile()
