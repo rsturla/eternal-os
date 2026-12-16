@@ -112,7 +112,8 @@ When rolling advances between PR updates, CI checks a completed build from
 the previous head of the same PR against the new baseline. It compares
 the selection, recipe plans, policy, RPM evidence and resolved inputs on
 both architectures. Each build sees the new baseline and the candidates
-available before its wave. It cannot resolve against itself or a later build.
+available before its wave. A recipe can use its own published RPM, but it
+cannot use its own candidate or candidates from the same or a later wave.
 
 A change to a dependency version, release or checksum alone does not require
 a new build. CI verifies the old and new RPMs and applies the repair rules
@@ -124,7 +125,8 @@ the Go compiler builds the standard library into executables. A change of
 provider, a missing RPM or missing lock evidence requires a fresh build.
 
 CI retains the original locks and records the verified interfaces by RPM
-checksum for later queue checks. Workers still require exact inputs.
+checksum for later queue checks. Corrupt RPMs stop the run. Workers still
+require exact inputs.
 Acceptance still checks the resulting candidate.
 
 Use `./scripts/affected.sh --base origin/main` to preview the recipes selected

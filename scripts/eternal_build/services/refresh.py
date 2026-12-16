@@ -15,7 +15,7 @@ from eternal_build.domain.requests import Initialise
 from eternal_build.planner.checkpoint import invalidate
 from eternal_build.planner.inputs import CHECKPOINT_INPUTS, entries, git, owner, tests_only
 from eternal_build.planner.readiness import resolve_targets
-from eternal_build.services.lock_refresh import dependency_interfaces, verify_refresh
+from eternal_build.services.lock_refresh import StaleCheckpoint, dependency_interfaces, verify_refresh
 
 
 def covers(root: Path, commit: str, base: str) -> bool:
@@ -144,7 +144,7 @@ def refresh(root: Path, current: Transaction, args: Initialise, previous: Path) 
                 resolved = json.loads((output / 'inputs' / lock.name).read_text())
                 try:
                     verify_refresh(old, trial, name, arch, planned, resolved, before, after)
-                except ValueError as error:
+                except StaleCheckpoint as error:
                     return {'reason': str(error)}
                 return None
 

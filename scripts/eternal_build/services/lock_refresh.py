@@ -12,6 +12,10 @@ from eternal_build.planner.graph import consumer_evidence, locked_inputs
 from eternal_build.planner.impact import affected_inputs, digest, shared_library, surfaces
 
 
+class StaleCheckpoint(ValueError):
+    """A new build can resolve this difference. Corrupt evidence must stop the run."""
+
+
 def dependency_interfaces(state: Transaction):
     """Inspect only changed RPMs. Share the result across roots and consumers."""
     @cache
@@ -19,18 +23,18 @@ def dependency_interfaces(state: Transaction):
         matches = [entry for entry in state['baseline'][arch]
                    if entry['name'] == name and entry['source'] == source]
         if len(matches) != 1:
-            raise ValueError(f'no unique baseline RPM for {name}/{arch}')
+            raise StaleCheckpoint(f'no unique baseline RPM for {name}/{arch}')
         with tempfile.TemporaryDirectory(prefix='eternal-input-') as directory:
             try:
                 path = repository.baseline_rpm(matches[0], Path(directory))
             except HTTPError as error:
                 if error.code not in (404, 410):
                     raise
-                raise ValueError(f'missing baseline RPM for {name}/{arch}') from error
+                raise StaleCheckpoint(f'missing baseline RPM for {name}/{arch}') from error
             except URLError as error:
                 if not isinstance(error.reason, FileNotFoundError):
                     raise
-                raise ValueError(f'missing snapshot RPM for {name}/{arch}') from error
+                raise StaleCheckpoint(f'missing snapshot RPM for {name}/{arch}') from error
             rpm = repository.inspect_rpm(path)
         if (rpm['name'] != name or rpm['source'] != source or rpm['arch'] not in (arch, 'noarch')
                 or checksum != 'sha512:' + rpm['sha512']):
@@ -65,7 +69,7 @@ def changed_packages(planned, comparison):
             by_name = {item['name']: item for item in entries}
             if (len(by_name) != len(entries) or len(prior) != len(entries)
                     or by_name.keys() != {item['name'] for item in prior}):
-                raise ValueError(f'RPM selection changed for {role}/{target}')
+                raise StaleCheckpoint(f'RPM selection changed for {role}/{target}')
             entries[:] = [by_name[item['name']] for item in prior]
             for left, right in zip(prior, entries, strict=True):
                 if left != right:
@@ -77,10 +81,10 @@ def verify_refresh(old, current, name, arch, planned, resolved, before, after):
     try:
         rpmx.verify_resolution(planned, resolved, arch)
         return
-    except ValueError:
+    except ValueError as error:
         locked = locked_inputs(old, name, arch)
         if not locked or not planned.get('payloads') or not resolved.get('payloads'):
-            raise
+            raise StaleCheckpoint(str(error)) from error
 
     comparison = copy.deepcopy(resolved)
     replacements = {}
@@ -112,17 +116,20 @@ def verify_refresh(old, current, name, arch, planned, resolved, before, after):
             prior = before(arch, binary, source, original)
         updated = after(arch, binary, source, fresh)
         if prior['arch'] != updated['arch']:
-            raise ValueError(f'RPM architecture changed for {binary}/{arch}')
+            raise StaleCheckpoint(f'RPM architecture changed for {binary}/{arch}')
         missing = prior.get('objects', {}).keys() - updated.get('objects', {}).keys()
         if any(shared_library(path) for path in missing):
-            raise ValueError(f'missing ELF evidence for {binary}/{arch}')
+            raise StaleCheckpoint(f'missing ELF evidence for {binary}/{arch}')
         changes = affected_inputs({binary: prior}, {binary: updated}, {binary}, set(), consumers, constraints)
         if changes:
-            raise ValueError(f'build interface changed for {binary}/{arch}: {sorted(changes)}')
+            raise StaleCheckpoint(f'build interface changed for {binary}/{arch}: {sorted(changes)}')
         evidence[original] = {binary: prior}
         replacements[fresh] = original
         for field in ('evr', 'srpm', 'size', 'checksum'):
             right[field] = left[field]
     comparison['payloads'] = sorted(replacements.get(item, item) for item in resolved['payloads'])
-    rpmx.verify_resolution(planned, comparison, arch)
+    try:
+        rpmx.verify_resolution(planned, comparison, arch)
+    except ValueError as error:
+        raise StaleCheckpoint(str(error)) from error
     current['surfaces'].update(evidence)
