@@ -39,7 +39,19 @@ case "${RPMX_TARGET_ARCH:-$(uname -m)}" in
 esac
 [ -f "$arch_spec" ] || arch_spec=
 
+# The upstream spec reads all four variables. Standalone compiler calls can
+# lack them. In cross builds only tag links from a target-prefixed driver.
+if [ -n "${RPM_PACKAGE_NAME:-}" ] && [ -n "${RPM_PACKAGE_VERSION:-}" ] &&
+   [ -n "${RPM_PACKAGE_RELEASE:-}" ] && [ -n "${RPM_ARCH:-}" ]; then
+    case "$name" in
+        x86_64-*|aarch64-*) driver_arch=${name%%-*} ;;
+        *) driver_arch=${RPMX_HOST_ARCH:-$(uname -m)} ;;
+    esac
+    if [ "$driver_arch" = "$RPM_ARCH" ]; then
+        set -- -specs /usr/lib/eternal/gcc/package-notes.spec "$@"
+    fi
+fi
 if [ -n "$arch_spec" ]; then
-    exec /usr/bin/"$name" -specs "$spec" -specs "$arch_spec" "$@"
+    set -- -specs "$arch_spec" "$@"
 fi
 exec /usr/bin/"$name" -specs "$spec" "$@"
