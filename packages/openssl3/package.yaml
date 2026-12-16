@@ -14,14 +14,14 @@ package:
     vendor: openssl
     product: openssl
 sources:
-- name: openssl-3.5.9.tar.gz
-  kind: archive
-  digest: sha512:c4c8136fd2c98d13bb85a57bfb0def25c906f47f1fe97675cd114594944eab957b5b81a3e0f48826e1a0f093afff5e83766b539d49768f6db68310fd678d7de6
+# Upstream tag openssl-3.5.9
+- name: openssl-3.5.9
+  kind: git
+  digest: sha512:6ffb5f42ede5b91409ab03ac563a9fab67a5e9dc02c087b1cb60d092503bf077bbe52651f963f2d32fcc581ae1ff9b2bdae510790a7fb438897e8126474a132a
   locators:
-  - kind: https
-    url: https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz
-  - kind: https
-    url: https://www.openssl.org/source/openssl-3.5.9.tar.gz
+  - kind: git
+    url: https://github.com/openssl/openssl.git
+    commit: 45e844fa2a14ec92d146bd8f5778ac130b6625fb
   extract:
     format: tar.gz
     strip-components: 1
