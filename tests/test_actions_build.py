@@ -303,13 +303,13 @@ class SnapshotReuse(unittest.TestCase):
             ACTIONS.save(destination, {'source_sha': SHA, 'source_ref': 'topic', 'pr_number': 85,
                                        'runs': {'3': 13}})
 
-    def test_background_restore_binds_head_and_forces_lock_checks(self):
+    def test_background_restore_across_bases_binds_head_and_forces_lock_checks(self):
         from eternal_build.services import integration
         head = 'b' * 40
         old_ref = f'ci/rebuild/85/base/{SHA}/{head}'
-        ref = f'ci/rebuild/85/base/current/{head}'
+        ref = f'ci/rebuild/85/new-base/current/{head}'
         previous = dict(tree='tree', source=SHA, ref=old_ref)
-        attempt = dict(ref=ref, source='current', head=head, previous=previous)
+        attempt = dict(ref=ref, source='current', head=head, tree='new-tree', previous=previous)
         run = dict(self.api('actions/runs/13'), head_branch=old_ref, event='workflow_dispatch',
                    repository={'full_name': 'owner/repo'})
 
@@ -329,7 +329,7 @@ class SnapshotReuse(unittest.TestCase):
               patch.dict(os.environ, GITHUB_REF_NAME=ref, INTEGRATION_URL='test', GITHUB_SHA='current',
                          GITHUB_REPOSITORY='owner/repo'),
               patch.object(integration, 'read', return_value=dict(state=dict(attempts={'85': attempt}))),
-              patch.object(integration, 'git', return_value='tree'),
+              patch.object(integration, 'git', return_value='new-tree'),
               patch.object(ACTIONS, 'api', side_effect=api),
               patch.object(ACTIONS, 'download', side_effect=download),
               patch.object(ACTIONS.subprocess, 'run'),
@@ -341,6 +341,10 @@ class SnapshotReuse(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'another PR or head'):
                 ACTIONS.restore(args)
             previous['ref'] = old_ref
+            previous['tree'] = attempt['tree']
+            with self.assertRaisesRegex(ValueError, 'checkpoint tree differs'):
+                ACTIONS.restore(args)
+            previous['tree'] = 'tree'
             ACTIONS.restore(args)
             outputs.assert_called_once_with({'restored': True, 'revalidate': True})
 
