@@ -96,13 +96,23 @@ def evidence(attempt, state):
                                   inputs=inputs, pool=pool[0]['digest'], state=repository.digest(directory / 'state.json'))}
 
 
+def verified_result(attempt, state):
+    result = evidence(attempt, state)
+    if result:
+        jobs = github.api(f"actions/runs/{attempt['run']}/jobs")['jobs']
+        if not any(job['name'] == 'Lint / Lint' and job['conclusion'] == 'success'
+                   and job['head_sha'] == attempt['source'] and job['head_branch'] == attempt['ref'] for job in jobs):
+            raise ValueError('missing successful lint on the prepared merge')
+    return result
+
+
 def prepare(state, pull):
     """Prepare one independent candidate against confirmed main."""
     number, head = str(pull['number']), pull['head']['sha']
     base, generation = state['commit'], state['generation']
     attempt = state['attempts'].get(number, {})
     if (attempt.get('head'), attempt.get('base'), attempt.get('generation')) != (head, base, generation) or (
-            not attempt['ref'].startswith('ci/rebuild/')):
+            not attempt.get('ref', '').startswith('ci/rebuild/')):
         attempt = {}
     ready = state['ready'].get(number)
     if ready and attempt and ready['head'] == head:
@@ -139,15 +149,17 @@ def prepare(state, pull):
         attempt = dict(ref=ref, source=source, tree=tree, count=0, sent=0, base=base, head=head,
                        generation=generation)
         # Only transport bytes from this PR. CI rechecks the locks on the new base.
-        if old.get('head') == head and old.get('accepted') and old['ref'].startswith('ci/rebuild/'):
+        if old.get('head') == head and old.get('accepted') and old.get('ref', '').startswith('ci/rebuild/'):
             attempt['previous'] = {key: old[key] for key in ('ref', 'source', 'tree')}
         state['attempts'][number] = attempt
     ref = attempt['ref']
-    if attempt.get('run') and (result := evidence(attempt, state)):
-        jobs = github.api(f"actions/runs/{attempt['run']}/jobs")['jobs']
-        if not any(job['name'] == 'Lint / Lint' and job['conclusion'] == 'success'
-                   and job['head_sha'] == attempt['source'] and job['head_branch'] == ref for job in jobs):
-            raise ValueError('missing successful lint on the prepared merge')
+    try:
+        result = verified_result(attempt, state) if attempt.get('run') else None
+    except ValueError as error:
+        # An invalid completed run must not occupy a slot or bypass bounded retries.
+        attempt['blocked'] = str(error)
+        result = None
+    if result:
         attempt.pop('previous', None)
         attempt.pop('blocked', None)
         attempt['accepted'] = True
@@ -280,7 +292,9 @@ def reconcile():
     # Finish current preparations first. A slow PR never blocks verification of another.
     def active(pull):
         attempt = state['attempts'].get(str(pull['number']), {})
-        return attempt.get('base') == main and attempt.get('head') == pull['head']['sha']
+        return (attempt.get('base') == main and attempt.get('generation') == state['generation']
+                and attempt.get('head') == pull['head']['sha'] and not attempt.get('blocked')
+                and attempt.get('ref', '').startswith('ci/rebuild/'))
 
     slots = size
     for pull in sorted(eligible, key=active, reverse=True):
@@ -292,7 +306,7 @@ def reconcile():
         except (ValueError, subprocess.CalledProcessError) as error:
             print(f"::warning::PR #{number} cannot be prepared: {error}")
         attempt = state['attempts'].get(number)
-        if not attempt or not attempt.get('run') or not active(pull):
+        if not attempt or not attempt.get('run'):
             continue
         ready = number in state['ready']
         if not ready and not attempt.get('blocked'):
@@ -318,7 +332,7 @@ def all_references(state):
 
 def references(attempts):
     return {(entry['ref'], entry['source']) for attempt in attempts.values()
-            for entry in (attempt, attempt.get('previous')) if entry}
+            for entry in (attempt, attempt.get('previous')) if entry and entry.get('ref') and entry.get('source')}
 
 
 if __name__ == '__main__':

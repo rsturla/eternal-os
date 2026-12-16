@@ -1,6 +1,7 @@
 """Queue races with real git trees and simulated GitHub events."""
 
 from contextlib import chdir
+import copy
 import json
 import os
 from pathlib import Path
@@ -226,9 +227,12 @@ class Integration(unittest.TestCase):
     def test_background_work_is_bounded_and_never_changes_queue_membership(self):
         git('remote', 'add', 'origin', '.')
         git('update-ref', 'refs/remotes/origin/main', self.base)
-        pulls = [dict(self.queue_head(i, f'packages/app{i}/patch'), draft=False) for i in (1, 2, 3)]
+        pulls = [dict(self.queue_head(i, f'packages/app{i}/patch'), draft=False) for i in (1, 2, 3, 4)]
         for pull in pulls:
             pull['head']['repo'] = dict(full_name='owner/repo')
+        self.state['attempts']['1'] = dict(
+            base=self.base, head=pulls[0]['head']['sha'], generation='initial', tree='old-tree',
+            ref='ci/rebuild/1/base/source/head', source='source', sent=queue.time.time(), run=9, count=1)
         record = dict(version=1, state=self.state)
         response = dict(statuses=[dict(context='RPM transaction', state='success')],
                         workflow_runs=[], workflow_run_id=42)
@@ -241,13 +245,19 @@ class Integration(unittest.TestCase):
         with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo', PREPARATION_WINDOW='2', ROLLING_URL='url',
                          GITHUB_SERVER_URL='https://github.com'),
               patch.object(integration, 'read', return_value=record),
-              patch.object(integration, 'save', side_effect=lambda old, state: dict(version=2, state=state)) as save,
-              patch.object(github, 'api', side_effect=api), patch.object(queue, 'graphql') as graphql):
+              patch.object(integration, 'save', side_effect=lambda old, state: dict(version=2, state=copy.deepcopy(state))) as save,
+              patch.object(queue, 'evidence', side_effect=ValueError('missing accepted candidate')),
+              patch.object(github, 'api', side_effect=api) as calls, patch.object(queue, 'graphql') as graphql):
             queue.reconcile()
             graphql.assert_not_called()
-            self.assertEqual(set(save.call_args.args[1]['attempts']), {'1', '2'})
+            attempts = save.call_args.args[1]['attempts']
+            self.assertEqual(set(attempts), {'1', '2', '3'})
+            self.assertEqual(attempts['1']['blocked'], 'missing accepted candidate')
+            self.assertEqual(attempts['3']['reported'], ['pending', 42])
+            reports = [c.args[1]['state'] for c in calls.call_args_list if c.args[0].startswith('statuses/')]
+            self.assertEqual(reports, ['failure', 'pending', 'pending'])
 
-    def test_only_green_unqueued_heads_can_start_builds(self):
+    def test_only_green_heads_can_start_builds(self):
         git('remote', 'add', 'origin', '.')
         pull = self.queue_head(1, 'packages/app/patch')
         status = dict(context='RPM transaction', state='failure')
