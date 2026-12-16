@@ -170,15 +170,16 @@ sequenceDiagram
 The controller reads Git objects from the proposed tree without running its
 code. Automatic preparation is restricted to packages and Markdown documentation.
 Infrastructure changes use the original merge group checks. The controller
-never dispatches a workflow from a proposed infrastructure change. Only CI runs on `ci/prepare/<PR>/<base>/<source>/<head>`. The combined Git tree
+never dispatches a workflow from a proposed infrastructure change. Only CI runs on the temporary preparation and rebuild branches. The combined Git tree
 covers the recipes, build policy, tests and tooling. An obsolete preparation
 cannot authorize a different head or base. The required lint job can reuse
 a successful preparation lint run for the same tree and base. Otherwise it
 runs the usual checks. The controller retries dispatch
 once after an hour, provided no wave is active on that preparation ref. A manual Prepare queue run can retry exhausted attempts
 after the same cooldown. The queue itself never dispatches builds. A missing
-preparation can wait up to 45 minutes in the existing entry. GitHub can
-cancel that entry at any point. Manual withdrawals, timeouts and ordinary
+preparation can wait up to 45 minutes in the existing entry. While it waits,
+the freshness job checks the live queue entry every 15 seconds. It stops
+if the entry disappears, its ID changes or the PR head changes. Manual withdrawals, timeouts and ordinary
 CI failures do not trigger automatic re-entry.
 
 ### Production activation and recovery
@@ -203,10 +204,12 @@ combines the confirmed base with the unchanged PR head. CI reuses compatible
 packages and rebuilds invalidated packages and affected consumers. Missing
 evidence or incompatible plans can require a complete rebuild.
 
-After CI and acceptance succeed, the controller checks that its removal is
-still the latest queue event for that entry. It requests the back of the
-queue for the exact head. The rebuilt checkpoint must pass normal preparation
-again, including checks against any newer base. A new head, draft, closure,
+After CI and acceptance succeed, the controller verifies the candidate and
+lint result directly if the base and RPM generation still match. If main
+has moved, it runs preparation against the new base outside the queue.
+It saves the admission before it requests the back of the queue. It checks
+the live main commit and confirms that its own removal is still the latest
+queue event for that head. A new head, draft, closure,
 retargeting or later change to queue intent cancels automatic re-entry.
 The controller permits one recovery per base and at most two per PR head.
 Recovery expires after 24 hours. After failure or exhaustion, inspect the
@@ -217,7 +220,11 @@ preparation CI and rejects a confirmed failure for its current base and
 head. A provisional result cannot pass or fail a different group. Preparation
 CI requests reconciliation on main when it finishes. Scheduled reconciliation
 also checks for missed completions.
-Extra slots can prepare unqueued PRs against the current main commit.
+Two additional slots prepare unqueued PRs with a successful RPM transaction
+against confirmed main. They use the existing rebuild workflow. This work
+does not enqueue a PR. Recovery of entries that the controller removed
+can proceed even when both slots are busy. If GitHub returns only part of
+the queue, the controller skips background preparation for that pass.
 
 Speculative results cannot authorize a merge. After a rebase, the controller
 checks the PR head, actual base tree, combined tree and RPM generation.

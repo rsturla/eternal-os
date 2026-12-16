@@ -101,6 +101,13 @@ def prepare(state, pull, parent=None):
     generation = snapshot['digest'] if snapshot else state['generation']
     base_tree = git('rev-parse', base + '^{tree}')
     attempt = state['attempts'].get(number, {})
+    rebuild = state.get('rebuilds', {}).get(number, {})
+    if not attempt and pull.get('preflight') and rebuild.get('accepted') and (
+            rebuild['head'], rebuild['base'], rebuild.get('generation')) == (head, base, generation):
+        # The existing run still needs the same candidate and lint checks as any preparation.
+        attempt = {k: rebuild[k] for k in ('head', 'base', 'generation', 'source', 'ref', 'tree', 'run')}
+        attempt.update(base_tree=base_tree, snapshot=None, count=1, sent=rebuild['started'])
+        state['attempts'][number] = attempt
     previous = None
     if (attempt.get('head'), attempt.get('base_tree')) != (head, base_tree):
         attempt = {}
@@ -124,12 +131,19 @@ def prepare(state, pull, parent=None):
             integration.check_artifact(attempt['verified']['candidate'])
         except ValueError:
             attempt = {}
+    # A build-capable dispatch must never retry while the PR is queued.
+    if attempt and not pull.get('preflight') and attempt['ref'].startswith('ci/rebuild/') and not (
+            attempt.get('verified') or time.time() - attempt['sent'] < 3600):
+        attempt = {}
+    if attempt.get('stale') and pull.get('preflight'):
+        attempt = {}
     if not attempt or future:
         state['ready'].pop(number, None)
     if not attempt:
         state['attempts'].pop(number, None)
         statuses = github.api(f'commits/{head}/status')['statuses']
-        if any(s['context'] == 'RPM transaction' and s['state'] == 'pending' for s in statuses):
+        rpm = next((s['state'] for s in statuses if s['context'] == 'RPM transaction'), None)
+        if rpm == 'pending' or (pull.get('preflight') and rpm != 'success'):
             return
         # GitHub's refs/pull/N/merge may still name a much older main commit.
         # Fetch only the head. Do not check out or execute the proposed tree.
@@ -144,10 +158,10 @@ def prepare(state, pull, parent=None):
                      'commit-tree', tree, '-p', base, '-p', head, '-m', f'Prepare #{number} on {generation}')
         if previous and previous['tree'] != tree:
             previous = None
-        rebuild = state.get('rebuilds', {}).get(number, {})
-        if not previous and rebuild.get('complete') and rebuild['head'] == head:
+        if not previous and (rebuild.get('accepted') or rebuild.get('complete')) and rebuild['head'] == head:
             previous = {key: rebuild[key] for key in ('ref', 'source', 'tree')}
-        ref = f'ci/prepare/{number}/{base}/{source}/{head}'
+        kind = 'rebuild' if pull.get('preflight') else 'prepare'
+        ref = f'ci/{kind}/{number}/{base}/{source}/{head}'
         target = 'refs/heads/' + ref
         remote = git('ls-remote', 'origin', target).split()
         observed = remote[0] if remote else ''
@@ -292,7 +306,8 @@ def reconcile():
         queue_rebuild.maintain(state, pulls, outcome)
         if state != record['state']:
             record = integration.save(record, state)
-        pulls = production.window(pulls, size)
+        pulls = production.window(pulls, size, state)
+    spare = 2
     parent = None
     expected = 0
     for pull in pulls:
@@ -305,7 +320,13 @@ def reconcile():
             continue
         number = str(pull['number'])
         recovery = state.get('rebuilds', {}).get(number)
-        if recovery and (position is None or not (recovery.get('complete') or recovery.get('blocked'))):
+        recovering = position is None and recovery and recovery.get('accepted') and not (
+            recovery.get('complete') or recovery.get('blocked'))
+        if recovery and not recovering and (position is None or not (
+                recovery.get('complete') or recovery.get('blocked'))):
+            continue
+        if pull.get('preflight') and not recovering and (
+                not spare or state['ready'].get(number, {}).get('head') == pull['head']['sha']):
             continue
         before = state['attempts'].get(number, {}).get('run')
         try:
@@ -314,6 +335,13 @@ def reconcile():
             else:
                 prepare(state, pull)
             attempt = state['attempts'].get(number, {})
+            if recovering and number in state['ready']:
+                if state != record['state']:
+                    record = integration.save(record, state)
+                queue_rebuild.requeue(state, number, recovery)
+            elif pull.get('preflight') and not recovering and attempt and not (
+                    attempt.get('verified') or attempt.get('blocked') or attempt.get('stale')):
+                spare -= 1
             if size and attempt.get('stale') and queue_rebuild.begin(state, pull, attempt):
                 # Persist the exact queue entry before asking GitHub to remove it.
                 record = integration.save(record, state)

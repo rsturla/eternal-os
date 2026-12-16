@@ -171,7 +171,7 @@ class Integration(unittest.TestCase):
             queue_rebuild.resume('1', cancelled, queue.outcome)
             self.assertIn('blocked', cancelled)
             mutation.assert_not_called()
-            live.side_effect = [pr, removed, removed]
+            live.side_effect = [pr, removed, removed, removed]
             api.return_value = dict(workflow_run_id=10, object=dict(sha=self.base))
             queue_rebuild.resume('1', rebuild, queue.outcome)
             self.assertIn('dequeuePullRequest', mutation.call_args.args[0])
@@ -185,14 +185,28 @@ class Integration(unittest.TestCase):
             api.side_effect = [dict(statuses=[accepted]), dict(root, id=12), root]
             queue_rebuild.resume('1', rebuild, queue.outcome)
             queue_rebuild.resume('1', rebuild, queue.outcome)
-            self.assertEqual(mutation.call_count, 2)
-            self.assertIn('jump:false', mutation.call_args.args[0])
-            self.assertEqual(mutation.call_args.kwargs, dict(id='PR', head=head))
+            self.assertTrue(rebuild['accepted'])
+            self.assertEqual(mutation.call_count, 1)
             self.assertFalse(self.state['ready'])
             api.side_effect = None
             api.return_value = dict(statuses=[], workflow_runs=[], workflow_run_id=13)
             queue.prepare(self.state, pull)
             self.assertEqual(self.state['attempts']['1']['previous']['source'], rebuild['source'])
+            with self.assertRaisesRegex(ValueError, 'stale admission'):
+                queue_rebuild.requeue(self.state, '1', rebuild)
+            self.ready(1, head)
+            self.state['ready']['1']['tree'] = attempt['tree']
+            live.side_effect = None
+            live.return_value = removed
+            api.return_value = dict(object=dict(sha='new-main'))
+            queue_rebuild.requeue(self.state, '1', rebuild)
+            self.assertEqual(mutation.call_count, 1)
+            api.return_value = dict(object=dict(sha=self.base))
+            queue_rebuild.requeue(self.state, '1', rebuild)
+            queue_rebuild.requeue(self.state, '1', rebuild)
+            self.assertEqual(mutation.call_count, 2)
+            self.assertIn('jump:false', mutation.call_args.args[0])
+            self.assertEqual(mutation.call_args.kwargs, dict(id='PR', head=head))
             self.assertFalse(queue_rebuild.begin(self.state, pull, attempt))
             self.assertIn('limit', attempt['blocked'])
 
@@ -277,8 +291,24 @@ class Integration(unittest.TestCase):
             self.assertEqual(after['attempts']['2']['generation'], 'published')
             self.assertFalse(after['ready'])
 
+    def test_wait_stops_on_withdrawal_or_replacement(self):
+        for entry in (None, dict(id='replacement')):
+            responses = [dict(repository=dict(pullRequest=dict(headRefOid='head', mergeQueueEntry=value)))
+                         for value in (dict(id='entry'), entry)]
+            with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'), \
+                    patch.object(queue_rebuild, 'graphql', side_effect=responses), \
+                    patch.object(integration, 'read', return_value=dict(state=self.state)), \
+                    patch.object(github, 'api', return_value=dict(object=dict(sha=self.base))), \
+                    patch.object(integration.time, 'sleep') as sleep:
+                with self.assertRaisesRegex(ValueError, 'withdrawn or replaced'):
+                    integration.wait_for_admission(1, 'head', self.base, self.tree())
+                sleep.assert_called_once()
+
     def test_wait_extends_past_ten_minutes_and_stops_at_45(self):
-        with patch.object(integration, 'read', return_value=dict(state=self.state)), \
+        active = dict(repository=dict(pullRequest=dict(headRefOid='head', mergeQueueEntry=dict(id='entry'))))
+        with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'), \
+                patch.object(queue_rebuild, 'graphql', return_value=active), \
+                patch.object(integration, 'read', return_value=dict(state=self.state)), \
                 patch.object(github, 'api', return_value=dict(object=dict(sha=self.base))), \
                 patch.object(integration.time, 'monotonic', side_effect=[0, 601, 2699, 2700]), \
                 patch.object(integration.time, 'sleep') as sleep:
@@ -377,7 +407,55 @@ class Integration(unittest.TestCase):
         result = dict(data=dict(repository=dict(mergeQueue=dict(entries=dict(nodes=nodes)))))
         with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'), \
                 patch.object(production.subprocess, 'check_output', return_value=json.dumps(result)):
-            self.assertEqual([p['number'] for p in production.window(pulls, 3)], [4, 2, 0])
+            window = production.window(pulls, 1, self.state)
+            self.assertEqual([p['number'] for p in window], [4, 0, 1, 3])
+            self.assertEqual(window[0]['position'], 0)
+            self.assertTrue(all(p['preflight'] and p['position'] is None for p in window[1:]))
+
+    def test_verified_rebuild_is_saved_before_reentry_without_another_dispatch(self):
+        git('remote', 'add', 'origin', '.')
+        pull = dict(self.queue_head(1, 'packages/app/patch'), draft=False, position=None, preflight=True)
+        pull['head']['repo'] = dict(full_name='owner/repo')
+        head = pull['head']['sha']
+        rebuild = dict(ref='ci/rebuild/1/base/source/head', source='source', head=head, base=self.base,
+                       tree=git('rev-parse', head + '^{tree}'), generation=self.state['generation'],
+                       run=12, started=queue.time.time(), accepted=True)
+        self.state['rebuilds'] = {'1': rebuild}
+        record = dict(version=1, state=self.state)
+        job = dict(name='Lint / Lint', conclusion='success', head_sha='source', head_branch=rebuild['ref'])
+        saved = []
+
+        def save(previous, state):
+            saved.append(integration.admit(state, 1, head, self.base, rebuild['tree']))
+            return dict(version=previous['version'] + 1, state=state)
+
+        def requeue(state, number, recovery):
+            self.assertTrue(saved)
+            self.assertEqual(saved[-1]['lint'], 12)
+
+        with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo', PREPARATION_WINDOW='3', ROLLING_URL='url'),
+              patch.object(integration, 'read', return_value=record), patch.object(integration, 'save', side_effect=save),
+              patch.object(production, 'advance', return_value=self.state),
+              patch.object(production, 'window', return_value=[pull]),
+              patch.object(queue_rebuild, 'maintain'), patch.object(queue_rebuild, 'requeue', side_effect=requeue) as restore,
+              patch.object(queue, 'evidence', return_value={'candidate': None}),
+              patch.object(github, 'api', side_effect=[[pull], dict(jobs=[job])])):
+            git('update-ref', 'refs/remotes/origin/main', self.base)
+            queue.reconcile()
+            restore.assert_called_once()
+
+    def test_only_green_unqueued_heads_can_start_builds(self):
+        git('remote', 'add', 'origin', '.')
+        pull = dict(self.queue_head(1, 'packages/app/patch'), position=None, preflight=True)
+        status = dict(context='RPM transaction', state='failure')
+        response = dict(statuses=[status], workflow_runs=[], workflow_run_id=13)
+        with patch.object(github, 'api', return_value=response):
+            queue.prepare(self.state, pull)
+            self.assertFalse(self.state['attempts'])
+            status['state'] = 'success'
+            queue.prepare(self.state, pull)
+            self.assertTrue(self.state['attempts']['1']['ref'].startswith('ci/rebuild/1/'))
+            self.assertFalse(self.state['ready'])
 
     def test_crash_after_rebase_and_lost_push(self):
         self.commit('packages/app/package.yaml')

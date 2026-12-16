@@ -100,23 +100,31 @@ def advance(state, main, url, merged):
                 generation=published['manifest'], parent=state['generation'])
 
 
-def window(pulls, size):
+def window(pulls, size, state):
     """Spend runners on the front of the queue before other open PRs."""
     owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
-    query = '''query($owner:String!, $repo:String!, $count:Int!) {
+    query = '''query($owner:String!, $repo:String!) {
       repository(owner:$owner, name:$repo) {
-        mergeQueue(branch:"main") { entries(first:$count) { nodes { pullRequest { number } } } }
+        mergeQueue(branch:"main") { entries(first:100) { pageInfo { hasNextPage } nodes { pullRequest { number } } } }
       }
     }'''
     result = json.loads(subprocess.check_output([
         'gh', 'api', 'graphql', '-f', 'query=' + query, '-f', 'owner=' + owner,
-        '-f', 'repo=' + repo, '-F', 'count=' + str(size)]))
-    entries = result['data']['repository']['mergeQueue']['entries']['nodes']
+        '-f', 'repo=' + repo]))
+    page = result['data']['repository']['mergeQueue']['entries']
+    entries = page['nodes']
     order = {entry['pullRequest']['number']: i for i, entry in enumerate(entries)}
     candidates = [p for p in pulls if not p['draft']
                   and (p['head']['repo'] or {}).get('full_name') == os.environ['GITHUB_REPOSITORY']]
-    return [dict(p, position=order.get(p['number']))
-            for p in sorted(candidates, key=lambda p: order.get(p['number'], size))[:size]]
+    queued = [dict(p, position=order[p['number']]) for p in candidates if order.get(p['number'], size) < size]
+    queued.sort(key=lambda p: p['position'])
+    if page.get('pageInfo', {}).get('hasNextPage'):
+        return queued
+    waiting = [dict(p, position=None, preflight=True) for p in candidates if p['number'] not in order]
+    # Finish in-flight work before starting more. Recovered entries have their
+    # own lane so a full prediction window cannot prevent their return.
+    waiting.sort(key=lambda p: str(p['number']) not in state['attempts'])
+    return queued + waiting
 
 
 if __name__ == '__main__':

@@ -226,8 +226,10 @@ def restore(args):
     if preparing():
         from eternal_build.services import integration
         ref = os.environ['GITHUB_REF_NAME']
-        collection = 'rebuilds' if ref.startswith('ci/rebuild/') else 'attempts'
-        attempt = integration.read()['state'][collection].get(str(args.pr_number), {})
+        state = integration.read()['state']
+        attempt = state['attempts'].get(str(args.pr_number), {})
+        if ref.startswith('ci/rebuild/') and attempt.get('ref') != ref:
+            attempt = state.get('rebuilds', {}).get(str(args.pr_number), {})
         if attempt.get('ref') != ref or attempt.get('source') != os.environ['GITHUB_SHA']:
             raise ValueError('preparation was superseded before checkpoint restore')
         previous = attempt.get('previous')
