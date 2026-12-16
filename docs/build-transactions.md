@@ -150,9 +150,11 @@ can authorize a package merge.
 1. PR CI builds and tests the selected packages. The controller on main
    selects open, same-repository PRs with a successful RPM transaction.
    It skips drafts and prepares up to three candidates concurrently.
-   Running preparations keep their slots. The controller fills free slots
-   in GitHub queue order, then considers other open PRs. If the queue
-   lookup fails, it uses open PR order for that pass.
+   Running preparations for the current head, main and generation keep
+   their slots. Superseded runs may finish but cannot authorize a merge.
+   The controller fills free slots in GitHub queue order, then considers
+   other open PRs newest first. If any queue page fails or takes more
+   than ten seconds, it uses newest-first order for the whole pass.
 2. Each preparation combines confirmed main with exactly one PR head.
    The controller reads Git objects without executing the proposed tree.
    It dispatches CI on `ci/rebuild/<PR>/<base>/<source>/<head>` only for

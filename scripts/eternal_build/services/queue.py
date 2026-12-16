@@ -14,10 +14,10 @@ from eternal_build.services import integration, production, publication
 from eternal_build.services.integration import git
 
 
-def graphql(query, **variables):
+def graphql(query, *, timeout=None, **variables):
     result = json.loads(subprocess.check_output(
         ['gh', 'api', 'graphql', '--input', '-'],
-        input=json.dumps(dict(query=query, variables=variables)).encode()))
+        input=json.dumps(dict(query=query, variables=variables)).encode(), timeout=timeout))
     if result.get('errors'):
         raise ValueError(result['errors'])
     return result['data']
@@ -246,17 +246,34 @@ def report(number, attempt, ready):
 
 def queue_order():
     """Use GitHub's order only to allocate spare capacity, never to authorize a merge."""
-    owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
     try:
-        result = graphql("""query($owner:String!, $repo:String!) {
-          repository(owner:$owner, name:$repo) {
-            mergeQueue(branch:"main") { entries(first:100) { nodes { pullRequest { number } } } }
-          }
-        }""", owner=owner, repo=repo)
-        queue = result['repository']['mergeQueue']
-        if queue:
-            return {entry['pullRequest']['number']: i for i, entry in enumerate(queue['entries']['nodes'])}
-    except (ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
+        order = {}
+        after = None
+        seen = set()
+        while True:
+            result = graphql("""query($owner:String!, $repo:String!, $after:String) {
+              repository(owner:$owner, name:$repo) {
+                mergeQueue(branch:"main") { entries(first:100, after:$after) {
+                  nodes { pullRequest { number } }
+                  pageInfo { hasNextPage endCursor }
+                } }
+              }
+            }""", owner=owner, repo=repo, after=after, timeout=10)
+            queue = result['repository']['mergeQueue']
+            if not queue:
+                return {}
+            entries = queue['entries']
+            for entry in entries['nodes']:
+                order.setdefault(entry['pullRequest']['number'], len(order))
+            page = entries['pageInfo']
+            if not page['hasNextPage']:
+                return order
+            after = page['endCursor']
+            if not after or after in seen:
+                raise ValueError('Invalid merge queue cursor')
+            seen.add(after)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f'::warning::Queue order unavailable, using open PR order: {error}')
     return {}
 
@@ -305,7 +322,7 @@ def reconcile():
             print(f'::warning::Staging dispatch will retry on the next reconciliation: {error}')
     pulls: list[dict] = []
     while True:
-        page = github.api(f'pulls?state=open&base=main&per_page=100&page={len(pulls) // 100 + 1}')
+        page = github.api(f'pulls?state=open&base=main&sort=created&direction=desc&per_page=100&page={len(pulls) // 100 + 1}')
         pulls.extend(page)
         if len(page) < 100:
             break
@@ -330,16 +347,23 @@ def reconcile():
                 and attempt.get('head') == pull['head']['sha'] and not attempt.get('blocked')
                 and attempt.get('ref', '').startswith('ci/rebuild/'))
 
+    def scheduled():
+        waiting = []
+        for pull in eligible:
+            if running(pull):
+                yield pull
+            else:
+                waiting.append(pull)
+        if not waiting or (size and slots <= 0):
+            return
+        order = queue_order() if size else {}
+        yield from sorted(waiting, key=lambda p: order.get(p['number'], len(order)))
+
     slots = size
-    order = queue_order() if size else {}
-
-    def priority(pull):
-        return (not running(pull), order.get(pull['number'], len(order)))
-
-    for pull in sorted(eligible, key=priority):
+    for pull in scheduled():
         number = str(pull['number'])
         if size and slots <= 0 and not running(pull):
-            continue
+            break
         try:
             prepare(state, pull)
         except (ValueError, subprocess.CalledProcessError) as error:
