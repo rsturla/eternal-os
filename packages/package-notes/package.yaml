@@ -1,0 +1,54 @@
+schema: 2
+
+package:
+  name: package-notes
+  version: "0.20"
+  release: 1
+  summary: GCC specs for ELF package metadata
+  description: |
+    The GCC specs from systemd package-notes identify the source RPM and
+    Eternal Linux in the .note.package section of linked ELF files.
+  license: CC0-1.0
+  upstream: https://github.com/systemd/package-notes
+
+sources:
+  # Upstream tag v0.20
+  - name: package-notes-0.20
+    kind: git
+    digest: sha512:4e32076a454440e011189edff841038e799366d9966662e223215daadbfc4cce202e21647834493062485604d47e901522d52ebc80261e3170ff28432baace16
+    locators:
+      - kind: git
+        url: https://github.com/systemd/package-notes.git
+        commit: f81f24ac7257f2c4274950977c5b5808de418955
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [bash, coreutils, sed]
+  pipeline:
+    - runs: |
+        sed 's|@OSCPE@|cpe:/o:eternal:eternal:rolling|g' rpm/redhat-package-notes.in > package-notes.spec
+        install -Dm0644 package-notes.spec "$STAGE/usr/lib/eternal/gcc/package-notes.spec"
+        install -Dm0644 debian/copyright "$STAGE/usr/share/licenses/package-notes/copyright"
+
+outputs:
+  - name: package-notes
+    summary: GCC specs for ELF package metadata
+    arch: noarch
+    files:
+      license:
+        - /usr/share/licenses/package-notes/copyright
+    dependencies:
+      # Fedora's package of the same name installs a different spec in seed roots.
+      provides: [eternal-gcc-package-notes]
+
+tests:
+  - name: gcc-spec
+    packages: [grep]
+    script: |
+      spec="$TEST_PACKAGE_ROOT/usr/lib/eternal/gcc/package-notes.spec"
+      grep -Fq -- '--package-metadata=' "$spec"
+      grep -Fq 'cpe:/o:eternal:eternal:rolling' "$spec"
