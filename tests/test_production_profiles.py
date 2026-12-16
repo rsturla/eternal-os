@@ -16,7 +16,16 @@ class ProductionProfiles(unittest.TestCase):
             with self.subTest(recipe=recipe.parent.name):
                 data = yaml.safe_load(recipe.read_text())
                 path = (recipe.parent / data['build']['root']['profile']).resolve()
-                self.assertEqual(path, PROFILES / 'native.profile.yaml')
+                if recipe.parent.name == 'gengetopt':
+                    self.assertTrue(recipe.with_name('rhel-inputs.json').is_file())
+                    self.assertEqual(path, recipe.with_name('rhel.profile.yaml'))
+                    repos = yaml.safe_load(path.read_text())['repositories']
+                    self.assertEqual(repos, [
+                        {'id': f'rhel-{repo}', 'baseurl':
+                         f'https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi10/10/$basearch/{repo}/os'}
+                        for repo in ('baseos', 'appstream')])
+                else:
+                    self.assertEqual(path, PROFILES / 'native.profile.yaml')
 
     def test_native_builds_include_local_network_names(self):
         profile = yaml.safe_load((PROFILES / 'native.profile.yaml').read_text())
