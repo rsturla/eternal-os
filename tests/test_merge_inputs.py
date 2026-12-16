@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
     from eternal_build.adapters import github
+    from eternal_build.services import integration
     from eternal_build.planner.inputs import check_group, check_overlap
 
 
@@ -86,6 +87,53 @@ class MergeInputs(unittest.TestCase):
             pull['base']['ref'] = 'other'
             with self.assertRaisesRegex(ValueError, 'targeting main'):
                 github.freshness(args)
+
+    def test_seed_repair_plans_from_rolling_but_checks_the_actual_group(self):
+        parent = self.git('rev-parse', 'HEAD')
+        self.change('packages/gengetopt/package.yaml')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('switch', '-qc', 'repair')
+        for path in ('bootstrap/README.md', 'scripts/eternal_build/adapters/github.py',
+                     'scripts/eternal_build/evidence/seed.py', 'scripts/eternal_build/services/publication.py',
+                     'tests/test_rolling_seed.py', 'tests/test_merge_inputs.py'):
+            self.change(path)
+        self.git('remote', 'add', 'origin', str(self.root))
+        head = self.git('rev-parse', 'HEAD')
+        tree = self.git('rev-parse', 'HEAD^{tree}')
+        group = f'gh-readonly-queue/main/pr-225-{main}'
+        state = dict(commit=parent, published=dict(commit=parent), unpublished=[])
+        pull = dict(title='release: fix seed signing', state='open', base=dict(ref='main'),
+                    head=dict(sha=head, ref='repair', repo=dict(full_name='owner/repo')))
+        args = argparse.Namespace(pr_number=None, base=main, commit=head)
+        with (chdir(self.root), patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo', INTEGRATION_URL='url',
+                                          GITHUB_REF='refs/pull/225/merge', GITHUB_REF_NAME=group),
+              patch.multiple(github, SEED_PARENT=parent, SEED_MAIN=main, SEED_GROUP=group),
+              patch.object(integration, 'read', return_value=dict(state=state)),
+              patch.object(github, 'api', return_value=pull) as api,
+              patch.object(github, 'outputs') as outputs):
+            github.freshness(args)
+            outputs.assert_called_once_with({'base': parent})
+            outputs.reset_mock()
+            args.pr_number = 225
+            github.freshness(args)
+            outputs.assert_any_call({'base': parent})
+            outputs.assert_any_call({'head': head, 'ref': 'repair', 'number': 225})
+            for change in [dict(unpublished=['pending']), dict(commit='other'), dict(published=dict(commit='other'))]:
+                with patch.dict(state, change), self.assertRaisesRegex(ValueError, 'previous release'):
+                    github.freshness(args)
+            args.pr_number = 226
+            with self.assertRaisesRegex(ValueError, 'previous release'):
+                github.freshness(args)
+
+            marker = dict(id=1, expired=False, name=f'queued-tree-{tree}', workflow_run=dict(id=2))
+            run = dict(event='merge_group', path='.github/workflows/ci.yml', repository=pull['head']['repo'],
+                       head_branch=group, head_sha=head)
+            api.side_effect = [dict(artifacts=[marker]), run, dict(commit=dict(tree=dict(sha=tree)))]
+            self.assertEqual(github.queued_source(tree, parent), head)
+            api.side_effect = [dict(artifacts=[marker]), dict(run, head_branch=group.replace('225-', '226-'))]
+            self.assertIsNone(github.queued_source(tree, parent))
+            self.change('packages/other/package.yaml')
+            self.assertFalse(github.seed_repair_tree('HEAD'))
 
     def test_queue_ci_title_ignores_previous_package_merge(self):
         self.git('switch', '-qc', 'ci')

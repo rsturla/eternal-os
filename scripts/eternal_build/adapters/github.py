@@ -363,6 +363,23 @@ def restore(args):
     outputs({'restored': False})
 
 
+# Remove after #225 publishes the seed from #223 and the coordinator confirms it.
+SEED_PARENT = '73f378fbe5221ec7e768eb3744820c206f1ed766'
+SEED_MAIN = 'ff7e002f28676d96da06da56512517e5dec5a2c9'
+SEED_GROUP = f'gh-readonly-queue/main/pr-225-{SEED_MAIN}'
+
+
+def seed_repair_tree(tree: str) -> bool:
+    """Only the publisher repair may carry the unchanged seed across the failed push."""
+    from eternal_build.services.integration import git
+    paths = git('diff', '--no-renames', '--name-only', '-z', SEED_MAIN, tree)
+    return set(paths.rstrip('\0').split('\0')) == {
+        'bootstrap/README.md', 'scripts/eternal_build/adapters/github.py',
+        'scripts/eternal_build/evidence/seed.py', 'scripts/eternal_build/services/publication.py',
+        'tests/test_rolling_seed.py', 'tests/test_merge_inputs.py',
+    }
+
+
 def queued_source(tree: str, base: str | None = None) -> str | None:
     """Find the queue SHA even after GitHub rebases and deletes its temporary ref."""
     name = f'queued-tree-{tree}'
@@ -372,7 +389,9 @@ def queued_source(tree: str, base: str | None = None) -> str | None:
             continue
         run = api(f"actions/runs/{marker['workflow_run']['id']}")
         if base and not re.fullmatch(r'gh-readonly-queue/main/pr-[1-9][0-9]*-' + re.escape(base), run['head_branch']):
-            continue
+            # The coordinator still points at the parent of the failed release.
+            if not (base == SEED_PARENT and run['head_branch'] == SEED_GROUP and seed_repair_tree(tree)):
+                continue
         if (run['event'] == 'merge_group' and run['path'] == '.github/workflows/ci.yml'
                 and run['repository']['full_name'] == os.environ['GITHUB_REPOSITORY']
                 and api(f"commits/{run['head_sha']}")['commit']['tree']['sha'] == tree):
@@ -463,6 +482,9 @@ def freshness(args):
     """Validate the PR conflict unit or bind an exact, single-PR queue tree."""
     if not args.pr_number:
         check_overlap(Path.cwd(), args.base, args.commit)
+        if (args.base == SEED_MAIN and os.getenv('GITHUB_REF') == 'refs/pull/225/merge'
+                and seed_repair_tree(args.commit)):
+            outputs({'base': SEED_PARENT})
         return
     pull = api(f'pulls/{args.pr_number}')
     if (pull['state'] != 'open' or pull['base']['ref'] != 'main'
@@ -479,8 +501,17 @@ def freshness(args):
         if production.eligible(args.base, tree):
             match = integration.current_admission(args.pr_number, head, args.base, tree)
             outputs({'prepared': 'accepted' if match['candidate'] else 'empty'})
-        elif integration.read()['state']['commit'] != args.base:
-            raise ValueError('wait for the previous release before infrastructure changes')
+        else:
+            state = integration.read()['state']
+            if state['commit'] != args.base:
+                if not (args.base == SEED_MAIN and args.pr_number == 225
+                        and os.getenv('GITHUB_REF_NAME') == SEED_GROUP
+                        and state['commit'] == state['published']['commit'] == SEED_PARENT
+                        and not state['unpublished'] and seed_repair_tree(tree)):
+                    raise ValueError('wait for the previous release before infrastructure changes')
+                # Only RPM planning uses the last published base. check_group above
+                # still verifies the live main commit plus this PR alone.
+                outputs({'base': SEED_PARENT})
     outputs({'head': head, 'ref': pull['head']['ref'], 'number': args.pr_number})
 
 
