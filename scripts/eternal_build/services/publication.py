@@ -213,7 +213,7 @@ def prepare_release(args: Release, *, revision='HEAD') -> None:
     if set(state['arches']) != set(graph.ARCHES):
         raise ValueError('release requires every production architecture')
     approved = seed.release_pins(ROOT, tree, state['builds'])
-    seeds = seed.verify_release(state, args.candidate / 'packages', args.signing_key, approved)
+    seeds = seed.verify_release(state, args.candidate / 'packages', approved)
     if args.output.exists():
         raise ValueError('release destination must be a new directory')
     replaced = {rpm['source'] for build in state['builds'].values()
