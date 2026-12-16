@@ -10,14 +10,14 @@
 #     GCC_SPEC_FILE: no-hardening.spec
 # or with an absolute spec path.
 #
-# This mirrors Wolfi's openssf-compiler-options: the compiler package depends on
-# the policy package, and every build that installs the compiler inherits it.
+# Build profiles install this wrapper. Its dependency supplies the separate
+# package-notes spec, including when a recipe opts out of hardening.
 schema: 2
 
 package:
   name: openssf-compiler-options
   version: "20261109"
-  release: 2
+  release: 3
   summary: OpenSSF compiler hardening options
   description: |
     GCC wrapper scripts and versioned spec files that apply the OpenSSF
@@ -71,6 +71,8 @@ outputs:
   - name: openssf-compiler-options
     summary: OpenSSF compiler hardening options
     arch: noarch
+    dependencies:
+      run: [eternal-gcc-package-notes]
     files:
       license:
         - /usr/share/licenses/openssf-compiler-options/LICENSE
@@ -101,6 +103,32 @@ tests:
         "$TEST_PACKAGE_ROOT/usr/lib/eternal/gcc/openssf-arch-x86_64.spec"
       grep -q -- '-mbranch-protection=standard' \
         "$TEST_PACKAGE_ROOT/usr/lib/eternal/gcc/openssf-arch-aarch64.spec"
+
+  - name: package-notes
+    packages: [gcc, binutils, coreutils, grep, sed]
+    script: |
+      work=$(mktemp -d)
+      trap 'rm -rf "$work"' EXIT
+      cd "$work"
+      cc=/usr/libexec/eternal/gcc/bin/cc
+      export RPM_PACKAGE_NAME=probe RPM_PACKAGE_VERSION=1.2 RPM_PACKAGE_RELEASE=3.eternal+build4
+      export RPM_ARCH="$RPMX_TARGET_ARCH"
+      echo 'int main(void) { return 0; }' > probe.c
+      "$cc" probe.c -o probe
+      "$cc" -shared -fPIC probe.c -o libprobe.so
+      for file in probe libprobe.so; do
+        readelf -p .note.package "$file" > note
+        grep -Fq '"type":"rpm","name":"probe","version":"1.2-3.eternal+build4"' note
+        grep -Fq "\"architecture\":\"$RPM_ARCH\"" note
+        grep -Fq '"osCpe":"cpe:/o:eternal:eternal:rolling"' note
+      done
+      "$cc" -r -no-pie probe.c -o partial.o
+      unset RPM_PACKAGE_NAME
+      "$cc" probe.c -o standalone
+      for file in partial.o standalone; do
+        readelf -SW "$file" > sections
+        if grep -Fq .note.package sections; then exit 1; fi
+      done
 
   - name: default-wrapper
     packages: [gcc]
