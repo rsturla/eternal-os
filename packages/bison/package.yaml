@@ -71,20 +71,38 @@ outputs:
       run:
         - m4
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, grep, m4]
+      - name: version
+        packages: [bash-binsh]
         script: |
-          bison --version | head -1 | grep -q '3\.8\.2'
-          cat > calc.y <<'EOF'
-          %token NUMBER
-          %%
-          exp: NUMBER;
-          %%
-          EOF
-          bison -o calc.c calc.y
-          test -s calc.c
-          yacc -o yacc.c calc.y
-          test -s yacc.c
+          bison --version > version
+          IFS= read -r line < version
+          [[ $line == *' ${package.version}' ]]
+      - name: addition
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, m4]
+        files: tests
+        script: |
+          export LC_ALL=C
+          bison --defines=parser.h -o parser.c "$TEST_FILES/parser.y"
+          gcc -Wall -Wextra -Werror parser.c -o parser
+          printf '2+3+4\n' | ./parser > result
+          [[ $(cat result) == 9 ]]
+      - name: invalid-expression
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, m4]
+        files: tests
+        script: |
+          export LC_ALL=C
+          bison --defines=parser.h -o parser.c "$TEST_FILES/parser.y"
+          gcc -Wall -Wextra -Werror parser.c -o parser
+          status=0
+          printf '2+?\n' | ./parser >out 2>err || status=$?
+          [[ $status == 1 && ! -s out && -s err ]]
+      - name: yacc-wrapper
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, m4]
+        files: tests
+        script: |
+          yacc -o yacc.c "$TEST_FILES/parser.y"
+          gcc yacc.c -o yacc-parser
+          [[ $(printf '7+8\n' | ./yacc-parser) == 15 ]]
 
   - name: bison-doc
     summary: GNU Bison documentation
