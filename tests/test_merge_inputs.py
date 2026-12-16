@@ -98,13 +98,15 @@ class MergeInputs(unittest.TestCase):
         self.change('packages/tool/rhel.profile.yaml')
         main = self.git('rev-parse', 'HEAD')
         self.git('switch', '-qc', 'repair')
+        pins.write_text(json.dumps(dict(x86_64='a' * 64, aarch64='c' * 64)))
+        self.git('add', str(pins))
         self.change('scripts/publisher')
         head = self.git('rev-parse', 'HEAD')
         tree = self.git('rev-parse', 'HEAD^{tree}')
         ref = f'gh-readonly-queue/main/pr-42-{main}'
         self.git('remote', 'add', 'origin', str(self.root))
         repo = dict(full_name='owner/repo')
-        pull = dict(state='open', draft=False, title='release: repair publisher', base=dict(ref='main'),
+        pull = dict(state='open', draft=False, title='tool: repair publisher', base=dict(ref='main'),
                     head=dict(repo=repo, sha=head, ref='repair'), merged=False)
         state = dict(commit=parent, published=dict(commit=parent), unpublished=[])
         failed = dict(repository=repo, path='.github/workflows/release.yml', event='push', head_branch='main',
@@ -158,6 +160,14 @@ class MergeInputs(unittest.TestCase):
             self.assertIsNone(github.queued_source(tree, parent))
             pull.update(merged=True, state='closed')
             self.assertEqual(github.queued_source(tree, parent), head)
+            self.git('rm', '-q', 'packages/tool/rhel-inputs.json')
+            with self.assertRaisesRegex(ValueError, 'preserve'):
+                recovery.check_seed(parent, main, self.git('write-tree'))
+            self.git('restore', '--source=HEAD', '--staged', '--worktree', 'packages/tool/rhel-inputs.json')
+            self.change('packages/a/rhel-inputs.json')
+            with self.assertRaisesRegex(ValueError, 'preserve'):
+                recovery.check_seed(parent, main, 'HEAD')
+            self.git('switch', '-q', '--detach', head)
             self.change('packages/tool/patch')
             with self.assertRaisesRegex(ValueError, 'preserve'):
                 recovery.check_seed(parent, main, 'HEAD')
