@@ -120,12 +120,8 @@ def lint(args):
     outputs({'scope': scope})
 
 
-REBUILD_REQUIRED = 'Queue validation requires a PR rebuild'
-QUEUE_REFS = ('ci/prepare/', 'ci/rebuild/')
-
-
 def preparing():
-    return bool(os.getenv('INTEGRATION_URL') and os.getenv('GITHUB_REF_NAME', '').startswith(QUEUE_REFS))
+    return bool(os.getenv('INTEGRATION_URL') and os.getenv('GITHUB_REF_NAME', '').startswith('ci/rebuild/'))
 
 
 def preflight(args):
@@ -228,19 +224,13 @@ def restore(args):
         ref = os.environ['GITHUB_REF_NAME']
         state = integration.read()['state']
         attempt = state['attempts'].get(str(args.pr_number), {})
-        if ref.startswith('ci/rebuild/') and attempt.get('ref') != ref:
-            attempt = state.get('rebuilds', {}).get(str(args.pr_number), {})
         if attempt.get('ref') != ref or attempt.get('source') != os.environ['GITHUB_SHA']:
             raise ValueError('preparation was superseded before checkpoint restore')
         previous = attempt.get('previous')
         if previous:
-            # A rebuilt PR, like a PR head, may be transported across bases.
-            # A speculative checkpoint must still match the whole predicted tree.
-            rebuilt = previous['ref'].startswith(f'ci/rebuild/{args.pr_number}/')
-            if (not rebuilt and (previous['tree'] != integration.git('rev-parse', 'HEAD^{tree}')
-                                 or not previous['ref'].startswith(f'ci/prepare/{args.pr_number}/'))
+            if (not previous['ref'].startswith(f'ci/rebuild/{args.pr_number}/')
                     or previous['ref'].split('/')[-1] != attempt['head']):
-                raise ValueError('provisional checkpoint is for another tree or PR')
+                raise ValueError('checkpoint is for another PR or head')
             args.previous_sha = previous['source']
             args.ref = previous['ref']
         else:
@@ -299,7 +289,7 @@ def restore(args):
                     raise
                 continue
             if previous and state['tree'] != previous['tree']:
-                raise ValueError('provisional checkpoint tree differs from its preparation')
+                raise ValueError('checkpoint tree differs from its preparation')
             same_pr = (context['source_ref'].removeprefix('refs/heads/') == args.ref.removeprefix('refs/heads/')
                        and context.get('pr_number') == args.pr_number)
             base = getattr(args, 'base', None)
@@ -487,7 +477,7 @@ def freshness(args):
         from eternal_build.services import integration, production
         tree = integration.git('rev-parse', args.commit + '^{tree}')
         if production.eligible(args.base, tree):
-            match = integration.wait_for_admission(args.pr_number, head, args.base, tree)
+            match = integration.current_admission(args.pr_number, head, args.base, tree)
             outputs({'prepared': 'accepted' if match['candidate'] else 'empty'})
         elif integration.read()['state']['commit'] != args.base:
             raise ValueError('wait for the previous release before infrastructure changes')
@@ -701,11 +691,6 @@ def dispatch(args):
     if state['pending'] and (os.environ.get('GITHUB_EVENT_NAME') == 'merge_group'
                              or context['source_ref'].removeprefix('refs/heads/').startswith('gh-readonly-queue/')):
         raise ValueError('merge queue cannot dispatch builds; rebuild the PR against main')
-    if state['pending'] and (os.getenv('GITHUB_REF_NAME', '').startswith('ci/prepare/')
-                             or context['source_ref'].removeprefix('refs/heads/').startswith('ci/prepare/')):
-        status(state['commit'], 'failure', REBUILD_REQUIRED)
-        summary('Validation requires fresh PR CI for: ' + ', '.join(state['pending']))
-        return
     # A moving branch must not dispatch workers from a newer source tree.
     remote = subprocess.check_output(['git', 'ls-remote', 'origin', context['source_ref']], text=True).split()
     if len(remote) != 2 or remote[0] != state['commit']:

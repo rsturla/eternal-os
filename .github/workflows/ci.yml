@@ -31,7 +31,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}-${{ inputs.snapshot_run || 'start' }}-${{ inputs.phase || 'start' }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/ci/prepare/') && !startsWith(github.ref, 'refs/heads/ci/rebuild/') }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/ci/rebuild/') }}
 
 jobs:
   freshness:
@@ -64,7 +64,7 @@ jobs:
         run: |
           git fetch --no-tags origin "$BASE_REF"
           BASE_SHA=$(git rev-parse FETCH_HEAD)
-          if [[ "$GITHUB_REF_NAME" == ci/prepare/* || "$GITHUB_REF_NAME" == ci/rebuild/* ]]; then
+          if [[ "$GITHUB_REF_NAME" == ci/rebuild/* ]]; then
             BASE_SHA=$(git rev-parse HEAD^1)
             echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
           fi
@@ -104,7 +104,7 @@ jobs:
         env:
           BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: |
-          if [[ "$GITHUB_REF_NAME" == ci/prepare/* || "$GITHUB_REF_NAME" == ci/rebuild/* ]]; then
+          if [[ "$GITHUB_REF_NAME" == ci/rebuild/* ]]; then
             git checkout --detach HEAD^2
             BASE="${{ needs.freshness.outputs.base }}"
           fi
@@ -194,7 +194,7 @@ jobs:
     needs: [plan, packages, blocked, wave]
     if: >-
       always() && github.event_name == 'workflow_dispatch'
-      && (startsWith(github.ref_name, 'ci/prepare/') || startsWith(github.ref_name, 'ci/rebuild/'))
+      && startsWith(github.ref_name, 'ci/rebuild/')
       && (failure() || inputs.phase == 'accept' || inputs.phase == 'start')
     runs-on: ubuntu-26.04
     permissions:

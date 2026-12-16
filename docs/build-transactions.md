@@ -136,108 +136,50 @@ a consumer was selected after a wave, run
 
 ## Prepared merge groups
 
-GitHub owns merge intent, reviews and the one-PR rebase queue. The Python
-planner owns package selection, input locks and repairs. The Worker stores
-one versioned record per repository and integration branch.
+GitHub owns merge intent, reviews and the one-PR rebase queue. The controller
+has read-only access to pull requests. It cannot remove a PR or add it back.
 
-```mermaid
-sequenceDiagram
-    participant GH as GitHub
-    participant Q as queue.yml on main
-    participant DO as Coordinator
-    participant CI as CI on a preparation ref
-    GH->>Q: Main push, CI completion or scheduled reconciliation
-    Q->>DO: Read confirmed tree, generation and pending work
-    Q->>CI: Construct the merge tree and dispatch CI
-    CI->>CI: Check locks against the predicted repository
-    opt Confirmed front entry requires compilation
-        Q->>GH: Remove the stale entry
-        Q->>DO: Record PR head and queue history
-        Q->>GH: Run PR CI on a separate rebuild ref
-        GH-->>Q: Report build and acceptance results
-        Q->>GH: Requeue the unchanged PR after success
-        Q->>CI: Validate again against the new queue order
-    end
-    CI->>CI: Seal and test the validated repository
-    CI-->>Q: CI completion and accepted artifact IDs
-    Q->>DO: Save head, base, tree and evidence digests at expected version
-    GH->>DO: Queue CI reads admission for the exact tree
-    GH->>GH: Check current PR, artifacts and all required checks
-    GH->>Q: Rebased main commit
-    Q->>DO: Confirm merged PR and tree once at expected version
-```
+For package and Markdown changes, check **RPM candidate / #N** before you
+enqueue a PR. The status gives the main commit and links to the preparation
+run. Wait for a successful result on the current main commit. The status
+is informational. Only the admission stored in the coordinator can authorize
+a merge.
 
-The controller reads Git objects from the proposed tree without running its
-code. Automatic preparation is restricted to packages and Markdown documentation.
-Infrastructure changes use the original merge group checks. The controller
-never dispatches a workflow from a proposed infrastructure change. Only CI runs on the temporary preparation and rebuild branches. The combined Git tree
-covers the recipes, build policy, tests and tooling. An obsolete preparation
-cannot authorize a different head or base. The required lint job can reuse
-a successful preparation lint run for the same tree and base. Otherwise it
-runs the usual checks. The controller retries dispatch
-once after an hour, provided no wave is active on that preparation ref. A manual Prepare queue run can retry exhausted attempts
-after the same cooldown. The queue itself never dispatches builds. A missing
-preparation can wait up to 45 minutes in the existing entry. While it waits,
-the freshness job checks the live queue entry every 15 seconds. It stops
-if the entry disappears, its ID changes or the PR head changes. Manual withdrawals, timeouts and ordinary
-CI failures do not trigger automatic re-entry.
+1. PR CI builds and tests the selected packages. The controller on main
+   selects open, same-repository PRs with a successful RPM transaction.
+   It skips drafts and prepares up to three candidates concurrently.
+2. Each preparation combines confirmed main with exactly one PR head.
+   The controller reads Git objects without executing the proposed tree.
+   It dispatches CI on `ci/rebuild/<PR>/<base>/<source>/<head>` only for
+   package and Markdown changes. Infrastructure changes use the ordinary
+   merge group checks.
+3. CI checks the input locks against the confirmed repository. It can reuse
+   compatible RPMs from the PR or its previous accepted preparation. It
+   rebuilds incompatible inputs and affected consumers in the background.
+4. The controller checks lint and the accepted artifacts for both architectures.
+   It saves the head, base, combined tree, RPM generation and artifact digests
+   before it reports success. An empty transaction needs no RPM artifact.
+5. The merge group reads the admission once. It checks the exact tree and
+   generation. The final status check verifies the live group and artifacts.
+   A missing or stale admission fails immediately. The merge group cannot
+   dispatch a build.
+6. Release publishes the accepted candidate in order. The controller checks
+   the successful main push receipt, queue marker, candidate source, manifest
+   and both repository indexes. A documentation or test-only change can
+   leave the RPM generation unchanged.
+
+A main update invalidates all earlier admissions, even for unrelated PRs.
+The controller prepares each new combined tree independently. This can
+repeat acceptance work. If GitHub removes a stale entry, wait for the new
+candidate status and enqueue the PR again. A PR withdrawn before the
+controller upgrade also needs explicit re-entry.
+
+CI completion, main pushes and scheduled runs trigger reconciliation.
+The controller retries a stalled preparation once after an hour if no wave
+is active. A manual **Prepare queue** run can retry an exhausted attempt
+after the same cooldown. Production does not use the staging backlog.
 
 ### Production activation and recovery
-
-The controller selects up to three PRs per pass in GitHub queue order.
-For A, B and C it constructs the trees for main + A, main + A + B and
-main + A + B + C. It fetches each PR head and checks both parents locally.
-Each preparation starts against the latest available RPM snapshot. The
-controller can dispatch B and C while A is still validating. A conflict or an
-infrastructure change stops the prediction.
-
-When A supplies an accepted repository, B can validate its dependency
-locks again on both architectures. A provisional checkpoint must match the
-same PR head and combined tree. The same checks apply to C as its predecessors
-finish. A prediction that needs compilation cannot remove a PR from the queue.
-
-When the first entry needs compilation against confirmed main, the controller
-checks the live head, position and base. It saves the queue entry and rebuild
-ref in the Cloudflare coordinator before it removes the entry. GitHub Actions
-runs CI on `ci/rebuild/<PR>/<base>/<source>/<head>`. This temporary ref
-combines the confirmed base with the unchanged PR head. CI reuses compatible
-packages and rebuilds invalidated packages and affected consumers. Missing
-evidence or incompatible plans can require a complete rebuild.
-
-After CI and acceptance succeed, the controller verifies the candidate and
-lint result directly if the base and RPM generation still match. If main
-has moved, it runs preparation against the new base outside the queue.
-It saves the admission before it requests the back of the queue. It checks
-the live main commit and confirms that its own removal is still the latest
-queue event for that head. A new head, draft, closure,
-retargeting or later change to queue intent cancels automatic re-entry.
-The controller permits one recovery per base and at most two per PR head.
-Recovery expires after 24 hours. After failure or exhaustion, inspect the
-rebuild run, refresh the PR against main and enqueue the new head.
-
-The merge group never dispatches an RPM build. It waits for independent
-preparation CI and rejects a confirmed failure for its current base and
-head. A provisional result cannot pass or fail a different group. Preparation
-CI requests reconciliation on main when it finishes. Scheduled reconciliation
-also checks for missed completions.
-Two additional slots prepare unqueued PRs with a successful RPM transaction
-against confirmed main. They use the existing rebuild workflow. This work
-does not enqueue a PR. Recovery of entries that the controller removed
-can proceed even when both slots are busy. If GitHub returns only part of
-the queue, the controller skips background preparation for that pass.
-
-Speculative results cannot authorize a merge. After a rebase, the controller
-checks the PR head, actual base tree, combined tree and RPM generation.
-It compares the expected RPM inventory with the publisher's local inventory
-on both architectures. If any check differs, it prepares the affected
-tree again. Only the confirmed base can receive an admission.
-
-The next admission waits for a successful **Release** push run on that commit.
-The controller verifies the digest of the run's `rolling-pin` artifact. It
-compares the publisher's local manifest and both index hashes with rolling.
-The queue marker and candidate source must also match. A test-only or
-documentation merge can leave the previous RPM generation in place.
-Production does not use the private staging backlog or change RPM signing.
 
 1. Keep the merge queue and all four required checks active for main.
    Start activation between merge groups. Leave `INTEGRATION_URL` unset.
