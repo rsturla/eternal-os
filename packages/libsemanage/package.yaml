@@ -13,12 +13,14 @@ package:
     vendor: selinuxproject
     product: libsemanage
 sources:
-- name: libsemanage-3.11.tar.gz
-  kind: archive
-  digest: sha512:cafcdac9ba9a65f7940929f3e36e7e35ece6ef5cb97723e459ba7fdaaf937708873cb1c273733830f7fc54679c4cf6ae0189322231748d318a6db2851db1d11a
+# Upstream tag 3.11
+- name: libsemanage-3.11
+  kind: git
+  digest: sha512:6c4c4f074d271c970f94a20b97bd34d17926680ee164e29f36d7a39cfc996d4cdd119650160211e8dee310da6c950b5111b7944ab1fc9482daa5647fcd85ed5e
   locators:
-  - kind: https
-    url: https://github.com/SELinuxProject/selinux/releases/download/3.11/libsemanage-3.11.tar.gz
+  - kind: git
+    url: https://github.com/SELinuxProject/selinux.git
+    commit: 2233a23a4d4f1bf29054037babec13f30d038e65
   extract:
     format: tar.gz
     strip-components: 1
@@ -40,12 +42,14 @@ build:
   - bzip2-devel
   pipeline:
   - uses: make/build
+    cwd: ${source.dir}/libsemanage
     with:
       args:
       - PREFIX="$PREFIX"
       - LIBDIR="$LIBDIR"
       - SHLIBDIR="$LIBDIR"
   - uses: make/install
+    cwd: ${source.dir}/libsemanage
     with:
       args:
       - PREFIX="$PREFIX"
@@ -53,6 +57,7 @@ build:
       - SHLIBDIR="$LIBDIR"
       dir: include
   - uses: make/install
+    cwd: ${source.dir}/libsemanage
     with:
       args:
       - PREFIX="$PREFIX"
@@ -60,6 +65,7 @@ build:
       - SHLIBDIR="$LIBDIR"
       dir: src
   - uses: make/install
+    cwd: ${source.dir}/libsemanage
     with:
       args:
       - PREFIX="$PREFIX"
@@ -67,6 +73,7 @@ build:
       - SHLIBDIR="$LIBDIR"
       dir: man
   - uses: license/copy
+    cwd: ${source.dir}/libsemanage
     with:
       files:
       - LICENSE
@@ -165,6 +172,6 @@ tests:
   - uses: test/hardening-check
 patches:
 - file: patches/0001-reject-relative-home-directories.patch
-  strip: 2
+  strip: 1
   reason: Backport upstream ed3001e29f66ce63ccdbd21420c1447522fe2f83 from Fedora; reject invalid home
     directories before policy generation
