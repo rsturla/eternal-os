@@ -205,15 +205,17 @@ class WaveTransport(unittest.TestCase):
                     ACTIONS.sources(args)
                 self.assertNotIn('accepted', ACTIONS.read(transaction)[1])
 
-    @patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF_NAME='ci/prepare/1/base/head')
-    def test_preparation_reports_stale_without_dispatching_a_build(self):
-        state = dict(commit=SHA, pending=['curl'], builds={})
-        for ref in ('ci/prepare/1/base/head', 'refs/heads/ci/prepare/1/base/head'):
-            with patch.object(ACTIONS, 'read', return_value=(state, dict(source_ref=ref))), \
-                    patch.object(ACTIONS, 'api') as api, patch.object(ACTIONS, 'status') as status:
-                ACTIONS.dispatch(argparse.Namespace(transaction=None))
-                api.assert_not_called()
-                status.assert_called_once_with(SHA, 'failure', ACTIONS.REBUILD_REQUIRED)
+    @patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_RUN_ID='14')
+    def test_background_preparation_can_dispatch_a_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            transaction = self.snapshot(Path(temporary))
+            _, context = ACTIONS.read(transaction)
+            ref = 'ci/rebuild/85/base/source/head'
+            ACTIONS.save(transaction, dict(context, source_ref=ref))
+            with (patch.object(ACTIONS.subprocess, 'check_output', return_value=SHA + ' refs/heads/' + ref),
+                  patch.object(ACTIONS, 'api', return_value={'workflow_run_id': 15, 'html_url': 'url'}) as api):
+                ACTIONS.dispatch(argparse.Namespace(transaction=transaction))
+                self.assertEqual(api.call_args_list[0].args[1]['inputs']['phase'], 'build')
 
     def test_empty_transaction_reports_success_without_dispatch(self):
         state = {'commit': SHA, 'pending': [], 'builds': {}}
@@ -301,11 +303,11 @@ class SnapshotReuse(unittest.TestCase):
             ACTIONS.save(destination, {'source_sha': SHA, 'source_ref': 'topic', 'pr_number': 85,
                                        'runs': {'3': 13}})
 
-    def test_provisional_restore_binds_head_and_tree_and_forces_lock_checks(self):
+    def test_background_restore_binds_head_and_forces_lock_checks(self):
         from eternal_build.services import integration
         head = 'b' * 40
-        old_ref = f'ci/prepare/85/base/{SHA}/{head}'
-        ref = f'ci/prepare/85/base/current/{head}'
+        old_ref = f'ci/rebuild/85/base/{SHA}/{head}'
+        ref = f'ci/rebuild/85/base/current/{head}'
         previous = dict(tree='tree', source=SHA, ref=old_ref)
         attempt = dict(ref=ref, source='current', head=head, previous=previous)
         run = dict(self.api('actions/runs/13'), head_branch=old_ref, event='workflow_dispatch',
@@ -335,10 +337,10 @@ class SnapshotReuse(unittest.TestCase):
               patch.object(ACTIONS, 'outputs') as outputs):
             args = self.args(Path(tmp))
             args.run = None
-            previous['tree'] = 'unrelated'
-            with self.assertRaisesRegex(ValueError, 'another tree'):
+            previous['ref'] = old_ref + 'other'
+            with self.assertRaisesRegex(ValueError, 'another PR or head'):
                 ACTIONS.restore(args)
-            previous['tree'] = 'tree'
+            previous['ref'] = old_ref
             ACTIONS.restore(args)
             outputs.assert_called_once_with({'restored': True, 'revalidate': True})
 

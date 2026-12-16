@@ -130,17 +130,8 @@ def bootstrap():
 
 
 def preparation_parent(state, base):
-    """A speculative ref can read only the parent assigned by the controller."""
+    """Only the confirmed commit can supply the RPM baseline."""
     commit = git('rev-parse', base)
-    ref = os.getenv('GITHUB_REF_NAME', '')
-    if state and ref.startswith('ci/prepare/'):
-        attempt = state['attempts'].get(ref.split('/')[2], {})
-        if attempt.get('ref') == ref and attempt.get('base') == commit:
-            snapshot = attempt.get('snapshot')
-            if snapshot:
-                return dict(state, commit=commit, unpublished=[snapshot])
-            if attempt['generation'] == state['generation']:
-                return dict(state, commit=commit)
     if not state or state['commit'] != commit:
         raise ValueError('integration has not confirmed the requested base')
     return state
@@ -191,36 +182,16 @@ def lint_run(state, base, tree):
     return None
 
 
-def wait_for_admission(number, head, base, tree):
-    """Leave intent, approvals, cancellation and queue ordering entirely with GitHub."""
-    from eternal_build.services import queue_rebuild
-    deadline = time.monotonic() + 45 * 60
-    entry = None
-    while True:
-        state = read()['state']
-        if state and state['commit'] == base and state['ready'].get(str(number), {}).get('head') == head:
-            return admit(state, number, head, base, tree)
-        preparation = (state or {}).get('attempts', {}).get(str(number), {})
-        if (state and state['commit'] == base and preparation.get('head') == head
-                and preparation.get('base_tree') == state['tree'] and preparation.get('tree') == tree
-                and not preparation.get('future')
-                and preparation.get('generation') == state['generation'] and preparation.get('blocked')):
-            raise ValueError(preparation['blocked'])
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or github.api('git/ref/heads/main')['object']['sha'] != base:
-            raise ValueError('no current preparation for this merge group')
-        owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
-        result = queue_rebuild.graphql('''query($owner:String!, $repo:String!, $number:Int!) {
-          repository(owner:$owner, name:$repo) {
-            pullRequest(number:$number) { headRefOid mergeQueueEntry { id } }
-          }
-        }''', owner=owner, repo=repo, number=int(number))
-        pull = result['repository']['pullRequest']
-        current = (pull.get('mergeQueueEntry') or {}).get('id') if pull else None
-        if not current or pull['headRefOid'] != head or (entry and current != entry):
-            raise ValueError('merge queue entry withdrawn or replaced')
-        entry = current
-        time.sleep(min(15, remaining))
+def current_admission(number, head, base, tree):
+    """Read once. Preparation and compilation belong to background CI."""
+    state = read()['state']
+    if not state or state['commit'] != base:
+        raise ValueError('main has not finished publication; retry after Release')
+    attempt = state['attempts'].get(str(number), {})
+    if (attempt.get('head') == head and attempt.get('base') == base and attempt.get('tree') == tree
+            and attempt.get('generation') == state['generation'] and attempt.get('blocked')):
+        raise ValueError(attempt['blocked'])
+    return admit(state, number, head, base, tree)
 
 
 if __name__ == '__main__':
