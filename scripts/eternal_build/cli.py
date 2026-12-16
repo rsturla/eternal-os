@@ -139,6 +139,8 @@ def github_commands(parser):
     command.add_argument('--commit', required=True)
     command.add_argument('--base', required=True)
     command.add_argument('--pr-number', type=int)
+    command.add_argument('--recovery-pr', type=int)
+    command.add_argument('--failed-release-run', type=int)
     command.set_defaults(function=github.freshness, run=None)
     command = commands.add_parser('import-pr')
     command.add_argument('--number', type=int, required=True)

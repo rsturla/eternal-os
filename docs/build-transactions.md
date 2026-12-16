@@ -213,6 +213,33 @@ dispatch cannot certify a push. To roll back, let any admitted merge
 finish publication first. Remove `INTEGRATION_URL` and verify the next
 group uses normal planning. Recheck the pin before reactivation.
 
+### Recover an unpublished RHEL seed
+
+Normal seed builds use [the bootstrap process](../bootstrap/README.md).
+Use recovery only when **Prepare accepted release without rebuilding**
+failed on the current main push, **Publish repository** was skipped and
+rerunning the same publisher cannot fix the error.
+
+1. Open a publisher repair PR from a branch in this repository based on
+   current main. Keep recipes, profiles and build inputs unchanged.
+2. In **Actions → CI → Run workflow**, select the repair branch. Leave
+   `phase` at `start`, set `recovery_pr` to the PR number and
+   `failed_release_run` to the numeric run ID from the failed Release URL.
+   Leave the other inputs empty.
+3. Wait for the manual CI run and RPM transaction to pass. Use the normal
+   merge queue. A new PR head or main commit requires a fresh dispatch.
+4. Verify that the main push published the seed for both architectures and
+   that **Prepare queue** confirmed the new rolling generation before
+   switching to the native recipe.
+
+The dispatch verifies the failed push and compares rolling with the
+coordinator. Only newly added packages with reviewed RHEL pins can be
+outstanding. CI plans from that published commit. The merge group still
+checks the repair against current main and revalidates the PR build.
+A 14-day artifact binds the dispatch to the PR, its exact head and the
+two base commits. After merge, Release and the coordinator use that record
+to verify the queue marker. Only a successful main push can confirm rolling.
+
 ## Publishing a generation (private staging)
 
 The [staging workflow](../.github/workflows/publish-staging.yml) runs
