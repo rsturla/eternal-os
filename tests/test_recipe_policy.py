@@ -38,7 +38,11 @@ class RecipePolicy(unittest.TestCase):
                 self.assertEqual(seed["package"]["name"], name)
                 self.assertIn(name, self.production)
                 rolling = self.production[name]
-                self.assertEqual(provides(seed), provides(rolling))
+                if name == "gengetopt":
+                    # Only the executable is needed to regenerate the parser.
+                    self.assertEqual(provides(seed), {name: provides(rolling)[name]})
+                else:
+                    self.assertEqual(provides(seed), provides(rolling))
                 if name.startswith("golang-"):
                     self.assertEqual(seed["package"]["version"], rolling["package"]["version"])
                     self.assertEqual(seed["sources"], rolling["sources"])

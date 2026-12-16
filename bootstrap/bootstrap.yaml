@@ -56,3 +56,35 @@ stages:
       coreutils: [coreutils, coreutils-single]
       golang-1.26: golang-bin
     output: .work/rhel-out/go-selfhost
+
+  - name: gengetopt-tools
+    profile: profiles/rhel.profile.yaml
+    inputs: [make-seed, utilities]
+    recipes:
+      - ../packages/gengen/package.yaml
+      - ../packages/gnulib/package.yaml
+      - ../packages/help2man/package.yaml
+    replaces:
+      make: make
+      coreutils: [coreutils, coreutils-single]
+    output: .work/rhel-out/gengetopt-tools
+
+  - name: gengetopt-seed
+    profile: profiles/rhel.profile.yaml
+    inputs: [make-seed, utilities]
+    packages: [gengetopt]
+    replaces:
+      make: make
+      coreutils: [coreutils, coreutils-single]
+    output: .work/rhel-out/gengetopt-seed
+
+  - name: gengetopt
+    profile: profiles/rhel.profile.yaml
+    inputs: [make-seed, utilities, gengetopt-tools, gengetopt-seed]
+    extra-tools: [python3]
+    recipes: [../packages/gengetopt/package.yaml]
+    replaces:
+      make: make
+      coreutils: [coreutils, coreutils-single]
+      gengetopt: gengetopt
+    output: .work/rhel-out/gengetopt
