@@ -44,8 +44,8 @@ def release_pins(root, tree, builds):
             for name in builds if (path := f'packages/{name}/rhel-inputs.json') in paths}
 
 
-def verify_release(state, packages, signing_key, approved):
-    """Check the accepted RPM itself before signing. No bootstrap-only publication path."""
+def verify_release(state, packages, approved):
+    """Check the accepted RPM itself before publication. No bootstrap-only publication path."""
     from eternal_build.evidence import provenance
 
     seeds = {}
@@ -55,8 +55,6 @@ def verify_release(state, packages, signing_key, approved):
             raise ValueError(f'RHEL seed declaration differs from release tree for {name}')
         if not pins_by_arch:
             continue
-        if not signing_key:
-            raise ValueError('RHEL seed publication requires a signing key')
         require_absent(name, state['baseline'])
         bundle = packages / name
         for arch in state['arches']:

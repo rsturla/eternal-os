@@ -77,10 +77,12 @@ joined by a newline, without a trailing newline, in `rhel-inputs.json`.
 A repository update that changes the inputs requires fresh verification.
 
 The normal transaction builds both targets and tests the installed tool
-against Eternal. Release checks the pins against the embedded RPM receipts,
-requires signing and rejects a seed if the name or source already exists on
-either architecture. Check the signed rolling `build-state.json` for the
-package under `rhel_seeds`. Only the built tool enters rolling. The RHEL
+against Eternal. Release checks the pins against the embedded RPM receipts
+and rejects a seed if the name or source already exists on either architecture.
+Seeds follow rolling’s signing policy. An unsigned repository can accept an
+unsigned seed. A signed baseline requires a signing key and complete evidence.
+Look for the package under `rhel_seeds` in the rolling `build-state.json`.
+Only the built tool enters rolling. The RHEL
 dependency RPMs stay in the build root.
 
 After that publication, replace the temporary recipe with the native Git
