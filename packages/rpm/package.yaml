@@ -111,17 +111,120 @@ outputs:
         - rpm-build-libs = ${package.version}-${package.release}
         - popt
     tests:
-      - name: database-policy-and-installed-query
+      - name: database-path
+        packages: [bash-binsh]
         script: |
           test "$(rpm --eval '%{_dbpath}')" = /usr/lib/sysimage/rpm
+      - name: installed-query
+        packages: [bash-binsh]
+        script: |
           test "$(rpm -q --queryformat '%{NAME}' rpm)" = rpm
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: missing-package
+        packages: [bash-binsh]
+        script: |
+          status=0
+          rpm -q eternal-rpmx-deliberately-absent || status=$?
+          test "$status" = 1
+      - name: rpm-version
+        packages: [bash-binsh]
         script: |
           rpm --version
+      - name: rpmbuild-version
+        packages: [bash-binsh]
+        script: |
           rpmbuild --version
-          rpm --eval '%{_libdir}' | grep -Fx /usr/lib64
-          rpm --eval '%{lua:assert(_VERSION == "Lua 5.4"); print(6 * 7)}' | grep -Fx 42
+      - name: library-directory
+        packages: [bash-binsh]
+        script: |
+          test "$(rpm --eval '%{_libdir}')" = /usr/lib64
+      - name: prefix
+        packages: [bash-binsh]
+        script: |
+          test "$(rpm --eval '%{_prefix}')" = /usr
+      - name: expression
+        packages: [bash-binsh]
+        script: |
+          test "$(rpm --eval '%{expr:6*7}')" = 42
+      - name: lua-macro
+        packages: [bash-binsh]
+        script: |
+          test "$(rpm --eval '%{lua:assert(_VERSION == "Lua 5.4"); print(6 * 7)}')" = 42
+      - name: unsupported-openpgp
+        packages: [bash-binsh, coreutils, grep]
+        files: tests
+        script: |
+          # WITH_SEQUOIA=OFF must never report a verified signature.
+          export LC_ALL=C
+          rpm --dbpath "$PWD/keyring" --initdb
+          status=0
+          rpmkeys --dbpath "$PWD/keyring" -Kv "$TEST_FILES/openpgp/hello-2.0-1.x86_64-signed.rpm" > verification 2>&1 || status=$?
+          [[ $status -gt 0 && $status -lt 126 ]]
+          grep -F 'RPM was compiled without OpenPGP support' verification
+          grep -F 'Header SHA256 digest: OK' verification
+          grep -F 'Payload SHA256 digest: OK' verification
+      - name: corrupt-payload
+        packages: [bash-binsh, coreutils, diffutils, findutils, grep, sed]
+        mode: transaction
+        files: tests
+        script: |
+          bash "$TEST_FILES/build.sh" 1
+          rpm -K --nosignature rpmbuild/RPMS/noarch/eternal-rpmx-probe-1-1.noarch.rpm
+          cp rpmbuild/RPMS/noarch/eternal-rpmx-probe-1-1.noarch.rpm corrupt.rpm
+          size=$(stat -c %s corrupt.rpm)
+          last=$(od -An -tu1 -j "$((size - 1))" -N1 corrupt.rpm)
+          test -n "$last"
+          printf -v octal '%03o' "$((last ^ 255))"
+          printf '%b' "\\$octal" | dd of=corrupt.rpm bs=1 seek="$((size - 1))" conv=notrunc status=none
+          if LC_ALL=C rpm -Kv --nosignature corrupt.rpm > corrupt.verify 2>&1; then
+            echo 'RPM accepted a corrupted payload' >&2
+            exit 1
+          fi
+          grep -E 'Payload .* digest: BAD' corrupt.verify
+      - name: install
+        packages: [bash-binsh, coreutils, diffutils, findutils, grep, sed]
+        mode: transaction
+        files: tests
+        script: |
+          bash "$TEST_FILES/build.sh" 1
+          rpm -i --nosignature rpmbuild/RPMS/noarch/eternal-rpmx-probe-1-1.noarch.rpm
+          test "$(rpm -q --qf '%{VERSION}' eternal-rpmx-probe)" = 1
+          test "$(cat /usr/share/eternal-rpmx-probe/payload)" = payload-1
+          rpm -V eternal-rpmx-probe
+      - name: verify-modified
+        packages: [bash-binsh, coreutils, diffutils, findutils, grep, sed]
+        mode: transaction
+        files: tests
+        script: |
+          bash "$TEST_FILES/build.sh" 1
+          rpm -i --nosignature rpmbuild/RPMS/noarch/eternal-rpmx-probe-1-1.noarch.rpm
+          printf 'operator setting\n' > /etc/eternal-rpmx-probe.conf
+          if rpm -V eternal-rpmx-probe > modified.txt; then exit 1; fi
+          grep '/etc/eternal-rpmx-probe.conf' modified.txt
+      - name: upgrade-noreplace
+        packages: [bash-binsh, coreutils, diffutils, findutils, grep, sed]
+        mode: transaction
+        files: tests
+        script: |
+          bash "$TEST_FILES/build.sh" 1 2
+          rpm -i --nosignature rpmbuild/RPMS/noarch/eternal-rpmx-probe-1-1.noarch.rpm
+          printf 'operator setting\n' > /etc/eternal-rpmx-probe.conf
+          rpm -U --nosignature rpmbuild/RPMS/noarch/eternal-rpmx-probe-2-1.noarch.rpm
+          test "$(rpm -q --qf '%{VERSION}' eternal-rpmx-probe)" = 2
+          test "$(cat /usr/share/eternal-rpmx-probe/payload)" = payload-2
+          test "$(cat /etc/eternal-rpmx-probe.conf)" = 'operator setting'
+          test "$(cat /etc/eternal-rpmx-probe.conf.rpmnew)" = default-2
+      - name: erase-modified
+        packages: [bash-binsh, coreutils, diffutils, findutils, grep, sed]
+        mode: transaction
+        files: tests
+        script: |
+          bash "$TEST_FILES/build.sh" 1
+          rpm -i --nosignature rpmbuild/RPMS/noarch/eternal-rpmx-probe-1-1.noarch.rpm
+          printf 'operator setting\n' > /etc/eternal-rpmx-probe.conf
+          rpm -e eternal-rpmx-probe
+          if rpm -q eternal-rpmx-probe; then exit 1; fi
+          test ! -e /usr/share/eternal-rpmx-probe/payload
+          test "$(cat /etc/eternal-rpmx-probe.conf.rpmsave)" = 'operator setting'
 
   - name: rpm-libs
     summary: Libraries for manipulating RPM packages
@@ -155,13 +258,48 @@ outputs:
         - zlib
         - zstd-libs
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["librpm.so.[0-9]*", "librpmio.so.[0-9]*", "librpmsign.so.[0-9]*"]
+      - name: load-librpm
+        packages: [bash-binsh, python3]
         script: |
-          for lib in /usr/lib64/librpm.so.* /usr/lib/librpm.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I - <<'PY'
+          import ctypes, glob, os
+          paths = glob.glob('/usr/lib*/librpm.so.*')
+          assert paths, 'librpm'
+          ctypes.CDLL(paths[0], mode=os.RTLD_NOW)
+          PY
+      - name: load-librpmio
+        packages: [bash-binsh, python3]
+        script: |
+          python3 -I - <<'PY'
+          import ctypes, glob, os
+          paths = glob.glob('/usr/lib*/librpmio.so.*')
+          assert paths, 'librpmio'
+          ctypes.CDLL(paths[0], mode=os.RTLD_NOW)
+          PY
+      - name: load-librpmsign
+        packages: [bash-binsh, python3]
+        script: |
+          python3 -I - <<'PY'
+          import ctypes, glob, os
+          paths = glob.glob('/usr/lib*/librpmsign.so.*')
+          assert paths, 'librpmsign'
+          ctypes.CDLL(paths[0], mode=os.RTLD_NOW)
+          PY
+      - name: runtime-configuration
+        packages: [bash-binsh, python3]
+        files: tests
+        script: |
+          python3 -I "$TEST_FILES/runtime-configuration.py" macros
+      - name: runtime-transaction
+        packages: [bash-binsh, python3]
+        files: tests
+        script: |
+          python3 -I "$TEST_FILES/runtime-configuration.py" transaction
 
   - name: rpm-build-libs
     summary: Libraries for building RPM packages
@@ -175,13 +313,20 @@ outputs:
       run:
         - rpm-libs = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["librpmbuild.so.[0-9]*"]
+      - name: load-librpmbuild
+        packages: [bash-binsh, python3]
         script: |
-          for lib in /usr/lib64/librpmbuild.so.* /usr/lib/librpmbuild.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I - <<'PY'
+          import ctypes, glob, os
+          paths = glob.glob('/usr/lib*/librpmbuild.so.*')
+          assert paths, 'librpmbuild'
+          ctypes.CDLL(paths[0], mode=os.RTLD_NOW)
+          PY
 
   - name: rpm-devel
     summary: Development files for RPM
@@ -206,12 +351,18 @@ outputs:
         - zlib-devel
         - zstd-devel
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: macro-expansion
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
         script: |
-          printf '#include <rpm/rpmlib.h>\nint main(void){return 0;}\n' > /tmp/rpm.c
-          gcc /tmp/rpm.c $(pkg-config --cflags --libs rpm) -o /tmp/rpm-test
-          /tmp/rpm-test
+          gcc -Wall -Wextra -Werror "$TEST_FILES/api.c" $(pkg-config --cflags --libs rpm) -o probe
+          ./probe
+      - name: transaction-handle
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
+        script: |
+          gcc -Wall -Wextra -Werror "$TEST_FILES/transaction.c" $(pkg-config --cflags --libs rpm) -o probe
+          ./probe
 
   - name: rpm-doc
     summary: Documentation for RPM
