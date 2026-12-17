@@ -476,6 +476,7 @@ export default class Writer extends WorkerEntrypoint<
   propose(version: number, input: unknown) {
     return this.#queue.propose(version, input);
   }
+  // Remove the unsent attempt and all successors built on its predicted tip.
   invalidate(attempt: number) {
     return this.#queue.invalidate(attempt);
   }

@@ -7,7 +7,12 @@ import {
   type V4WorkerOptions,
 } from "miniflare";
 import { exportSPKI, generateKeyPair, SignJWT } from "jose";
-import type { Admission, Proof, Trust } from "../src/evidence.ts";
+import {
+  recordKey,
+  type Admission,
+  type Proof,
+  type Trust,
+} from "../src/evidence.ts";
 import type { WriterService } from "../src/one-change.ts";
 import type Validator from "../src/validator.ts";
 
@@ -174,7 +179,7 @@ export async function rehearsalRuntime(
     });
 
     async function record(commit: string): Promise<Proof> {
-      const key = "landings/" + scope + "/" + commit;
+      const key = recordKey(trust, commit);
       const [primary, mirror] = await Promise.all([
         (await mf!.getR2Bucket("PRIMARY", "validator")).get(key),
         (await mf!.getR2Bucket("MIRROR", "validator")).get(key),

@@ -20,10 +20,14 @@ Only the test bundle exposes internal methods over HTTP. The bundle command does
 
 ## Rehearse one RPM change
 
-Run `npm run rehearse` from this directory with Git, rpm, rpm2cpio, cpio
-and the [pinned rpmx revision](../../.rpmx-revision). Set `RPMX` to the
-absolute path of that binary if it is outside PATH. This test uses the checkout's
-`basesystem` recipe and needs no network access or credentials.
+Pipeline CI runs the unit tests and bundle checks. Run this separate rehearsal
+manually after changes to packaging, admission or publication.
+
+Install Git, rpm, rpm2cpio and cpio. With Cargo available, run
+`../../scripts/install-rpmx.sh` once from this directory to install the
+[pinned rpmx revision](../../.rpmx-revision). If you already have that build,
+set `RPMX` to its absolute path. Then run `npm run rehearse`. The rehearsal
+uses the checkout's `basesystem` recipe and needs no network or credentials.
 
 The rehearsal bumps the release in a temporary Git repository, packages
 the license from the candidate commit and signs the result with two temporary
@@ -33,12 +37,16 @@ the temporary branch. The test compares the two local R2 landing records,
 rejects a mismatched RPM digest and creates a local RPM repository from the
 confirmed artifact. It prints the landed commit and RPM digest, then removes
 the temporary files. A second run withdraws approval just after the ref
-update and verifies the queue freezes without staging the RPM.
+update. The test verifies that the queue freezes at the previous base, both
+R2 copies of the signed evidence remain and no RPM repository is created.
 
 This exercises one prepared, single-commit change. The staged build skips
 build-root provisioning and installed-system tests. The local signers share a
 test process. Production still needs independent signers, PR intake, native
-build scheduling and a publisher that can resume after a crash.
+build scheduling and a publisher that can resume after a crash. The final
+queue read cannot prevent a later change during publication. A production
+publisher must verify the confirmed landing and conditionally advance the
+channel from the expected version.
 
 ## Follow one attempt
 
