@@ -62,7 +62,15 @@ events and recheck approvals. No webhook route is deployed by this test.
 Use a dedicated sandbox Worker and a separate deployment configuration.
 Expose only its signed webhook handler. Keep the preview reader private.
 Subscribe the sandbox repository to pull request events with JSON delivery,
-TLS verification and the same webhook secret. Never reuse a production secret.
+TLS verification and the sandbox Worker's dedicated webhook secret.
+Check for a successful ping (HTTP 204) first. If a new route returns
+[Cloudflare error 1042](https://developers.cloudflare.com/workers/observability/errors/),
+verify the route, allow time for propagation and redeliver failed events.
+The Worker cannot retry a notification that never reached it.
+
+Test one PR at a time. The tail reports the local version for a PR, not a
+GitHub delivery ID. Missing logs are inconclusive. If no result appears
+within five minutes, check the private reader before drawing conclusions.
 
 1. Confirm an unsigned POST with a valid delivery UUID receives HTTP 401.
 2. Open or reopen a single-commit test PR in the sandbox. Check for HTTP 202
