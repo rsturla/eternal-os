@@ -23,11 +23,24 @@ Only the test bundle exposes internal methods over HTTP. The bundle command does
 Pipeline CI runs the unit tests and bundle checks. Run this separate rehearsal
 manually after changes to packaging, admission or publication.
 
-Install Git, rpm, rpm2cpio and cpio. With Cargo available, run
-`../../scripts/install-rpmx.sh` once from this directory to install the
-[pinned rpmx revision](../../.rpmx-revision). If you already have that build,
-set `RPMX` to its absolute path. Then run `npm run rehearse`. The rehearsal
-uses the checkout's `basesystem` recipe and needs no network or credentials.
+Use Linux with Git, rpm, rpm2cpio, cpio, util-linux and unprivileged user
+namespaces enabled. From the repository root, install the pinned rpmx with
+Cargo and record the binary and revision as the CI setup action does.
+Skip this installation if the CI cache is already available.
+
+```sh
+export RPMX_ROOT="$HOME/.local/share/rpmx"
+./scripts/install-rpmx.sh --root "$RPMX_ROOT" --force
+sha256sum .rpmx-revision "$RPMX_ROOT/bin/rpmx" > "$RPMX_ROOT/binary.sha256"
+```
+
+Run `npm run rehearse` in `services/pipeline`. It checks the local installation
+record before starting and ignores other rpmx binaries on PATH. Set
+`RPMX_ROOT` to choose a specific installation. Otherwise the script uses
+`.work/rehearsal-rpmx` if present, then the CI cache. This guards
+against accidental version drift and assumes a trusted installation. Both
+rpmx commands run in isolated network namespaces because staged builds
+cannot use the rpmx `--offline` option.
 
 The rehearsal bumps the release in a temporary Git repository, packages
 the license from the candidate commit and signs the result with two temporary
@@ -44,7 +57,8 @@ This exercises one prepared, single-commit change. The staged build skips
 build-root provisioning and installed-system tests. The local signers share a
 test process. Production still needs independent signers, PR intake, native
 build scheduling and a publisher that can resume after a crash. The final
-queue read cannot prevent a later change during publication. A production
+queue read permits a waiting successor because it has not changed the
+confirmed tip. It cannot prevent a later change during publication. A production
 publisher must verify the confirmed landing and conditionally advance the
 channel from the expected version.
 

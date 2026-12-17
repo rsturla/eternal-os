@@ -214,7 +214,7 @@ test("an uncertain admit is never invalidated or published", async () => {
   assert.equal(f.calls.includes("publish"), false);
 });
 
-test("an unconfirmed outcome never publishes or invalidates", async () => {
+test("the coordinator never publishes or requests invalidation after an unconfirmed outcome", async () => {
   for (const outcome of [
     "locked",
     "frozen",
@@ -245,4 +245,17 @@ test("publication stops if the base moved after landing", async () => {
     /no longer current/,
   );
   assert.equal(calls.includes("publish"), false);
+});
+
+test("a queued successor does not block publication of the confirmed base", async () => {
+  const { services, calls } = fixture();
+  const status = services.writer.status;
+  services.writer.status = async () => {
+    const state = await status();
+    return state.base === head
+      ? { ...state, parent: otherHead, head: { id: 2, tip: otherHead } }
+      : state;
+  };
+  await runChange({ pr: 1, head, parent, policy }, services);
+  assert.equal(calls.at(-1), "publish");
 });

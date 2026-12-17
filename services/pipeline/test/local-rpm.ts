@@ -14,7 +14,10 @@ import {
 import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
-const rpmx = process.env.RPMX ?? "rpmx";
+const rpmx = process.env.RPMX;
+assert.ok(rpmx, "use npm run rehearse to check the pinned rpmx");
+// rpmx forbids --offline with --stage. Isolate both packaging and indexing.
+const isolated = ["--user", "--map-root-user", "--net", "--", rpmx];
 const recipePath = "packages/basesystem/package.yaml";
 const profilePath = "profiles/native.profile.yaml";
 const licensePath = "packages/basesystem/files/LICENSE";
@@ -65,7 +68,7 @@ export async function buildRpm(repo: string, commit: string, work: string) {
     "--no-tests",
     "--no-index",
   ];
-  run(rpmx, args);
+  run("unshare", [...isolated, ...args]);
   const files = (
     await readdir(join(work, "output"), { recursive: true })
   ).filter((path) => path.endsWith(".rpm"));
@@ -107,7 +110,14 @@ export async function stageRpm(
     const copy = join(temp, "input", file);
     await copyFile(rpm, copy);
     assert.equal(digest(await readFile(copy)), snapshot, "RPM digest mismatch");
-    commands(temp)(rpmx, ["repo", "--rpms", "input", "--output", "repository"]);
+    commands(temp)("unshare", [
+      ...isolated,
+      "repo",
+      "--rpms",
+      "input",
+      "--output",
+      "repository",
+    ]);
     const output = join(temp, "repository");
     assert.equal(digest(await readFile(join(output, file))), snapshot);
     assert.match(

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Match the revision and binary record produced by .github/actions/setup-rpmx.
+root=${RPMX_ROOT:-"$HOME/.local/share/rpmx"}
+if [[ -z ${RPMX_ROOT:-} && -d ../../.work/rehearsal-rpmx ]]; then
+  root="$(cd ../../.work/rehearsal-rpmx && pwd)"
+fi
+export RPMX="$root/bin/rpmx"
+if [[ "$root" != /* || ! -x "$RPMX" || ! -f "$root/binary.sha256" ]] ||
+   ! (cd ../.. && sha256sum .rpmx-revision "$RPMX" | cmp -s - "$root/binary.sha256"); then
+  echo "Missing or stale pinned rpmx in $root. See 'Rehearse one RPM change' in services/pipeline/README.md." >&2
+  exit 1
+fi
+exec node --test test/rehearsal.ts
