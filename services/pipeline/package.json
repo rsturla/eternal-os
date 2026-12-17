@@ -9,11 +9,13 @@
     "adapter": "node src/adapter.ts",
     "rehearse": "bash test/rehearse.sh",
     "sandbox": "bash test/rehearse.sh sandbox",
+    "restore-preview": "bash test/rehearse.sh restore-preview",
     "check": "tsc --noEmit && prettier --check src test",
     "test": "node --test test/*.test.ts",
     "bundle": "wrangler deploy --dry-run --no-autoconfig -c validator.jsonc && wrangler deploy --dry-run --no-autoconfig -c wrangler.jsonc && wrangler deploy --dry-run --no-autoconfig -c git-worker.jsonc && wrangler deploy --dry-run --no-autoconfig -c intake.jsonc"
   },
   "dependencies": {
+    "aws4fetch": "1.0.20",
     "jose": "6.3.1",
     "zod": "4.6.7"
   },

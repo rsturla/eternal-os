@@ -50,7 +50,7 @@ const rpmNameSchema = z
   .max(255)
   .regex(/^basesystem-[A-Za-z0-9._+~-]+[.]noarch[.]rpm$/);
 
-const manifestSchema = z.strictObject({
+export const manifestSchema = z.strictObject({
   version: z.literal(namespace),
   key: keySchema,
   root: digest,
@@ -75,11 +75,11 @@ function canonicalKeyJson(key: BuildKey) {
   });
 }
 
-function keyHash(key: BuildKey) {
+export function keyHash(key: BuildKey) {
   return createHash("sha256").update(canonicalKeyJson(key)).digest("hex");
 }
 
-function rpmDigest(bytes: Buffer) {
+export function rpmDigest(bytes: Buffer) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 

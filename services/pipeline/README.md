@@ -88,8 +88,8 @@ its output as admission evidence or run arbitrary PR recipes on this host.
 The test removes the RPM when it finishes.
 
 The default sandbox deployment has no queue binding. The release runner
-below can reuse work across restarts on the same host. Separate hosts
-still need shared storage and coordination.
+below can reuse work across restarts on the same host. Optional R2
+replication lets a different host retrieve the exact RPM.
 
 ### Verify a staging delivery
 
@@ -200,11 +200,46 @@ bytes, and requests new proofs for each attempt. Stored builds contain
 no approvals or signing keys. A failed approval check still blocks
 publication.
 
-This store trusts the local filesystem and its writer. Keep other users
-and untrusted builds out. It has no replication, automatic collection or
-protection against a malicious writer replacing both files. It covers
-process restarts on a persistent disk. Production needs independent
-verification and durable artifact replication before admission.
+The local store trusts its filesystem and writer. Keep other users and
+untrusted builds out. It has no automatic collection or protection against
+a malicious writer replacing both files.
+
+### Replicate a release preview to R2
+
+Replication is optional. Leave all `PREVIEW_R2_*` variables unset for local
+storage only. For a release preview, set all four variables together.
+
+- Set `PREVIEW_R2_PRIMARY` and `PREVIEW_R2_MIRROR` to distinct private
+  bucket names in `CLOUDFLARE_ACCOUNT_ID`. Use dedicated artifact buckets
+  separate from the validator's landing records.
+- Supply `PREVIEW_R2_ACCESS_KEY_ID` and `PREVIEW_R2_SECRET_ACCESS_KEY`
+  as runner secrets. Scope the R2 S3 credentials to read and write objects
+  in those two buckets only.
+
+The runner puts one JSON object containing the manifest and base64 RPM
+under `previews/release-v1/<build-key-hash>.json` in each bucket. The
+2 MiB limit includes the encoded bytes and manifest. The runner uses
+[conditional writes](https://developers.cloudflare.com/r2/api/s3/api/)
+and compares each stored copy byte for byte, primary first. Only then can
+it report `replicated: true` and request queue acknowledgement. A failure
+leaves the local build available. Redelivery can complete a partial upload
+with the same bytes. Investigate conflicts before changing stored objects.
+The four S3 calls share the queue lease with the build and GitHub reads.
+A slow run can lose its lease and receive a duplicate delivery.
+
+On a second trusted host, use the same pinned rpmx binary and set
+`GITHUB_REPOSITORY_ID`, `GITHUB_BRANCH`, `POLICY`, `SANDBOX_PR`,
+`SANDBOX_PARENT`, `SANDBOX_HEAD` and `FIXTURE_COMMIT` to the original
+values. Use the same account and buckets with **read-only** R2 credentials.
+Set `PREVIEW_STORE` to a private absolute directory and `PREVIEW_SNAPSHOT`
+to the SHA-256 digest from the trusted builder's receipt. Obtain it
+independently of the buckets. Run `npm run restore-preview` to verify
+both copies and save the RPM locally. The command prints its path and
+digests. It has no queue, signing or GitHub operations.
+
+Both copies must agree with each other, the build inputs and the receipt.
+Restoring verifies the bytes only. Production still needs an authenticated
+receipt handoff, independent build verification and a retention policy.
 
 ## Rehearse one RPM change
 
@@ -235,7 +270,8 @@ lease. Repository indexing runs only in the local publication rehearsal.
 The rehearsal bumps the release in a temporary Git repository, submits
 a signed PR event and packages the trusted license with the verified
 candidate recipe. It stores the RPM before entering the merge queue.
-The coordinator loads the RPM and signs a new attempt with two temporary
+The test deletes the original cache and restores from two local Miniflare
+R2 buckets into an empty directory. The coordinator signs a new attempt with two temporary
 keys. The validator, writer and Git Worker run in workerd. The test simulates
 GitHub token issuance and approvals. A conditional Git ref update moves only
 the temporary branch. The test compares the two local R2 landing records,
