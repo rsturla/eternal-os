@@ -10,8 +10,10 @@ import {
   type Admission,
 } from "./evidence.ts";
 import type Validator from "./validator.ts";
-import type { Git } from "./git.ts";
+import { gitOrigin, result, type Send } from "./git-contract.ts";
 
+// A timed-out push response leaves the intent locked for reconciliation.
+const replyTimeoutMs = 15_000;
 export const admissionMs = 2000;
 type State = {
   version: number;
@@ -168,7 +170,13 @@ export class MergeQueue extends DurableObject<Env> {
     requireState(Date.now() < sendBefore, "admission deadline");
     state.intent = id;
     this.#save(state);
-    return { attempt: id, parent: data.parent, tip: tip(data), sendBefore };
+    return {
+      attempt: id,
+      parent: data.parent,
+      tip: tip(data),
+      sendBefore,
+      heads: data.heads,
+    };
   }
   // Only a definite non-write can release the intent without observing Git.
   unsent(id: number, reason: "unavailable" | "expired" | "rejected") {
@@ -201,7 +209,10 @@ export type Outcome =
   "landed" | "rejected" | "expired" | "locked" | "unavailable";
 
 export default class Writer extends WorkerEntrypoint<
-  Env & { QUEUE: DurableObjectNamespace<MergeQueue>; GIT: Git }
+  Env & {
+    QUEUE: DurableObjectNamespace<MergeQueue>;
+    GIT: Pick<Fetcher, "fetch">;
+  }
 > {
   get #queue() {
     return this.env.QUEUE.getByName(this.env.SCOPE);
@@ -213,8 +224,31 @@ export default class Writer extends WorkerEntrypoint<
     return this.#queue.propose(version, input);
   }
   // The base comes from a trusted read. The caller gives no tip.
+  async #read() {
+    const reply = await this.env.GIT.fetch(gitOrigin + "/read", {
+      method: "POST",
+      signal: AbortSignal.timeout(replyTimeoutMs),
+    });
+    requireState(reply.ok, "read failed");
+    const parsed = sha.safeParse(await reply.json());
+    requireState(parsed.success, "cannot read branch: invalid object ID");
+    return parsed.data;
+  }
+  // A non-OK or invalid reply can hide a sent push. Throw, and let the
+  // stored intent keep the branch locked.
+  async #send(intent: Send) {
+    const reply = await this.env.GIT.fetch(gitOrigin + "/push", {
+      method: "POST",
+      signal: AbortSignal.timeout(replyTimeoutMs),
+      body: JSON.stringify(intent),
+    });
+    requireState(reply.ok, "git unavailable");
+    const parsed = result.safeParse(await reply.json());
+    requireState(parsed.success, "invalid push reply");
+    return parsed.data;
+  }
   async initialize() {
-    return this.#queue.initialize(await this.env.GIT.read());
+    return this.#queue.initialize(await this.#read());
   }
   // Resolve a pending push by trusted read only. Never sends again.
   async reconcile() {
@@ -227,9 +261,7 @@ export default class Writer extends WorkerEntrypoint<
   async admit(attempt: number): Promise<Outcome> {
     const intent = await this.#queue.prepare(attempt, Date.now());
     const result =
-      Date.now() >= intent.sendBefore
-        ? "expired"
-        : await this.env.GIT.push(intent);
+      Date.now() >= intent.sendBefore ? "expired" : await this.#send(intent);
     if (
       result === "rejected" ||
       result === "expired" ||
@@ -243,7 +275,7 @@ export default class Writer extends WorkerEntrypoint<
   }
   // Confirm only when the trusted read shows the exact tip.
   async #observe(id: number, tip: string): Promise<"locked" | "landed"> {
-    const observed = await this.env.GIT.read();
+    const observed = await this.#read();
     if (observed !== tip) return "locked";
     await this.#queue.confirm(id, observed);
     return "landed";
