@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { pinRelease, releasePath, verifyPointer } from "../src/channel.ts";
-import { channelClient, channelWorker } from "./channel-runtime.ts";
+import {
+  channelClient,
+  channelWorker,
+  tickPublisher,
+} from "./channel-runtime.ts";
 
 const rpm = (attempt: number) => "rpm-" + attempt;
 const hash = (data: string) => createHash("sha256").update(data).digest("hex");
@@ -59,6 +63,7 @@ async function fixture(t: TestContext) {
             },
             script: `import {WorkerEntrypoint} from "cloudflare:workers";
         export class ReleaseGate extends WorkerEntrypoint {
+          async releaseState(){const id=(await (await this.env.CHECK.fetch("http://check")).json()).attempt;return {confirmed:id||null,firstOpen:id+1,blocked:false};}
           async eligible(id) {
             const data=await (await this.env.CHECK.fetch("http://check")).json();
             if(data.attempt!==id)throw new Error("unconfirmed");
@@ -85,6 +90,7 @@ async function fixture(t: TestContext) {
   );
   return {
     channel,
+    tick: () => tickPublisher(mf),
     current: async () => (await mf.dispatchFetch("http://driver/")).json(),
     publicKey,
     land: (id: number) => {
@@ -205,4 +211,80 @@ test("rollback requires a complete historical release and issues a new signed ge
   assert.equal(third.rollbackOf, 1);
   assert.deepEqual(third.files, first.files);
   assert.equal(third.tip, first.tip);
+});
+
+test("cron discovers a missed landing after restart and converges with a simultaneous notification", async (t) => {
+  const { channel, land, tick, restart, publicKey } = await fixture(t);
+  land(0);
+  await channel.stage(1, hash(rpm(1)), files(1));
+  await channel.stage(1, hash(rpm(1)), files(1).reverse());
+  await assert.rejects(channel.stage(1, hash(rpm(2)), files(2)), /conflicting/);
+  await tick();
+  assert.equal((await channel.status()).current, null);
+  land(1);
+  await restart();
+  await Promise.all([tick(), channel.reconcile()]);
+  await tick();
+  const state = await channel.status();
+  assert.equal(state.generation, 1);
+  assert.equal(
+    (await verifyPointer(state.current!, publicKey, "test", 1)).attempt,
+    1,
+  );
+  await assert.rejects(channel.stage(1, hash(rpm(1)), files(1)), /retired/);
+});
+
+test("an interrupted upload retries on schedule and a newer confirmed attempt supersedes stale work", async (t) => {
+  const { channel, land, mirror, restart, tick, publicKey } = await fixture(t);
+  await channel.stage(1, hash(rpm(1)), files(1));
+  const path = "releases/sha256/" + hash(rpm(1));
+  await (await mirror()).put(path, "bad");
+  await assert.rejects(channel.reconcile(), /corrupt/);
+  await restart();
+  await (await mirror()).delete(path);
+  await tick();
+  assert.equal((await channel.status()).generation, 1);
+  land(2);
+  const old = await channel.begin(1, 2, files(2));
+  await channel.stage(3, hash(rpm(3)), files(3));
+  land(3);
+  await tick();
+  await assert.rejects(channel.resume(old));
+  assert.equal(
+    (
+      await verifyPointer(
+        (await channel.status()).current!,
+        publicKey,
+        "test",
+        2,
+      )
+    ).attempt,
+    3,
+  );
+});
+
+test("scheduled reconciliation respects cancellation and manual rollback", async (t) => {
+  const { channel, land, tick } = await fixture(t);
+  for (const id of [1, 2]) {
+    land(id);
+    await channel.stage(id, hash(rpm(id)), files(id));
+    await tick();
+  }
+  const rollback = await channel.rollback(2, 1);
+  await assert.rejects(
+    channel.stage(3, hash(rpm(3)), files(3)),
+    /rollback in progress/,
+  );
+  await tick();
+  assert.equal((await channel.status()).pending?.operation, rollback);
+  const rolledBack = await channel.resume(rollback);
+  await tick();
+  assert.equal((await channel.status()).current, rolledBack);
+  land(3);
+  await channel.stage(3, hash(rpm(3)), files(3));
+  const id = await channel.begin(3, 3, files(3));
+  await channel.cancel(id);
+  await tick();
+  assert.equal((await channel.status()).current, rolledBack);
+  assert.equal((await channel.status()).pending, null);
 });

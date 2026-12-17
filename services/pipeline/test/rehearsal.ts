@@ -138,10 +138,13 @@ async function sandbox(repo: string, withdraw: boolean) {
   };
 }
 
-for (const withdraw of [false, true]) {
+for (const scenario of ["immediate", "missed", "withdrawn"]) {
+  const withdraw = scenario === "withdrawn";
   const title = withdraw
     ? "late withdrawal retains evidence and blocks RPM publication"
-    : "one basesystem change lands and stages the exact tested RPM";
+    : scenario === "missed"
+      ? "cron publishes after a missed landing notification"
+      : "one basesystem change lands and publishes the exact tested RPM";
   test(title, async (t) => {
     const repo = await mkdtemp(join(tmpdir(), "pipeline-rehearsal-"));
     t.after(() => rm(repo, { recursive: true, force: true }));
@@ -195,13 +198,9 @@ for (const withdraw of [false, true]) {
       sign,
       build: (candidate) =>
         restarted.forCandidate(candidate, { local: repo }, repo),
-      publish: async (admission, rpm) => {
+      prepareRelease: async (admission, rpm) => {
         assert.equal(admission.snapshot, preview.snapshot);
-        assert.equal(main(), head);
-        assert.deepEqual(
-          await runtime.record(head),
-          await validator.ready(admission.attempt),
-        );
+        assert.equal(main(), parent);
         await assert.rejects(
           stageRpm(rpm, "0".repeat(64), destination),
           /RPM digest mismatch/,
@@ -218,35 +217,22 @@ for (const withdraw of [false, true]) {
               };
             }),
         );
-        const operation = await runtime.channel.begin(
-          0,
+        await runtime.channel.stage(
           admission.attempt,
+          admission.snapshot,
           files,
         );
-        revoke();
-        await assert.rejects(
-          runtime.channel.resume(operation),
-          /release checks failed/,
-        );
+        await runtime.tick();
         assert.equal((await runtime.channel.status()).current, null);
-        approve();
-        const token = await runtime.channel.resume(operation);
-        const pointer = await verifyPointer(
-          token,
-          runtime.releaseKey,
-          "test",
-          1,
-        );
-        assert.equal(pointer.tip, head);
-        assert.equal(pointer.snapshot, preview.snapshot);
-        assert.equal(pointer.files.length, files.length);
-        t.diagnostic(
-          "Landed " + head + " and staged RPM sha256:" + admission.snapshot,
-        );
+        await rm(destination, { recursive: true });
       },
+      // Simulate a dropped notification in one run.
+      reconcile:
+        scenario === "missed" ? async () => {} : runtime.channel.reconcile,
     });
     assert.equal(main(), head);
     if (withdraw) {
+      await runtime.tick();
       assert.equal(outcome, "frozen");
       assert.equal((await runtime.channel.status()).generation, 0);
       const status = await writer.status();
@@ -261,10 +247,32 @@ for (const withdraw of [false, true]) {
       return;
     }
     assert.equal(outcome, "landed");
-    assert.match(
-      await readFile(join(destination, "repodata/repomd.xml"), "utf8"),
-      /<repomd/,
+    assert.deepEqual(await runtime.record(head), await validator.ready(1));
+    if (scenario === "missed") {
+      assert.equal((await runtime.channel.status()).current, null);
+      revoke();
+      await assert.rejects(
+        runtime.channel.reconcile(),
+        /release checks failed/,
+      );
+      assert.equal((await runtime.channel.status()).current, null);
+      approve();
+    } else {
+      assert.equal((await runtime.channel.status()).generation, 1);
+    }
+    await runtime.tick();
+    const state = await runtime.channel.status();
+    assert.equal(state.generation, 1);
+    const pointer = await verifyPointer(
+      state.current!,
+      runtime.releaseKey,
+      "test",
+      1,
     );
+    assert.equal(pointer.tip, head);
+    assert.equal(pointer.snapshot, preview.snapshot);
+    assert.ok(pointer.files.some((f) => f.path === "repodata/repomd.xml"));
+    t.diagnostic("Published " + head + " and RPM sha256:" + pointer.snapshot);
   });
 }
 
@@ -510,7 +518,8 @@ test("a forged receipt or a valid signature on the wrong RPM stops admission", a
         build: (candidate) =>
           reader.forCandidate(candidate, { local: repo }, repo),
         sign: async () => assert.fail("unexpected admission signing"),
-        publish: async () => assert.fail("unexpected publication"),
+        prepareRelease: async () => assert.fail("unexpected staging"),
+        reconcile: async () => assert.fail("unexpected publication"),
       }),
       reason,
     );
