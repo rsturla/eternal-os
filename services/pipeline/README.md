@@ -146,24 +146,75 @@ to trusted directories. Keep environment dumps out of logs. Never use a
 checkout or Git configuration supplied by a PR. Allow URL rewrites only
 in offline fixtures.
 
-Set the target once from trusted configuration. Without `github`, the
-adapter operates on the local branch. Keep the GitHub App key in the trusted
-process and refresh the token outside the two-second dispatch window.
+### Private staging host
 
-```ts
-const load = () => installationToken({
-  clientId, installationId, repositoryId, privateKey,
-});
-const adapter = rotatingService(
-  {
-    gitDir, branch: "main", repository: "owner/repo",
-    requiredChecks: [{ name: "build", appId: 12345 }],
-  },
-  load,
-);
-await adapter.refresh();
-const handler = adapter.fetch;
+Run the adapter and a dedicated Cloudflare Tunnel connector on the same
+host. Keep port 8789 on loopback. Do not create a public hostname or
+publish the port. The adapter trusts the writer to bind the proposed
+commits to the approved PR heads. Anyone with the writer credential and
+network access can act as the writer.
+
+Install Node 26 and Git. From `services/pipeline`, run
+`npm ci --omit=dev --ignore-scripts`. Configure the service manager with
+these values from the private staging repository and its installed policy.
+
+| Environment variable | Value |
+| --- | --- |
+| `GIT_DIR_PATH` | Absolute path to the trusted bare repository |
+| `GITHUB_REPOSITORY`, `GIT_BRANCH` | Fixed sandbox owner/name and target branch |
+| `REQUIRED_CHECKS` | JSON array such as `[{"name":"build","appId":12345}]` |
+| `GITHUB_CLIENT_ID` | GitHub App client ID |
+| `GITHUB_INSTALLATION_ID`, `GITHUB_REPOSITORY_ID` | Numeric installation and repository IDs |
+| `GITHUB_PRIVATE_KEY_FILE` | Path to the unencrypted GitHub App PEM file on this host only |
+| `GIT_SECRET_FILE` | Path to a separate writer credential containing 64 lowercase hex characters |
+
+Generate the writer credential with `openssl rand -hex 32` redirected
+into a new protected file under `umask 077`. Use absolute paths and
+mode `0600` for both files. Restart the adapter after rotating either file.
+Pause dispatch while changing the writer secret. Set `GIT_SECRET` with
+`wrangler secret put GIT_SECRET --config <private-staging-config>` on the
+staging writer only. Keep it out of the validator, builds and logs.
+
+Before startup, run these checks as the adapter account. Require `true`
+and the expected sandbox commit. The remote branch remains authoritative.
+
+```sh
+git --git-dir="$GIT_DIR_PATH" rev-parse --is-bare-repository
+git --git-dir="$GIT_DIR_PATH" rev-parse --verify "refs/heads/$GIT_BRANCH"
 ```
+
+Run `npm run adapter` under supervision. Delay restarts by at least five
+seconds and alert after five failed starts in a minute. Require HTTP 401
+from the following unauthenticated request. A connection error fails the test.
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8789/read
+```
+
+### Connect the staging writer
+
+Create a dedicated [Cloudflare Tunnel](https://developers.cloudflare.com/workers-vpc/get-started/)
+in the staging account. Install `cloudflared` on the adapter host. Store
+the tunnel token separately in a connector-only file. Supervise
+`cloudflared tunnel run --token-file <token-file>` and verify that the
+connector registers. In Zero Trust, check that the tunnel has no public
+hostname, Access application or unrelated network routes.
+
+Create a [Workers VPC service](https://developers.cloudflare.com/workers-vpc/get-started/)
+for that tunnel targeting `127.0.0.1` on HTTP port `8789`. The local
+HTTP hop must stay on this host. The transport maps the three allowed
+paths to an internal HTTPS request object for the Git handler. This
+conversion performs no network request. Bind only the staging writer to that
+service. Add this field to a private copy of the writer configuration,
+using the actual service ID. Keep public routes and previews disabled.
+
+```json
+{ "vpc_services": [{ "binding": "GIT", "service_id": "<staging service ID>" }] }
+```
+
+Check that an unrelated service cannot read the branch. Check that the
+writer can initialize from the sandbox tip. Stop before admitting real PRs
+until the remaining [deployment checks](#deployment-checks) pass.
 
 Load `requiredChecks` from the installed policy for this branch. Match
 each check run by name and numeric GitHub App ID. Use `appId: null` only
@@ -173,15 +224,8 @@ discover branch rules automatically. Every configured check must succeed
 on every PR head. Missing, ambiguous or incomplete results block dispatch.
 The query reads up to 100 check contexts per PR.
 
-Bind the handler to the writer alone as `GIT`. In Miniflare, pass
-`serviceBindings: { VALIDATOR: "validator", GIT: handler }`. The binding
-is the only access control. The handler does not authenticate callers. Never expose the handler over a public URL. The
-Node process trusts the writer to verify the signatures and bind the
-tested tip to those PRs. An arbitrary caller could supply unrelated heads.
-
-The Node host must call `adapter.refresh()` before accepting requests.
-If startup refresh fails, report the failure and stop the host. After
-startup, call `refresh()` once a minute from a single scheduler.
+The host obtains a token before listening and refreshes it once a minute
+when needed. Startup failure stops the host.
 The built-in loader limits the GitHub request to ten seconds. Custom
 loaders must also enforce a timeout because concurrent refreshes share
 one pending request. Alert on a stuck refresh or a failed renewal without
@@ -209,14 +253,13 @@ until the complete path passes the [launch tests](../../docs/pipeline/implementa
 
 | Blocker | Evidence needed to proceed |
 | --- | --- |
-| Writer cannot reach Git outside the test harness | Run the Node adapter with a trusted bare repository behind a writer-only connection. Prove an unrelated service cannot invoke the writer or reach Git through the adapter. Rotate the installation token during a pending push and confirm recovery without another push. |
+| Private writer connection unverified in staging | Run the Node adapter with a trusted bare repository behind a writer-only connection. Prove an unrelated service cannot invoke the writer or reach Git through the adapter. Rotate the installation token during a pending push and confirm recovery without another push. |
 | Branch rules and live approval | In the private sandbox, land an independently approved PR. Reject a stale head, a withdrawn review and a direct update by another identity. Measure dispatch against the two-second deadline. |
 | No production source of signed candidates | Feed a real PR through planning, isolated builds and independent verification. Restore the exact inputs, outputs and signed evidence after losing either store. |
 | No release or operational proof | Publish only a confirmed tip. Rehearse rollback, alert on a stalled or frozen branch and pass the mixed-load tests with both architectures. |
 
-The local `GIT` binding calls a Node function inside Miniflare. The writer
-configuration has no deployed `GIT` binding. A [Worker service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/)
-alone cannot run the adapter's Git subprocess. Keep the adapter private.
+Local tests do not exercise Cloudflare Tunnel. The checked-in writer
+configuration deliberately has no live `GIT` binding.
 
 ### Deployment checks
 

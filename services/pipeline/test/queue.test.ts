@@ -9,6 +9,7 @@ import { SignJWT, generateKeyPair, exportSPKI } from "jose";
 import { signRecovery } from "../src/sign-recovery.ts";
 import { rotatingService } from "../src/rotating-service.ts";
 import { gitService } from "../src/git-service.ts";
+import { gitOrigin } from "../src/git-contract.ts";
 import type { Git } from "../src/git.ts";
 import type Validator from "../src/validator.ts";
 import type Writer from "../src/writer.ts";
@@ -21,15 +22,18 @@ const base = "0".repeat(40);
 const review = await generateKeyPair("ES256"),
   verifier = await generateKeyPair("ES256"),
   recoveryKey = await generateKeyPair("ES256");
-const gitDouble = `
-let mode = "accepted";
-let verifyMode = "approved";
-let pushes = 0;
-let verifies = 0;
-let remote = ${JSON.stringify(base)};
-const arg = async (request) => (await request.json())[0];
-export default {
-  async fetch(request) {
+const testGitSecret = "f".repeat(64);
+type GitHandler = (request: Request) => Promise<Response>;
+
+function gitDouble(): GitHandler {
+  let mode = "accepted";
+  let verifyMode = "approved";
+  let pushes = 0;
+  let verifies = 0;
+  let remote = base;
+  const arg = async (request: Request) =>
+    ((await request.json()) as unknown[])[0] as string;
+  return async (request) => {
     const path = new URL(request.url).pathname;
     if (request.method !== "POST") return new Response(null, { status: 405 });
     if (path === "/read") {
@@ -38,9 +42,14 @@ export default {
     }
     if (path === "/push") {
       pushes++;
-      const intent = await request.json();
+      const intent = (await request.json()) as { tip: string };
       if (mode === "throw") return new Response(null, { status: 500 });
-      if (mode === "rejected" || mode === "expired" || mode === "unknown" || mode === "unavailable")
+      if (
+        mode === "rejected" ||
+        mode === "expired" ||
+        mode === "unknown" ||
+        mode === "unavailable"
+      )
         return Response.json(mode);
       remote = intent.tip;
       if (mode === "lost-reply") return new Response(null, { status: 500 });
@@ -53,14 +62,38 @@ export default {
       if (verifyMode === "malformed") return Response.json({ nope: true });
       return Response.json(verifyMode);
     }
-    if (path === "/setMode") { mode = await arg(request); return Response.json(null); }
-    if (path === "/setVerify") { verifyMode = await arg(request); return Response.json(null); }
-    if (path === "/setRemote") { remote = await arg(request); return Response.json(null); }
+    if (path === "/setMode") {
+      mode = await arg(request);
+      return Response.json(null);
+    }
+    if (path === "/setVerify") {
+      verifyMode = await arg(request);
+      return Response.json(null);
+    }
+    if (path === "/setRemote") {
+      remote = await arg(request);
+      return Response.json(null);
+    }
     if (path === "/pushCount") return Response.json(pushes);
     if (path === "/verifyCount") return Response.json(verifies);
     return new Response(null, { status: 404 });
-  },
-};`;
+  };
+}
+
+function localGit(handler: GitHandler, secret = testGitSecret): GitHandler {
+  return async (request) => {
+    if (request.headers.get("Authorization") !== `Bearer ${secret}`)
+      return new Response(null, { status: 401 });
+    const url = new URL(request.url);
+    if (url.origin !== "http://git.internal")
+      return new Response(null, { status: 404 });
+    const canonical = new Request(gitOrigin + url.pathname, {
+      method: request.method,
+      body: await request.text(),
+    });
+    return handler(canonical);
+  };
+}
 const bundle = await build({
   stdin: {
     contents: `
@@ -91,7 +124,11 @@ const bundle = await build({
  if (["initialize", "admit", "reconcile", "recover", "recoveryRecord"].includes(method)) target = new Writer(ctx, env)
  if (method === "git") {
    const name = args.shift()
-   const reply = await env.GIT.fetch("https://git.internal/" + name, { method: "POST", body: JSON.stringify(args) })
+   const reply = await env.GIT.fetch("http://git.internal/" + name, {
+     method: "POST",
+     headers: { Authorization: "Bearer " + env.GIT_SECRET },
+     body: JSON.stringify(args),
+   })
    if (!reply.ok) throw new Error("git double failed")
    return Response.json((await reply.json()) ?? null)
  }
@@ -119,7 +156,8 @@ async function runtime(
   storage?: string,
   verifierKey = verifier.publicKey,
   delay = false,
-  git: string | ((request: Request) => Promise<Response>) = "git",
+  git: GitHandler = gitDouble(),
+  gitSecret: string | null = testGitSecret,
 ) {
   const bindings = {
     SCOPE: scope,
@@ -127,6 +165,7 @@ async function runtime(
     REVIEW_KEY: await exportSPKI(review.publicKey),
     VERIFIER_KEY: await exportSPKI(verifierKey),
     RECOVERY_KEY: await exportSPKI(recoveryKey.publicKey),
+    ...(gitSecret === null ? {} : { GIT_SECRET: gitSecret }),
   };
   const mf = new Miniflare({
     ...convertV4MiniflareOptions({
@@ -141,18 +180,8 @@ async function runtime(
             QUEUE: { className: "MergeQueue", useSQLite: true },
           },
           bindings,
-          serviceBindings: { VALIDATOR: "validator", GIT: git },
+          serviceBindings: { VALIDATOR: "validator", GIT: localGit(git) },
         },
-        ...(git === "git"
-          ? [
-              {
-                name: "git",
-                modules: true,
-                script: gitDouble,
-                compatibilityDate: "2026-06-01",
-              },
-            ]
-          : []),
         {
           name: "validator",
           modules: true,
@@ -349,6 +378,61 @@ test("admission expires without a push, and a fresh check can succeed", async (t
   await assert.rejects(call("invalidate", retry.attempt), /resolve push/);
   await assert.rejects(call("confirm", retry.attempt, base), /unconfirmed/);
 });
+async function invalidGitSecretCase(secret: string | null) {
+  const dir = await mkdtemp(join(tmpdir(), "pipeline-"));
+  const double = gitDouble();
+  let calls = 0;
+  const git: GitHandler = async (request) => {
+    calls++;
+    return double(request);
+  };
+  let mf: Miniflare | undefined;
+  try {
+    let worker = await runtime(dir, verifier.publicKey, false, git);
+    mf = worker.mf;
+    await worker.call("initialize");
+    const candidate = await worker.call("propose", 1, proposed(1));
+    await worker.call("stage", 1, await proof(candidate));
+    await mf.dispose();
+    calls = 0;
+    worker = await runtime(dir, verifier.publicKey, false, git, secret);
+    mf = worker.mf;
+    await assert.rejects(
+      worker.call("prepare", 1, Date.now()),
+      /invalid GIT_SECRET/,
+    );
+    const status = await worker.call("status");
+    assert.equal(status.intent, undefined);
+    assert.equal(calls, 0);
+  } finally {
+    await mf?.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+test("a missing Git secret fails closed before intent", async () => {
+  await invalidGitSecretCase(null);
+});
+test("an invalid Git secret fails closed before intent", async () => {
+  await invalidGitSecretCase("F".repeat(64));
+});
+test("a redirected push stays locked and never forwards credentials", async (t) => {
+  const paths: string[] = [];
+  const git: GitHandler = async (request) => {
+    const path = new URL(request.url).pathname;
+    paths.push(path);
+    if (path === "/read") return Response.json(base);
+    return Response.redirect("http://git.internal/read", 307);
+  };
+  const { call, mf } = await runtime(undefined, verifier.publicKey, false, git);
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  await assert.rejects(call("admit", 1), /git unavailable/);
+  assert.equal((await call("status")).intent, 1);
+  assert.deepEqual(paths, ["/read", "/push"]);
+});
+
 test("reject forged, expired and mismatched signatures and conflicting replicas", async (t) => {
   const { call, mf } = await runtime();
   t.after(() => mf.dispose());
