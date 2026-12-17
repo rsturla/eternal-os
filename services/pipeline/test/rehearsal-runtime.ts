@@ -15,7 +15,11 @@ import {
 } from "../src/evidence.ts";
 import { buildReplicas, type ArtifactBucket } from "../src/build-replicas.ts";
 import type { WriterService } from "../src/one-change.ts";
-import { channelWorker, channelClient } from "./channel-runtime.ts";
+import {
+  channelWorker,
+  channelClient,
+  tickPublisher,
+} from "./channel-runtime.ts";
 import type Validator from "../src/validator.ts";
 
 const scope = "test/eternal/main";
@@ -222,6 +226,7 @@ export async function rehearsalRuntime(
     return {
       replicas,
       channel: channelClient(call),
+      tick: () => tickPublisher(mf!),
       releaseKey: channel.publicKey,
       writer,
       validator,

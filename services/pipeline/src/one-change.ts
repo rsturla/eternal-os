@@ -39,7 +39,8 @@ export interface ChangeServices {
   validator: ValidatorService;
   sign: (admission: Admission) => Promise<Proof>;
   build: (candidate: Candidate) => Promise<BuildResult>;
-  publish: (admission: Admission, rpm: string) => Promise<void>;
+  prepareRelease: (admission: Admission, rpm: string) => Promise<void>;
+  reconcile: () => Promise<void>;
 }
 
 // Start with an idle queue. Return unconfirmed outcomes to the caller.
@@ -67,6 +68,8 @@ export async function runChange(
   try {
     result = await services.build(candidate);
     admission = { ...candidate, root: result.root, snapshot: result.snapshot };
+    // Persist the native index before issuing short-lived proofs or sending Git.
+    await services.prepareRelease(admission, result.rpm);
     const proof = await services.sign(admission);
     await services.validator.stage(candidate.attempt, proof);
   } catch (error) {
@@ -90,6 +93,7 @@ export async function runChange(
   const final = await services.writer.status();
   if (final.base !== change.head || final.frozen || final.intent !== undefined)
     throw new Error("landing no longer current");
-  await services.publish(admission, result.rpm);
+  // A lost notification is recoverable from the staged files and confirmed writer state.
+  await services.reconcile();
   return outcome;
 }

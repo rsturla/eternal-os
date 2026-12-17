@@ -119,8 +119,11 @@ function fixture(): Fixture {
         if (buildError) throw buildError;
         return result;
       },
-      publish: async (admission, incomingRpm) => {
+      reconcile: async () => {
         calls.push("publish");
+      },
+      prepareRelease: async (admission, incomingRpm) => {
+        calls.push("prepareRelease");
         assert.equal(admission.root, root);
         assert.equal(admission.snapshot, snapshot);
         assert.equal(incomingRpm, rpm);
@@ -151,6 +154,7 @@ test("one change lands and publishes only the exact tested candidate", async () 
     "status",
     "propose",
     "build",
+    "prepareRelease",
     "sign",
     "stage",
     "admit",
@@ -258,4 +262,16 @@ test("a queued successor does not block publication of the confirmed base", asyn
   };
   await runChange({ pr: 1, head, parent, policy }, services);
   assert.equal(calls.at(-1), "publish");
+});
+
+test("a failed repository handoff prevents signing and admission", async () => {
+  const f = fixture();
+  f.services.prepareRelease = async () => {
+    throw new Error("repository unavailable");
+  };
+  await assert.rejects(
+    runChange({ pr: 1, head, parent, policy }, f.services),
+    /repository unavailable/,
+  );
+  assert.deepEqual(f.calls, ["status", "propose", "build", "invalidate"]);
 });

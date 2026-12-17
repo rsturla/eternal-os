@@ -16,6 +16,7 @@ export async function channelWorker() {
   });
   const worker: V4WorkerOptions = {
     name: "publisher",
+    cronTriggers: ["* * * * *"],
     modules: true,
     compatibilityDate: "2026-06-01",
     script: bundle.outputFiles[0]!.text,
@@ -43,6 +44,9 @@ export function channelClient(
         pending: Pointer | null;
         current: string | null;
       }>("channel.status"),
+    stage: (attempt: number, snapshot: string, files: Repository) =>
+      call<void>("channel.stage", attempt, snapshot, files),
+    reconcile: () => call<void>("channel.reconcile"),
     begin: (expected: number, attempt: number, files: Repository) =>
       call<string>("channel.begin", expected, attempt, files),
     resume: (id: string) => call<string>("channel.resume", id),
@@ -50,4 +54,18 @@ export function channelClient(
     rollback: (expected: number, target: number) =>
       call<string>("channel.rollback", expected, target),
   };
+}
+
+export async function tickPublisher(mf: import("miniflare").Miniflare) {
+  const worker = (await mf.getWorker("publisher")) as unknown as {
+    scheduled(event: {
+      scheduledTime: Date;
+      cron: string;
+    }): Promise<{ outcome: string }>;
+  };
+  const result = await worker.scheduled({
+    scheduledTime: new Date(),
+    cron: "* * * * *",
+  });
+  if (result.outcome !== "ok") throw new Error("publisher cron failed");
 }

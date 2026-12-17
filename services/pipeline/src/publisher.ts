@@ -1,6 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { z } from "zod";
-import { positiveInteger, requireState, tip } from "./evidence.ts";
+import { digest, positiveInteger, requireState, tip } from "./evidence.ts";
 import {
   fileDigest,
   repository,
@@ -24,6 +24,13 @@ type Pending = { data: Pointer; contents: Repository | null };
 const decode = (body: string) =>
   Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
 export class ReleaseChannel extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS staged (attempt INTEGER PRIMARY KEY, contents TEXT NOT NULL)",
+    );
+  }
+
   get #kv() {
     return this.ctx.storage.kv;
   }
@@ -43,23 +50,23 @@ export class ReleaseChannel extends DurableObject<Env> {
       : null;
   }
 
-  #reserve(expected: number, pending: Pending) {
+  #reserve(expected: number, pending: Pending, replacing?: string) {
     const state = this.status();
     requireState(
-      state.generation === expected && !state.pending,
+      state.generation === expected && state.pending?.operation === replacing,
       "stale or busy channel",
     );
     this.#kv.put("pending", pending);
     return pending.data.operation;
   }
 
-  async begin(expected: number, attempt: number, input: Repository) {
-    z.int().nonnegative().parse(expected);
+  async #inspect(input: Repository, snapshot: string) {
     const contents = repository.parse(input);
     requireState(
       JSON.stringify(contents).length <= 256 * 1024,
       "repository too large",
     );
+    contents.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     const paths = new Set(contents.map((file) => file.path));
     requireState(
       paths.size === contents.length && paths.has("repodata/repomd.xml"),
@@ -71,25 +78,139 @@ export class ReleaseChannel extends DurableObject<Env> {
         hash: await fileDigest(decode(file.body)),
       })),
     );
-    const landed = await this.env.GATE.eligible(positiveInteger.parse(attempt));
     const rpms = files.filter((file) => !file.path.startsWith("repodata/"));
     requireState(
-      rpms.length === 1 && rpms[0]?.hash === landed.snapshot,
+      rpms.length === 1 && rpms[0]?.hash === snapshot,
       "wrong release RPM",
     );
-    return this.#reserve(expected, {
-      contents,
-      data: {
-        channel: this.env.CHANNEL,
-        generation: expected + 1,
-        operation: crypto.randomUUID(),
-        rollbackOf: null,
+    return { contents, files };
+  }
+
+  #staged(attempt: number) {
+    return this.ctx.storage.sql
+      .exec<{ contents: string }>(
+        "SELECT contents FROM staged WHERE attempt=?",
         attempt,
-        tip: tip(landed),
-        snapshot: landed.snapshot,
-        files,
+      )
+      .toArray()[0]?.contents;
+  }
+
+  #retire(attempt: number) {
+    this.ctx.storage.sql.exec("DELETE FROM staged WHERE attempt<=?", attempt);
+    this.#kv.put(
+      "retired",
+      Math.max(attempt, this.#kv.get<number>("retired") ?? 0),
+    );
+  }
+
+  // Private, inert bytes. An attempt number alone never proves a landing.
+  async stage(attempt: number, snapshot: string, input: Repository) {
+    positiveInteger.parse(attempt);
+    const { contents } = await this.#inspect(input, digest.parse(snapshot));
+    const body = JSON.stringify(contents);
+    requireState(
+      attempt > (this.#kv.get<number>("retired") ?? 0),
+      "retired release",
+    );
+    const pending = this.status().pending;
+    requireState(
+      !pending || pending.rollbackOf === null,
+      "rollback in progress",
+    );
+    const prior = this.#staged(attempt);
+    if (prior !== undefined) {
+      requireState(prior === body, "conflicting staged release");
+      return;
+    }
+    this.ctx.storage.sql.exec(
+      "INSERT INTO staged (attempt,contents) VALUES (?,?)",
+      attempt,
+      body,
+    );
+  }
+
+  async begin(expected: number, attempt: number, input: Repository) {
+    return this.#select(expected, attempt, input);
+  }
+
+  async #select(
+    expected: number,
+    attempt: number,
+    input: Repository,
+    replacing?: string,
+  ) {
+    z.int().nonnegative().parse(expected);
+    const landed = await this.env.GATE.eligible(positiveInteger.parse(attempt));
+    const { contents, files } = await this.#inspect(input, landed.snapshot);
+    requireState(
+      attempt > (this.#kv.get<number>("retired") ?? 0),
+      "retired release",
+    );
+    return this.#reserve(
+      expected,
+      {
+        contents,
+        data: {
+          channel: this.env.CHANNEL,
+          generation: expected + 1,
+          operation: crypto.randomUUID(),
+          rollbackOf: null,
+          attempt,
+          tip: tip(landed),
+          snapshot: landed.snapshot,
+          files,
+        },
       },
+      replacing,
+    );
+  }
+
+  #running: Promise<void> | undefined;
+  async reconcile() {
+    this.#running ??= this.#reconcile().finally(() => {
+      this.#running = undefined;
     });
+    await this.#running;
+  }
+
+  async #reconcile() {
+    const { generation, pending } = this.status();
+    // Only an operator can finish a rollback. Avoid idle cross-Worker calls.
+    if (pending && pending.rollbackOf !== null) return;
+    if (
+      !pending &&
+      !this.ctx.storage.sql.exec("SELECT 1 FROM staged LIMIT 1").toArray()
+        .length
+    )
+      return;
+    const {
+      confirmed: latest,
+      firstOpen,
+      blocked,
+    } = await this.env.GATE.releaseState();
+    // Only the writer knows which attempts can no longer land.
+    this.ctx.storage.sql.exec(
+      "DELETE FROM staged WHERE attempt < ? AND attempt != ?",
+      firstOpen,
+      latest ?? 0,
+    );
+    if (blocked || latest === null) return;
+    if (pending?.attempt === latest) {
+      await this.resume(pending.operation);
+      return;
+    }
+    if (pending && pending.attempt > latest) return;
+    const body = this.#staged(latest);
+    if (!body) return;
+    // A newer confirmed tip can supersede an interrupted upload. The operation
+    // and generation checks fence concurrent cancellation and late completions.
+    const id = await this.#select(
+      generation,
+      latest,
+      JSON.parse(body),
+      pending?.operation,
+    );
+    await this.resume(id);
   }
 
   async rollback(expected: number, target: number) {
@@ -117,11 +238,15 @@ export class ReleaseChannel extends DurableObject<Env> {
   }
 
   cancel(operation: string) {
+    const pending = this.status().pending;
     requireState(
-      this.status().pending?.operation === operation,
+      pending && pending.operation === operation,
       "wrong pending release",
     );
-    this.#kv.delete("pending");
+    this.ctx.storage.transactionSync(() => {
+      if (pending.rollbackOf === null) this.#retire(pending.attempt);
+      this.#kv.delete("pending");
+    });
   }
 
   async resume(operation: string): Promise<string> {
@@ -179,6 +304,16 @@ export class ReleaseChannel extends DurableObject<Env> {
       this.#kv.put("release/" + data.generation, signed);
       this.#kv.put("generation", data.generation);
       this.#kv.put("completed", operation);
+      // Do not let a scheduled tick undo an operator rollback.
+      const through =
+        data.rollbackOf === null
+          ? data.attempt
+          : (this.ctx.storage.sql
+              .exec<{ last: number | null }>(
+                "SELECT MAX(attempt) AS last FROM staged",
+              )
+              .one().last ?? data.attempt);
+      this.#retire(through);
       this.#kv.delete("pending");
       return signed;
     });
@@ -193,6 +328,15 @@ export default class Publisher extends WorkerEntrypoint<
   }
   status() {
     return this.#channel.status();
+  }
+  stage(attempt: number, snapshot: string, files: Repository) {
+    return this.#channel.stage(attempt, snapshot, files);
+  }
+  async scheduled() {
+    await this.#channel.reconcile();
+  }
+  async reconcile() {
+    await this.#channel.reconcile();
   }
   begin(expected: number, attempt: number, files: Repository) {
     return this.#channel.begin(expected, attempt, files);

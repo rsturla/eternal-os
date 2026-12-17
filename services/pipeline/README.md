@@ -291,19 +291,20 @@ lease. Repository indexing runs only in the local publication rehearsal.
 
 The rehearsal bumps the release in a temporary Git repository, submits
 a signed PR event and packages the trusted license with the verified
-candidate recipe. It stores the RPM before entering the merge queue.
-The test deletes the original cache and restores from two local Miniflare
-R2 buckets into an empty directory. A fresh rebuild must match the signed
-RPM before the coordinator signs the attempt with two temporary keys. The validator, writer and Git Worker run in workerd. The test simulates
-GitHub token issuance and approvals. A conditional Git ref update moves only
-the temporary branch. The test compares the two local R2 landing records,
-rejects a mismatched RPM digest and creates a local RPM repository from the
-confirmed artifact. A withdrawal during upload blocks the channel switch.
-The test restores approval and explicitly resumes the same operation.
-It prints the landed commit and RPM digest, then removes
-the temporary files. A second run withdraws approval just after the ref
-update. The test verifies that the queue freezes at the previous base, both
-R2 copies of the signed evidence remain and no RPM repository is created.
+candidate recipe. It deletes the original cache and restores the signed RPM
+from two local Miniflare R2 buckets. A fresh rebuild must match. The native
+indexer then prepares the repository, stages its files privately with the
+publisher and deletes its local output. The coordinator signs the attempt
+with two temporary keys. The validator, writer, Git Worker and publisher
+run in workerd. GitHub token issuance and reviews are simulated. The only
+Git update is to the temporary branch.
+
+Three runs check immediate publication, a missed notification and a late
+withdrawal. The missed-notification run withholds approval at the first
+publication check, then restores it and invokes the scheduled event.
+The release must appear exactly once. The late-withdrawal run freezes the
+queue during push confirmation. Both signed landing records remain in R2
+and the scheduled event leaves the channel unchanged.
 
 The two build-only tests exercise automatic dispatch and the release
 runner separately. The latter fetches a disposable PR ref and checks
@@ -314,7 +315,7 @@ with the build callback disabled. It must return the same digest. The
 test also checks that corrupted RPMs and stale PRs cannot be reused.
 Neither test needs a live queue.
 
-A fifth test presents an untrusted signature, then a valid builder signature
+The final test presents an untrusted signature, then a valid builder signature
 over the previous release. Both attempts must stop before admission signing
 and leave the test branch unchanged.
 
@@ -340,27 +341,41 @@ can publish, cancel and roll back. The publisher binds the writer's
 read-only `ReleaseGate` entrypoint. It has no Git write or admission RPC.
 The checked-in configuration has no public endpoint.
 
-1. Read `status()`. A new channel has generation 0 and no current pointer.
-   Call `begin(expectedGeneration, attempt, files)` with the generation
-   observed by the controller. Each file has a relative `path` and a base64
-   `body`. The writer checks the latest confirmed attempt, installed policy,
-   approvals, required checks and exact Git tip. Pending or frozen pushes
-   block publication. The channel saves the selected release, operation ID
-   and bytes before any upload.
-2. Call `resume(operation)`. The publisher writes each file under
-   `releases/sha256/<digest>` with a create-only condition and reads both
-   copies back. It signs and verifies a channel pointer and checks landing
-   eligibility again. One transaction checks the operation and generation,
-   advances the pointer, records history and clears the pending operation.
-   Git and the channel use separate transactions. The branch or reviews
-   can still change after the last check.
-3. After interruption, read `status()` and resume `pending.operation`.
-   The old pointer stays visible until commit. Retrying the latest completed
-   operation returns its original signed pointer. If a newer generation
-   already won, inspect its pointer before deciding what to do. If checks
-   fail, investigate before resuming. Use `cancel(operation)` to discard a
-   superseded pending release. Cancellation leaves uploaded objects intact.
-   A controller must retry explicitly. No timer discovers missed landings.
+### Automatic publication
+
+1. Before signing or sending Git, the coordinator calls
+   `stage(attempt, snapshot, files)`. Each file has a relative `path` and
+   base64 `body`. The publisher checks the RPM digest and saves the files
+   privately in SQLite. It accepts identical retries and rejects conflicts.
+   A failed handoff stops admission. Staging grants no authority to publish.
+2. On confirmation the coordinator calls `reconcile()`. The publisher's
+   one-minute cron runs the same check after missed notifications or
+   interruptions. It skips idle channels and pending rollbacks. It asks the
+   writer which attempt is confirmed and removes obsolete staged rows.
+   Frozen or pending pushes block automatic selection. The latest confirmed
+   attempt with matching files can supersede an older unfinished upload.
+3. The writer checks the policy, approvals, required checks and exact Git
+   tip. The publisher records the operation and expected generation, then
+   writes each file under `releases/sha256/<digest>` with a create-only
+   condition and reads both copies back. It signs and verifies the pointer
+   and checks landing eligibility again. One transaction checks the
+   operation and generation, advances the pointer, records history and
+   clears the pending operation. The branch or reviews can still change
+   between the final check and this separate transaction.
+
+A new channel starts at generation 0. Read `status()` after an interrupted
+call. The previous pointer remains visible until commit. If a check or
+upload fails, the next scheduled event retries while the attempt remains
+current. Monitor scheduled invocation failures. A persistent conflict or
+denied review can keep the channel behind indefinitely. The scheduler
+never rebuilds missing files, sends Git or recovers a frozen branch.
+
+For manual intervention, `begin(expectedGeneration, attempt, files)` can
+select a confirmed release with supplied files. `resume(operation)` retries
+a pending switch or returns the latest completed operation's original
+pointer. `cancel(operation)` discards that pending operation. Cancelling a
+normal publication retires that attempt and older ones so cron cannot
+recreate them. Uploaded objects remain intact.
 
 Give consumers only the `ReleaseReader` binding and read access to the
 release objects. Pass `current()` to `pinRelease` with the pinned public
@@ -378,6 +393,9 @@ The publisher checks the historical signature and reads every retained
 object from both buckets. Missing or corrupt copies block the switch.
 Rolling back generation 2 to generation 1 creates generation 3 with the
 files from generation 1. It leaves Git and installed systems unchanged.
+Only an explicit resume can complete a rollback. Pause admission before
+rollback. Pending rollback blocks new staging, and completion retires all
+already staged attempts so a scheduled tick cannot undo the rollback.
 This explicit recovery path uses signed history and bypasses the current
 landing check. Operators must check for revocations before selecting the
 target and plan a forward repair for upgraded clients.

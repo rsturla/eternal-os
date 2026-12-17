@@ -368,6 +368,18 @@ export class MergeQueue extends DurableObject<Env> {
     kv.delete("authorized");
   }
 
+  // Discovery never authorizes a switch. The publisher must still call eligible.
+  releaseState() {
+    const state = this.#state();
+    const data = this.ctx.storage.kv.get<Admission>("landed");
+    return {
+      // Older IDs other than the confirmed attempt can never become current.
+      firstOpen: this.#head()?.id ?? state.last + 1,
+      confirmed: data && tip(data) === state.base ? data.attempt : null,
+      blocked: !!(state.frozen || state.intent),
+    };
+  }
+
   async eligible(attempt: number) {
     const data = this.ctx.storage.kv.get<Admission>("landed");
     requireState(
@@ -582,6 +594,9 @@ export class ReleaseGate extends WorkerEntrypoint<{
   QUEUE: DurableObjectNamespace<MergeQueue>;
   SCOPE: string;
 }> {
+  async releaseState(): Promise<ReturnType<MergeQueue["releaseState"]>> {
+    return this.env.QUEUE.getByName(this.env.SCOPE).releaseState();
+  }
   async eligible(attempt: number): Promise<Admission> {
     return this.env.QUEUE.getByName(this.env.SCOPE).eligible(attempt);
   }
