@@ -18,6 +18,28 @@ The tests run the Workers in workerd with local SQLite and R2. They generate
 temporary key pairs. Git transport tests use disposable local repositories.
 Only the test bundle exposes internal methods over HTTP. The bundle command does a dry run.
 
+## Rehearse one RPM change
+
+Run `npm run rehearse` from this directory with Git, rpm, rpm2cpio, cpio
+and the [pinned rpmx revision](../../.rpmx-revision). Set `RPMX` to the
+absolute path of that binary if it is outside PATH. This test uses the checkout's
+`basesystem` recipe and needs no network access or credentials.
+
+The rehearsal bumps the release in a temporary Git repository, packages
+the license from the candidate commit and signs the result with two temporary
+keys. The validator, writer and Git Worker run in workerd. The test simulates
+GitHub token issuance and approvals. A conditional Git ref update moves only
+the temporary branch. The test compares the two local R2 landing records,
+rejects a mismatched RPM digest and creates a local RPM repository from the
+confirmed artifact. It prints the landed commit and RPM digest, then removes
+the temporary files. A second run withdraws approval just after the ref
+update and verifies the queue freezes without staging the RPM.
+
+This exercises one prepared, single-commit change. The staged build skips
+build-root provisioning and installed-system tests. The local signers share a
+test process. Production still needs independent signers, PR intake, native
+build scheduling and a publisher that can resume after a crash.
+
 ## Follow one attempt
 
 1. The writer initializes the branch from a trusted tip. The coordinator

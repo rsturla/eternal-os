@@ -1,0 +1,85 @@
+import type { Admission, Candidate, Proof } from "./evidence.ts";
+import type { Outcome } from "./writer.ts";
+
+export interface Change {
+  pr: number;
+  head: string;
+  parent: string;
+  policy: string;
+}
+
+export interface QueueStatus {
+  version: number;
+  base: string;
+  parent: string;
+  head: { id: number; tip: string } | undefined;
+  intent?: number | undefined;
+  frozen?: unknown;
+}
+
+export interface WriterService {
+  status(): Promise<QueueStatus>;
+  propose(version: number, input: unknown): Promise<Candidate>;
+  invalidate(attempt: number): Promise<number>;
+  admit(attempt: number): Promise<Outcome>;
+}
+
+export interface BuildResult {
+  root: string;
+  snapshot: string;
+  rpm: string;
+}
+
+export interface ValidatorService {
+  stage(attempt: number, proof: Proof): Promise<void>;
+}
+
+export interface ChangeServices {
+  writer: WriterService;
+  validator: ValidatorService;
+  sign: (admission: Admission) => Promise<Proof>;
+  build: (candidate: Candidate) => Promise<BuildResult>;
+  publish: (admission: Admission, rpm: string) => Promise<void>;
+}
+
+export async function runChange(
+  change: Change,
+  services: ChangeServices,
+): Promise<Outcome> {
+  const initial = await services.writer.status();
+  if (initial.head || initial.intent !== undefined || initial.frozen) {
+    throw new Error("one-change coordinator requires an idle queue");
+  }
+  if (change.parent !== initial.base) throw new Error("stale parent");
+
+  const proposal = {
+    parent: change.parent,
+    commits: [change.head],
+    heads: [{ pr: change.pr, head: change.head }],
+    policy: change.policy,
+  };
+  const candidate = await services.writer.propose(initial.version, proposal);
+
+  let admission: Admission;
+  let result: BuildResult;
+  try {
+    result = await services.build(candidate);
+    admission = { ...candidate, root: result.root, snapshot: result.snapshot };
+    const proof = await services.sign(admission);
+    await services.validator.stage(candidate.attempt, proof);
+  } catch (error) {
+    // The writer atomically refuses to invalidate a pending or frozen push.
+    await services.writer.invalidate(candidate.attempt);
+    throw error;
+  }
+
+  // From here on, a lost response may hide a successful push.
+  const outcome = await services.writer.admit(candidate.attempt);
+  if (outcome !== "landed") return outcome;
+
+  const final = await services.writer.status();
+  if (final.base !== change.head || final.frozen || final.intent !== undefined)
+    throw new Error("landing no longer current");
+  await services.publish(admission, result.rpm);
+  return outcome;
+}

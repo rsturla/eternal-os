@@ -16,7 +16,7 @@ import { verifyRecovery, type Recovery } from "./recovery.ts";
 
 // A timed-out push response leaves the intent locked for reconciliation.
 const replyTimeoutMs = 15_000;
-export const admissionMs = 2000;
+const admissionMs = 2000;
 // The post-push approval check. It runs after the trusted read shows the
 // exact tip, before the base advances.
 const approval = z.enum(["approved", "rejected", "unavailable", "expired"]);
@@ -475,6 +475,9 @@ export default class Writer extends WorkerEntrypoint<
   }
   propose(version: number, input: unknown) {
     return this.#queue.propose(version, input);
+  }
+  invalidate(attempt: number) {
+    return this.#queue.invalidate(attempt);
   }
   // A non-OK or invalid reply can hide a sent push. Throw, and let the
   // stored intent keep the branch locked.

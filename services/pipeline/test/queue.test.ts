@@ -121,7 +121,7 @@ const bundle = await build({
  try {
  let target = env.QUEUE.getByName(env.SCOPE)
  if (method === "stage") target = env.VALIDATOR
- if (["initialize", "admit", "reconcile", "recover", "recoveryRecord"].includes(method)) target = new Writer(ctx, env)
+ if (["initialize", "invalidate", "admit", "reconcile", "recover", "recoveryRecord"].includes(method)) target = new Writer(ctx, env)
  if (method === "git") {
    const name = args.shift()
    const reply = await env.GIT.fetch("http://git.internal/" + name, {
