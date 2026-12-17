@@ -2,12 +2,21 @@ import { requireState, type Candidate } from "./evidence.ts";
 
 const ENDPOINT = "https://api.github.com/graphql";
 
+export type Phase = "admission" | "confirmation";
 export type Approvals = "approved" | "rejected" | "unavailable" | "expired";
+
+// A required GitHub check. An appId binds a check run to the GitHub App
+// that must own it. A null appId means a classic status context, where the
+// context name alone is trusted.
+export type RequiredCheck = { name: string; appId: number | null };
 
 export interface RepositoryConfig {
   repository: string;
   branch: string;
   token: string;
+  // The installed policy. The list is explicit. An empty list means that no
+  // checks are required. There is no fallback for a missing list.
+  requiredChecks: readonly RequiredCheck[];
 }
 
 const deadlineHit = Symbol("deadline");
@@ -42,6 +51,31 @@ interface PullRequest {
     pageInfo?: { hasNextPage?: boolean };
     nodes?: Review[];
   };
+  commits?: {
+    nodes?: ({ commit?: CommitEvidence } | null)[];
+  };
+}
+
+interface CommitEvidence {
+  oid?: string;
+  statusCheckRollup?: {
+    contexts?: {
+      pageInfo?: { hasNextPage?: boolean };
+      nodes?: ContextNode[];
+    } | null;
+  } | null;
+}
+
+interface ContextNode {
+  __typename?: string;
+  // CheckRun fields.
+  name?: string;
+  status?: string;
+  conclusion?: string | null;
+  checkSuite?: { app?: { databaseId?: number } | null } | null;
+  // StatusContext fields.
+  context?: string;
+  state?: string;
 }
 
 // Safe aliases: each alias is index-generated, so input cannot inject.
@@ -51,7 +85,13 @@ function buildQuery(count: number) {
     "author { login } " +
     "latestOpinionatedReviews(first: 100) { " +
     "pageInfo { hasNextPage } " +
-    "nodes { state commit { oid } author { __typename login } } }";
+    "nodes { state commit { oid } author { __typename login } } } " +
+    "commits(last: 1) { nodes { commit { oid " +
+    "statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } " +
+    "nodes { __typename " +
+    "... on CheckRun { name status conclusion " +
+    "checkSuite { app { databaseId } } } " +
+    "... on StatusContext { context state } } } } } } }";
   const names = Array.from({ length: count }, (_, i) => `p${i}`);
   const params = names.map((name) => `$${name}: Int!`).join(", ");
   const aliases = names
@@ -63,13 +103,77 @@ function buildQuery(count: number) {
   );
 }
 
+// A context matches a required check only when the name and the owning app
+// both agree. A same-name context from any other source is a spoof attempt
+// and never satisfies the requirement.
+function matches(need: RequiredCheck, node: ContextNode): boolean {
+  if (need.appId === null) {
+    return node.__typename === "StatusContext" && node.context === need.name;
+  }
+  return (
+    node.__typename === "CheckRun" &&
+    node.name === need.name &&
+    node.checkSuite?.app?.databaseId === need.appId
+  );
+}
+
+// "success" is a completed CheckRun with conclusion SUCCESS, or a
+// StatusContext with state SUCCESS. "pending" is a check that has not
+// completed. Malformed evidence is treated like pending: never definitive.
+function outcomeOf(node: ContextNode): "success" | "failure" | "pending" {
+  if (node.__typename === "CheckRun") {
+    if (node.status !== "COMPLETED") return "pending";
+    if (node.conclusion === "SUCCESS") return "success";
+    if (typeof node.conclusion === "string") return "failure";
+    return "pending";
+  }
+  if (node.state === "SUCCESS") return "success";
+  if (node.state === "FAILURE" || node.state === "ERROR") return "failure";
+  return "pending";
+}
+
+// Required checks are verified against the exact frozen head commit only.
+// The evidence must be complete, unambiguous and not truncated. The
+// aggregate rollup state is never trusted.
+function checkVerdict(
+  required: readonly RequiredCheck[],
+  head: string,
+  pr: PullRequest | null | undefined,
+): Exclude<Approvals, "expired"> {
+  if (required.length === 0) return "approved";
+  if (!pr) return "unavailable";
+  const nodes = pr.commits?.nodes;
+  if (!Array.isArray(nodes) || nodes.length !== 1) return "unavailable";
+  const commit = nodes[0]?.commit;
+  if (!commit || commit.oid !== head) return "unavailable";
+  const contexts = commit.statusCheckRollup?.contexts;
+  if (!contexts?.pageInfo || !Array.isArray(contexts.nodes))
+    return "unavailable";
+  // A truncated context page can hide evidence. Anything but an explicit
+  // false is incomplete.
+  if (contexts.pageInfo.hasNextPage !== false) return "unavailable";
+  let incomplete = false;
+  for (const need of required) {
+    const outcomes = new Set(
+      contexts.nodes.filter((node) => matches(need, node)).map(outcomeOf),
+    );
+    if (outcomes.size !== 1 || outcomes.has("pending")) incomplete = true;
+    else if (outcomes.has("failure")) return "rejected";
+  }
+  return incomplete ? "unavailable" : "approved";
+}
+
 function verdict(
+  phase: Phase,
   branch: string,
   head: string,
   pr: PullRequest | null | undefined,
 ): Exclude<Approvals, "expired"> {
   if (!pr) return "unavailable";
-  if (pr.state !== "OPEN" || pr.isDraft !== false) return "rejected";
+  // GitHub can mark a PR merged as soon as its head reaches the branch.
+  const landed = phase === "confirmation" && pr.state === "MERGED";
+  if ((!landed && pr.state !== "OPEN") || pr.isDraft !== false)
+    return "rejected";
   if (pr.baseRefName !== branch || pr.headRefOid !== head) return "rejected";
   if (pr.reviewDecision !== "APPROVED") return "rejected";
   const author = pr.author?.login;
@@ -99,8 +203,23 @@ export async function checkApprovals(
   heads: Candidate["heads"],
   sendBefore: number,
   request: typeof fetch = fetch,
+  phase: Phase = "admission",
 ): Promise<Approvals> {
   requireState(heads.length >= 1 && heads.length <= 64, "invalid heads");
+  requireState(Array.isArray(config.requiredChecks), "invalid requiredChecks");
+  for (const need of config.requiredChecks) {
+    requireState(
+      !!need &&
+        typeof need === "object" &&
+        typeof need.name === "string" &&
+        need.name.trim() !== "" &&
+        (need.appId === null ||
+          (typeof need.appId === "number" &&
+            Number.isSafeInteger(need.appId) &&
+            need.appId > 0)),
+      "invalid requiredChecks",
+    );
+  }
   const [owner, name, extra] = config.repository.split("/");
   requireState(
     extra === undefined &&
@@ -139,11 +258,17 @@ export async function checkApprovals(
     if (payload.errors?.length) return "unavailable";
     const repository = payload.data?.repository;
     if (!repository) return "unavailable";
+    // A definitive rejection anywhere in the batch must survive a
+    // simultaneous outage or pending check on a different PR.
+    let incomplete = false;
     for (const [i, h] of heads.entries()) {
-      const result = verdict(config.branch, h.head, repository[`p${i}`]);
-      if (result !== "approved") return result;
+      const pr = repository[`p${i}`];
+      const approval = verdict(phase, config.branch, h.head, pr);
+      const checks = checkVerdict(config.requiredChecks, h.head, pr);
+      if (approval === "rejected" || checks === "rejected") return "rejected";
+      if (approval !== "approved" || checks !== "approved") incomplete = true;
     }
-    return "approved";
+    return incomplete ? "unavailable" : "approved";
   }
 
   const answer = await withinDeadline(sendBefore, probe()).catch(

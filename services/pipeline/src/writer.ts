@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
   proposal,
@@ -15,14 +16,21 @@ import { gitOrigin, result, type Send } from "./git-contract.ts";
 // A timed-out push response leaves the intent locked for reconciliation.
 const replyTimeoutMs = 15_000;
 export const admissionMs = 2000;
+// The post-push approval check. It runs after the trusted read shows the
+// exact tip, before the base advances.
+const approval = z.enum(["approved", "rejected", "unavailable", "expired"]);
 type State = {
   version: number;
   last: number;
   base: string;
   intent?: number;
+  frozen?: { id: number; tip: string };
 };
 type Entry = { id: number; tip: string };
-type Env = Trust & { VALIDATOR: Service<Validator> };
+type Env = Trust & {
+  VALIDATOR: Service<Validator>;
+  GIT: Pick<Fetcher, "fetch">;
+};
 
 // A timed-out read can still finish. Only race read-only operations.
 async function before<T>(deadline: number, read: Promise<T>) {
@@ -84,6 +92,7 @@ export class MergeQueue extends DurableObject<Env> {
   propose(version: number, input: unknown) {
     const c = proposal.parse(input);
     const state = this.#state();
+    requireState(!state.frozen, "branch frozen");
     requireState(version === state.version, "queue changed");
     requireState(
       c.parent === this.status().parent && c.policy === this.env.POLICY,
@@ -113,6 +122,7 @@ export class MergeQueue extends DurableObject<Env> {
   }
   invalidate(id: number) {
     const state = this.#state();
+    requireState(!state.frozen, "branch frozen");
     requireState(id !== state.intent, "resolve push first");
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
@@ -149,14 +159,17 @@ export class MergeQueue extends DurableObject<Env> {
       throw error;
     }
   }
+  #proposal(id: number): Candidate {
+    const row = this.ctx.storage.sql
+      .exec<{ proposal: string }>("SELECT proposal FROM chain WHERE id=?", id)
+      .one();
+    return JSON.parse(row.proposal);
+  }
   #authorize(id: number, data: Admission, sendBefore: number) {
     // Re-read after RPC and crypto. No await between the final guard and the intent.
     const state = this.#state();
     requireState(!state.intent && this.#head()?.id === id, "stale or pending");
-    const row = this.ctx.storage.sql
-      .exec<{ proposal: string }>("SELECT proposal FROM chain WHERE id=?", id)
-      .one();
-    const frozen: Candidate = JSON.parse(row.proposal);
+    const frozen = this.#proposal(id);
     requireState(
       data.parent === state.base &&
         JSON.stringify({
@@ -181,6 +194,7 @@ export class MergeQueue extends DurableObject<Env> {
   // Only a definite non-write can release the intent without observing Git.
   unsent(id: number, reason: "unavailable" | "expired" | "rejected") {
     const state = this.#state();
+    requireState(!state.frozen, "branch frozen");
     requireState(state.intent === id, "no pending push");
     return this.ctx.storage.transactionSync(() => {
       delete state.intent;
@@ -190,28 +204,63 @@ export class MergeQueue extends DurableObject<Env> {
       this.#save(state);
     });
   }
-  confirm(id: number, observed: string) {
+  // One object owns the decision. Concurrent calls share the read, and
+  // after an eviction the durable intent forces a fresh verification.
+  #checking: Promise<Outcome> | undefined;
+  async confirm(id: number, observed: string): Promise<Outcome> {
     const state = this.#state();
+    if (state.frozen) return "frozen";
+    if (!state.intent && state.base === observed) return "landed";
     requireState(
       state.intent === id && this.#head()?.tip === observed,
       "unconfirmed push",
     );
+    this.#checking ??= this.#settle(id, observed).finally(() => {
+      this.#checking = undefined;
+    });
+    return this.#checking;
+  }
+  async #verify(heads: Candidate["heads"]) {
+    const reply = await this.env.GIT.fetch(gitOrigin + "/verify", {
+      method: "POST",
+      signal: AbortSignal.timeout(replyTimeoutMs),
+      body: JSON.stringify({ heads }),
+    });
+    requireState(reply.ok, "verify unavailable");
+    const parsed = approval.safeParse(await reply.json());
+    requireState(parsed.success, "invalid verify reply");
+    return parsed.data;
+  }
+  async #settle(id: number, observed: string): Promise<Outcome> {
+    const candidate = this.#proposal(id);
+    const check = await this.#verify(candidate.heads).catch(
+      () => "unavailable",
+    );
+    // Re-read after I/O so a concurrent proposal cannot lose its version.
+    const state = this.#state();
+    requireState(state.intent === id, "no pending push");
+    if (check === "rejected") {
+      state.frozen = { id, tip: observed };
+      this.#save(state);
+      return "frozen";
+    }
+    if (check !== "approved") return "locked";
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec("DELETE FROM chain WHERE id=?", id);
       state.base = observed;
       delete state.intent;
       this.#save(state);
     });
+    return "landed";
   }
 }
 
 export type Outcome =
-  "landed" | "rejected" | "expired" | "locked" | "unavailable";
+  "landed" | "rejected" | "expired" | "locked" | "unavailable" | "frozen";
 
 export default class Writer extends WorkerEntrypoint<
   Env & {
     QUEUE: DurableObjectNamespace<MergeQueue>;
-    GIT: Pick<Fetcher, "fetch">;
   }
 > {
   get #queue() {
@@ -250,9 +299,11 @@ export default class Writer extends WorkerEntrypoint<
   async initialize() {
     return this.#queue.initialize(await this.#read());
   }
-  // Resolve a pending push by trusted read only. Never sends again.
+  // Resolve a pending push by trusted read only. Never sends again. A frozen
+  // branch never reconciles, even when approval comes back.
   async reconcile() {
-    const { intent, head } = await this.#queue.status();
+    const { intent, head, frozen } = await this.#queue.status();
+    if (frozen) return "frozen";
     if (!intent) return "idle";
     requireState(head?.id === intent, "missing pending attempt");
     return this.#observe(intent, head.tip);
@@ -273,11 +324,9 @@ export default class Writer extends WorkerEntrypoint<
     // "accepted" and "unknown" both need the exact tip from a trusted read.
     return this.#observe(intent.attempt, intent.tip);
   }
-  // Confirm only when the trusted read shows the exact tip.
-  async #observe(id: number, tip: string): Promise<"locked" | "landed"> {
+  async #observe(id: number, tip: string): Promise<Outcome> {
     const observed = await this.#read();
     if (observed !== tip) return "locked";
-    await this.#queue.confirm(id, observed);
-    return "landed";
+    return this.#queue.confirm(id, observed);
   }
 }

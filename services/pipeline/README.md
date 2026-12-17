@@ -36,10 +36,13 @@ Only the test bundle exposes internal methods over HTTP. The bundle command does
 4. The writer saves a pending push and sends the signed PR numbers and
    head SHAs with the intent to the private Git service. The service checks
    all PRs in one GitHub GraphQL request. A closed PR, draft, changed head,
-   different base branch or missing approval blocks the batch.
-5. The Git adapter
-   checks ancestry and requires the branch to match the expected parent.
-   Only a read of the tested tip confirms the landing.
+   different base branch, missing approval or unmet check blocks the batch.
+5. Git checks ancestry and requires the branch to match the expected parent.
+   After reading the tested tip from Git, the writer rechecks approvals and
+   checks on the same frozen PR heads before confirming the landing. This
+   second request is outside the dispatch deadline and delays the next push.
+   Only this recheck accepts a PR GitHub has marked merged. Its head,
+   approvals and checks must still match. A closed, unmerged PR fails.
 
 ## If a push fails
 
@@ -49,10 +52,13 @@ Only the test bundle exposes internal methods over HTTP. The bundle command does
 | GitHub revoked an approval or the PR changed | Reject the batch and replan its successors. |
 | Approval or Git preparation timed out, Git could not check ancestry, or credentials were unavailable (`unavailable`) | Clear only the intent. Restore Git access and retry admission with fresh checks. |
 | Lost reply, interrupted writer or failed read | Keep the intent. Read the branch again without sending another push. |
-| Branch points to the tested tip | Confirm the landing and let the next attempt proceed. |
+| Tested tip observed and recheck passed | Confirm the landing and let the next attempt proceed. |
+| Recheck unavailable | Keep the intent locked. Retry verification through `reconcile()`. |
+| Recheck rejected | Freeze the branch. Preserve the attempt and observed tip for investigation. |
 | Outcome uncertain and branch still points to the parent or another commit | Keep the branch locked for investigation. A delayed push could still arrive. |
 
-The check reads the latest approval or change request from up to 100 reviewers per PR. If more exist, the writer
+A definite rejection takes precedence over a pending check elsewhere in
+the batch, regardless of PR order. The check reads the latest approval or change request from up to 100 reviewers per PR. If more exist, the writer
 rejects the batch for manual investigation. It never approves a partial list.
 
 If a send throws or returns `locked`, call `reconcile()`. It reads Git and
@@ -82,10 +88,21 @@ const credential = await installationToken({
   clientId, installationId, repositoryId, privateKey,
 });
 const handler = githubService(
-  { gitDir, branch: "main", repository: "owner/repo" },
+  {
+    gitDir, branch: "main", repository: "owner/repo",
+    requiredChecks: [{ name: "build", appId: 12345 }],
+  },
   credential,
 );
 ```
+
+Load `requiredChecks` from the installed policy for this branch. Match
+each check run by name and numeric GitHub App ID. Use `appId: null` only
+for a classic status context where trusting the name alone is acceptable.
+An explicit empty list disables check requirements. The handler does not
+discover branch rules automatically. Every configured check must succeed
+on every PR head. Missing, ambiguous or incomplete results block dispatch.
+The query reads up to 100 check contexts per PR.
 
 Bind the handler to the writer alone as `GIT`. In Miniflare, pass
 `serviceBindings: { VALIDATOR: "validator", GIT: handler }`. The binding
@@ -96,7 +113,8 @@ tested tip to those PRs. An arbitrary caller could supply unrelated heads.
 Create a new adapter with a fresh credential before `expiresAt` falls
 within the Git command timeout. If renewal fails, pause dispatch. Use the
 renewed adapter to reconcile pending writes before sending new ones.
-The App requests contents write and pull request read access for one repository. Exclude
+The App requests contents write access and read access to pull requests,
+checks and commit statuses for one repository. Exclude
 workflow changes from admission until a separate policy covers them.
 
 The adapter checks ancestry locally. GitHub must still match the exact
@@ -118,10 +136,14 @@ Before enabling a deployment, verify all of the following.
 - Branch rules require approvals, dismiss stale reviews and enforce owner
   requirements. Only the writer can advance the branch. Test that even
   the writer cannot delete the branch or force a divergent update.
-- The writer verifies required checks and a monitor detects late revocations.
-  Both features are still pending.
+- The installed check list matches branch policy. Test a late withdrawal
+  and verify the publisher refuses an unconfirmed tip. Before publishing,
+  recheck approvals and required checks against the recorded PR heads.
 
-Reviews can change between the live read and GitHub accepting the update. A late withdrawal
-requires a freeze and investigation. The local tests
-do not measure GitHub latency. Planning, native builds, dispatch backpressure
-and publication are outside this slice.
+The recheck can detect a withdrawal during the push. It cannot undo a
+Git update or detect a change after the recheck. On `frozen`, halt writes
+and publication, preserve the evidence and investigate the observed tip.
+The frozen queue rejects proposals and cancellations. Restoring the
+approval alone must not resume writes. Operator recovery,
+continuous monitoring, planning, native builds and publication remain
+outside this slice.

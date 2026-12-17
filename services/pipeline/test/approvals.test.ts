@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkApprovals, type RepositoryConfig } from "../src/approvals.ts";
+import {
+  checkApprovals,
+  type RepositoryConfig,
+  type RequiredCheck,
+} from "../src/approvals.ts";
 import type { Candidate } from "../src/evidence.ts";
 
 type Fetch = typeof fetch;
@@ -8,8 +12,14 @@ type Fetch = typeof fetch;
 const HEAD = "1a2b3c4d5e6f7890a1b2c3d4e5f67890a1b2c3d4";
 const OLD = "0123456789abcdef0123456789abcdef01234567";
 
-function config(): RepositoryConfig {
-  return { repository: "owner/repo", branch: "main", token: "test-token" };
+// No required checks. Approval logic is tested in isolation with this.
+function config(checks: readonly RequiredCheck[] = []): RepositoryConfig {
+  return {
+    repository: "owner/repo",
+    branch: "main",
+    token: "test-token",
+    requiredChecks: checks,
+  };
 }
 
 function heads(): Candidate["heads"] {
@@ -35,26 +45,81 @@ function capture(over: Record<string, unknown> = {}) {
   return { calls, request };
 }
 
-function prNode(over: Record<string, unknown> = {}) {
+// Serve one PR node, optionally merged with overrides.
+function serve(...over: Record<string, unknown>[]) {
+  const request: Fetch = async () =>
+    json({ data: { repository: { p0: prNode(...over) } } });
+  return request;
+}
+
+function prNode(...over: Record<string, unknown>[]) {
+  return Object.assign(
+    {
+      state: "OPEN",
+      isDraft: false,
+      baseRefName: "main",
+      headRefOid: HEAD,
+      reviewDecision: "APPROVED",
+      author: { login: "author" },
+      latestOpinionatedReviews: {
+        pageInfo: { hasNextPage: false },
+        nodes: [
+          {
+            state: "APPROVED",
+            commit: { oid: HEAD },
+            author: { __typename: "User", login: "reviewer" },
+          },
+        ],
+      },
+    },
+    ...over,
+  );
+}
+
+// Check evidence for the frozen head commit.
+function commitEvidence(
+  contexts: unknown[],
+  commitOver: Record<string, unknown> = {},
+  pageOver: Record<string, unknown> = {},
+) {
   return {
-    state: "OPEN",
-    isDraft: false,
-    baseRefName: "main",
-    headRefOid: HEAD,
-    reviewDecision: "APPROVED",
-    author: { login: "author" },
-    latestOpinionatedReviews: {
-      pageInfo: { hasNextPage: false },
+    commits: {
       nodes: [
         {
-          state: "APPROVED",
-          commit: { oid: HEAD },
-          author: { __typename: "User", login: "reviewer" },
+          commit: {
+            oid: HEAD,
+            statusCheckRollup: {
+              contexts: {
+                pageInfo: { hasNextPage: false },
+                nodes: contexts,
+                ...pageOver,
+              },
+            },
+            ...commitOver,
+          },
         },
       ],
     },
+  };
+}
+
+function checkRun(
+  name: string,
+  appId: number,
+  over: Record<string, unknown> = {},
+) {
+  return {
+    __typename: "CheckRun",
+    name,
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+    checkSuite: { app: { databaseId: appId } },
     ...over,
   };
+}
+
+function statusContext(context: string, state = "SUCCESS") {
+  return { __typename: "StatusContext", context, state };
 }
 
 test("approves and sends one bounded read-only request", async () => {
@@ -77,6 +142,12 @@ test("approves and sends one bounded read-only request", async () => {
   assert.match(body.query, /\$p0: Int!/);
   assert.match(body.query, /p0: pullRequest\(number: \$p0\)/);
   assert.match(body.query, /latestOpinionatedReviews/);
+  assert.match(body.query, /commits\(last: 1\)/);
+  assert.match(body.query, /statusCheckRollup/);
+  assert.match(body.query, /contexts\(first: 100\)/);
+  assert.match(body.query, /on CheckRun \{ name status conclusion/);
+  assert.match(body.query, /checkSuite \{ app \{ databaseId \} \}/);
+  assert.match(body.query, /on StatusContext \{ context state \}/);
   assert.ok(!/mutation/i.test(body.query));
 });
 
@@ -118,6 +189,272 @@ test("queries each frozen PR with its own alias", async () => {
   assert.match(body.query, /\$p1: Int!/);
   assert.match(body.query, /p1: pullRequest\(number: \$p1\)/);
   assert.deepEqual(body.variables.p1, 202);
+});
+
+test("approves when every required check passes on the frozen head", async () => {
+  const checks: readonly RequiredCheck[] = [
+    { name: "build", appId: 12345 },
+    { name: "external-status", appId: null },
+  ];
+  const request = serve(
+    commitEvidence([
+      checkRun("build", 12345),
+      // Same name from another app must not matter, passing or failing.
+      checkRun("build", 999),
+      statusContext("external-status"),
+    ]),
+  );
+  const result = await checkApprovals(
+    config(checks),
+    heads(),
+    sendLater(),
+    request,
+  );
+  assert.equal(result, "approved");
+});
+
+test("an empty required list means no checks are required", async () => {
+  // No commits evidence in the response at all.
+  const request = serve();
+  const result = await checkApprovals(
+    config([]),
+    heads(),
+    sendLater(),
+    request,
+  );
+  assert.equal(result, "approved");
+});
+
+for (const [name, contexts, appId, expected] of [
+  [
+    "a same-name check run from another app",
+    [checkRun("build", 999)],
+    12345,
+    "unavailable",
+  ],
+  [
+    "a same-name check run without an app",
+    [checkRun("build", 12345, { checkSuite: null })],
+    12345,
+    "unavailable",
+  ],
+  [
+    "only a status context for an app-bound check",
+    [statusContext("build")],
+    12345,
+    "unavailable",
+  ],
+  [
+    "only a check run for a classic status check",
+    [checkRun("build", 12345)],
+    null,
+    "unavailable",
+  ],
+  [
+    "a pending check run",
+    [checkRun("build", 12345, { status: "IN_PROGRESS" })],
+    12345,
+    "unavailable",
+  ],
+  [
+    "a check run without a conclusion",
+    [checkRun("build", 12345, { conclusion: null })],
+    12345,
+    "unavailable",
+  ],
+  [
+    "a pending status context",
+    [statusContext("build", "PENDING")],
+    null,
+    "unavailable",
+  ],
+  ["a truncated context page", [], 12345, "unavailable"],
+  [
+    "conflicting contexts for one required check",
+    [
+      checkRun("build", 12345),
+      checkRun("build", 12345, { conclusion: "FAILURE" }),
+    ],
+    12345,
+    "unavailable",
+  ],
+  [
+    "a failed check run",
+    [checkRun("build", 12345, { conclusion: "FAILURE" })],
+    12345,
+    "rejected",
+  ],
+  [
+    "a cancelled check run",
+    [checkRun("build", 12345, { conclusion: "CANCELLED" })],
+    12345,
+    "rejected",
+  ],
+  [
+    "a failed status context",
+    [statusContext("build", "FAILURE")],
+    null,
+    "rejected",
+  ],
+  [
+    "an error status context",
+    [statusContext("build", "ERROR")],
+    null,
+    "rejected",
+  ],
+  [
+    "the owned failing check, not a passing same-name spoof",
+    [
+      checkRun("build", 12345, { conclusion: "FAILURE" }),
+      checkRun("build", 999),
+    ],
+    12345,
+    "rejected",
+  ],
+  [
+    "agreeing duplicate successes for one required check",
+    [checkRun("build", 12345), checkRun("build", 12345)],
+    12345,
+    "approved",
+  ],
+] as [string, unknown[], number | null, string][]) {
+  test(`required check evidence: ${name}`, async () => {
+    const evidence =
+      name === "a truncated context page"
+        ? commitEvidence(contexts, {}, { pageInfo: { hasNextPage: true } })
+        : commitEvidence(contexts);
+    const request = serve(evidence);
+    const result = await checkApprovals(
+      config([{ name: "build", appId }]),
+      heads(),
+      sendLater(),
+      request,
+    );
+    assert.equal(result, expected);
+  });
+}
+
+for (const [name, evidence] of [
+  ["a missing commits field", {}],
+  ["an empty commits page", { commits: { nodes: [] } }],
+  [
+    "a null status rollup",
+    commitEvidence([checkRun("build", 12345)], { statusCheckRollup: null }),
+  ],
+  [
+    "a missing context page info",
+    commitEvidence([checkRun("build", 12345)], {}, { pageInfo: {} }),
+  ],
+  [
+    "a rollup for another commit",
+    commitEvidence([checkRun("build", 12345)], { oid: OLD }),
+  ],
+] as [string, Record<string, unknown>][]) {
+  test(`unavailable with ${name}`, async () => {
+    const request = serve(evidence);
+    const result = await checkApprovals(
+      config([{ name: "build", appId: 12345 }]),
+      heads(),
+      sendLater(),
+      request,
+    );
+    assert.equal(result, "unavailable");
+  });
+}
+
+// Missing check evidence cannot mask an approval withdrawal.
+test("an unapproved PR with complete passing check evidence is rejected", async () => {
+  const request = serve(
+    { reviewDecision: "REVIEW_REQUIRED" },
+    commitEvidence([checkRun("build", 12345)]),
+  );
+  const result = await checkApprovals(
+    config([{ name: "build", appId: 12345 }]),
+    heads(),
+    sendLater(),
+    request,
+  );
+  assert.equal(result, "rejected");
+});
+
+test("an unapproved PR with truncated check evidence is rejected", async () => {
+  const request = serve(
+    { reviewDecision: "REVIEW_REQUIRED" },
+    commitEvidence([], {}, { pageInfo: { hasNextPage: true } }),
+  );
+  const result = await checkApprovals(
+    config([{ name: "build", appId: 12345 }]),
+    heads(),
+    sendLater(),
+    request,
+  );
+  assert.equal(result, "rejected");
+});
+
+test("an unapproved PR with a failed required check is rejected", async () => {
+  const request = serve(
+    { reviewDecision: "REVIEW_REQUIRED" },
+    commitEvidence([checkRun("build", 12345, { conclusion: "FAILURE" })]),
+  );
+  const result = await checkApprovals(
+    config([{ name: "build", appId: 12345 }]),
+    heads(),
+    sendLater(),
+    request,
+  );
+  assert.equal(result, "rejected");
+});
+
+test("one PR with incomplete check evidence makes the batch unavailable", async () => {
+  const request: Fetch = async () =>
+    json({
+      data: {
+        repository: {
+          p0: prNode(commitEvidence([checkRun("build", 12345)])),
+          p1: prNode(
+            commitEvidence([], {}, { pageInfo: { hasNextPage: true } }),
+          ),
+        },
+      },
+    });
+  const two: Candidate["heads"] = [
+    { pr: 101, head: HEAD },
+    { pr: 202, head: HEAD },
+  ];
+  const result = await checkApprovals(
+    config([{ name: "build", appId: 12345 }]),
+    two,
+    sendLater(),
+    request,
+  );
+  assert.equal(result, "unavailable");
+});
+
+test("one PR with a failed required check rejects the batch", async () => {
+  const request: Fetch = async () =>
+    json({
+      data: {
+        repository: {
+          p0: prNode(commitEvidence([checkRun("build", 12345)])),
+          p1: prNode(
+            commitEvidence([
+              checkRun("build", 12345, { conclusion: "FAILURE" }),
+            ]),
+          ),
+        },
+      },
+    });
+  const two: Candidate["heads"] = [
+    { pr: 101, head: HEAD },
+    { pr: 202, head: HEAD },
+  ];
+  const result = await checkApprovals(
+    config([{ name: "build", appId: 12345 }]),
+    two,
+    sendLater(),
+    request,
+  );
+  assert.equal(result, "rejected");
 });
 
 for (const [name, over] of [
@@ -305,7 +642,7 @@ test("one unapproved PR blocks the entire batch", async () => {
   );
 });
 
-test("invalid targets and batch sizes never reach GitHub", async () => {
+test("invalid targets, batch sizes and check lists never reach GitHub", async () => {
   const { calls, request } = capture();
   await assert.rejects(
     checkApprovals(
@@ -318,5 +655,85 @@ test("invalid targets and batch sizes never reach GitHub", async () => {
   for (const batch of [[], Array(65).fill(heads()[0])]) {
     await assert.rejects(checkApprovals(config(), batch, sendLater(), request));
   }
+  // No fallback for a missing, non-array or malformed required check list.
+  await assert.rejects(
+    checkApprovals(
+      {
+        repository: "owner/repo",
+        branch: "main",
+        token: "t",
+      } as unknown as RepositoryConfig,
+      heads(),
+      sendLater(),
+      request,
+    ),
+    /invalid requiredChecks/,
+  );
+  for (const requiredChecks of [
+    "build",
+    [{ name: "", appId: 12345 }],
+    [{ name: "build", appId: "12345" }],
+    [{ name: "build", appId: 1.5 }],
+    [{ name: "build", appId: 0 }],
+    [{ name: "build" }],
+  ]) {
+    await assert.rejects(
+      checkApprovals(
+        { ...config(), requiredChecks } as unknown as RepositoryConfig,
+        heads(),
+        sendLater(),
+        request,
+      ),
+      /invalid requiredChecks/,
+    );
+  }
   assert.equal(calls.length, 0);
+});
+
+test("pending checks cannot hide a different PR's withdrawn approval", async () => {
+  const pending = prNode();
+  const withdrawn = prNode({ reviewDecision: "CHANGES_REQUESTED" });
+  for (const [p0, p1] of [
+    [pending, withdrawn],
+    [withdrawn, pending],
+  ]) {
+    const { request } = capture({ data: { repository: { p0, p1 } } });
+    assert.equal(
+      await checkApprovals(
+        config([{ name: "build", appId: 12345 }]),
+        [...heads(), { pr: 202, head: HEAD }],
+        sendLater(),
+        request,
+      ),
+      "rejected",
+    );
+  }
+});
+
+test("only confirmation accepts an auto-merged PR with unchanged evidence", async () => {
+  const policy = config([{ name: "build", appId: 12345 }]);
+  const merged = {
+    state: "MERGED",
+    ...commitEvidence([checkRun("build", 12345)]),
+  };
+  assert.equal(
+    await checkApprovals(policy, heads(), sendLater(), serve(merged)),
+    "rejected",
+  );
+  const confirm = (override: Record<string, unknown>) =>
+    checkApprovals(
+      policy,
+      heads(),
+      sendLater(),
+      serve(merged, override),
+      "confirmation",
+    );
+  assert.equal(await confirm({}), "approved");
+  assert.equal(await confirm({ state: "CLOSED" }), "rejected");
+  assert.equal(await confirm({ headRefOid: OLD }), "rejected");
+  assert.equal(
+    await confirm({ reviewDecision: "CHANGES_REQUESTED" }),
+    "rejected",
+  );
+  assert.equal(await confirm(commitEvidence([])), "unavailable");
 });

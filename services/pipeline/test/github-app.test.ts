@@ -52,6 +52,8 @@ function capturedRequest(token: string, expiry = expires_at) {
     assert.deepEqual(body.permissions, {
       contents: "write",
       pull_requests: "read",
+      checks: "read",
+      statuses: "read",
     });
     return new Response(JSON.stringify({ token, expires_at: expiry }), {
       status: 201,
