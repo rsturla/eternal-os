@@ -8,6 +8,7 @@ import { sha, positiveInteger } from "../src/evidence.ts";
 import { readChange, validateTarget } from "../src/pull-request.ts";
 import { pullPreview } from "../src/pull-preview.ts";
 import { sandboxPreview } from "../src/sandbox-preview.ts";
+import { releaseStore } from "./release-store.ts";
 import { buildReleasePreview } from "./pr-rpm.ts";
 import { buildRpm } from "./local-rpm.ts";
 
@@ -39,35 +40,42 @@ const queue = {
   token: required("CLOUDFLARE_API_TOKEN"),
 };
 
-const run = sandboxPreview(
-  expected,
-  (pr) => readChange(github, pr),
-  async () => {
-    const work = await mkdtemp(join(tmpdir(), "sandbox-rpm-"));
-    try {
-      const repo = join(import.meta.dirname, "../../..");
-      if (mode === "release") {
-        return await buildReleasePreview(
-          work,
-          {
-            repository: github.GITHUB_REPOSITORY,
-            token: github.GITHUB_READ_TOKEN,
-          },
-          expected,
-          { repo, commit: fixture },
-        );
-      }
-      return await buildRpm(repo, fixture, work);
-    } finally {
-      await rm(work, { recursive: true, force: true });
-    }
-  },
-);
+const repo = join(import.meta.dirname, "../../..");
+const read = (pr: number) => readChange(github, pr);
+const releases =
+  mode === "release"
+    ? releaseStore(required("PREVIEW_STORE"), {
+        repositoryId: github.GITHUB_REPOSITORY_ID,
+        branch: github.GITHUB_BRANCH,
+        fixture,
+        change: expected,
+      })
+    : null;
+const fixtureRun = sandboxPreview(expected, read, async () => {
+  const work = await mkdtemp(join(tmpdir(), "sandbox-rpm-"));
+  try {
+    return await buildRpm(repo, fixture, work);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+});
 
 const deadline = Date.now() + 120000;
 while (true) {
   const consumed = await pullPreview(queue, async (message) => {
-    const { root, snapshot } = await run(message);
+    const receipt = releases
+      ? await releases.preview(message, read, (work) =>
+          buildReleasePreview(
+            work,
+            {
+              repository: github.GITHUB_REPOSITORY,
+              token: github.GITHUB_READ_TOKEN,
+            },
+            expected,
+            { repo, commit: fixture },
+          ),
+        )
+      : await fixtureRun(message);
     console.log(
       JSON.stringify({
         event: "sandbox-build",
@@ -75,8 +83,7 @@ while (true) {
         pr: expected.pr,
         head: expected.head,
         fixture,
-        root,
-        snapshot,
+        ...receipt,
       }),
     );
   });

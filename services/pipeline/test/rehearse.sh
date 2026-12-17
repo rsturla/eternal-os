@@ -12,6 +12,8 @@ if [[ "$root" != /* || ! -x "$RPMX" || ! -f "$root/binary.sha256" ]] ||
   echo "Missing or stale pinned rpmx in $root. See 'Rehearse one RPM change' in services/pipeline/README.md." >&2
   exit 1
 fi
+# The second line is the binary digest checked above.
+export RPMX_SHA256="$(awk 'NR==2 {print $1}' "$root/binary.sha256")"
 if [[ ${1:-} == sandbox ]]; then
   exec node test/sandbox.ts
 fi

@@ -101,6 +101,32 @@ function digest(bytes: Buffer) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+const args = [
+  "build",
+  recipePath,
+  "--profile",
+  profilePath,
+  "--stage",
+  "stage",
+  "--output",
+  "output",
+  "--no-tests",
+  "--no-index",
+];
+
+export function rpmRoot(commit: string, trustedCommit: string) {
+  return digest(
+    Buffer.from(
+      JSON.stringify({
+        commit,
+        trustedCommit,
+        inputs: [recipePath, profilePath, licensePath],
+        args,
+      }),
+    ),
+  );
+}
+
 export async function buildRpm(
   repo: string,
   commit: string,
@@ -145,18 +171,6 @@ export async function buildRpm(
   const release = recipe.match(/^  release: (\d+)$/m)?.[1];
   const version = recipe.match(/^  version: "([^"]+)"$/m)?.[1];
   assert.ok(release && version);
-  const args = [
-    "build",
-    recipePath,
-    "--profile",
-    profilePath,
-    "--stage",
-    "stage",
-    "--output",
-    "output",
-    "--no-tests",
-    "--no-index",
-  ];
   runIsolatedRpmx(scratch, await realpath(rpmx), args);
   const files = (
     await readdir(join(scratch, "output"), { recursive: true })
@@ -183,16 +197,7 @@ export async function buildRpm(
     ),
     license,
   );
-  const root = digest(
-    Buffer.from(
-      JSON.stringify({
-        commit,
-        trustedCommit,
-        inputs: [recipePath, profilePath, licensePath],
-        args,
-      }),
-    ),
-  );
+  const root = rpmRoot(commit, trustedCommit);
   return { root, snapshot: digest(await readFile(rpm)), rpm };
 }
 
