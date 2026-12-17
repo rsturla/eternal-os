@@ -27,8 +27,6 @@ export interface Trust {
   POLICY: string;
   REVIEW_KEY: string;
   VERIFIER_KEY: string;
-  PRIMARY: R2Bucket;
-  MIRROR: R2Bucket;
 }
 export const proof = z.strictObject({
   review: z.string().max(32768),

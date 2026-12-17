@@ -1,7 +1,7 @@
-# Pipeline queue
+# Pipeline validation and admission
 
-This is the first part of the [replacement pipeline](../../docs/pipeline/README.md).
-It runs locally. The production queue remains unchanged.
+This is a local implementation of the handoff in the
+[replacement pipeline](../../docs/pipeline/README.md). Production is unchanged.
 
 ## Try it
 
@@ -14,37 +14,40 @@ npm test
 npm run bundle
 ```
 
-The tests start workerd with local SQLite and R2 storage. They generate two
-temporary key pairs. The HTTP test adapter exists only in the test bundle.
-The bundle command does a dry run.
+The tests run both Workers in workerd with local SQLite and R2. They generate
+two temporary key pairs. Only the test bundle exposes internal methods over
+HTTP. The bundle command does a dry run.
 
-## State transitions
+## Follow one attempt
 
-One Durable Object stores the confirmed base, two ordered validation slots,
-a version and a pending push ID in one record. Each mutation reads and writes
-that record synchronously. After external work, read it again before saving.
-
-1. The writer initializes the branch from a trusted Git tip. The coordinator
-   reads the queue version and proposes a batch on the last proposed tip.
-   Only the writer allocates attempt IDs.
-2. Either slot can receive signed evidence first. Two distinct ES256 keys
-   must attest to the same proposal, attempt, policy and snapshot digests.
-   Set the audience to the environment, repository and branch scope.
-3. Only the first slot can prepare a push. Recheck evidence and save both
-   immutable copies before recording the pending push. A staged record alone
-   does not prove that Git accepted the commit.
-4. Confirm the exact observed tip before freeing the slot. On uncertainty,
-   stop. Invalidation removes a failed batch and all its successors together.
+1. The writer initializes the branch from a trusted tip. The coordinator
+   reads the branch version and proposes an exact commit sequence on the
+   predicted parent. The writer assigns a monotonic attempt ID. SQLite
+   indexes the order and rejects duplicate PRs and commits.
+2. Stage each attempt independently through the validator. It verifies two
+   ES256 signatures over the same proposal, policy and snapshot digests.
+   It writes both immutable landing records before exposing the evidence.
+   This step can finish out of order. The writer has no bucket bindings.
+3. When the first attempt is ready, call the writer's private admission
+   method. It starts a two-second budget at ingress. It reads the staged
+   proof, verifies the signatures again and checks the live branch state
+   after the asynchronous work. The returned send deadline also respects
+   evidence expiry. A timed-out read cannot create a late push intent.
+4. A failed admission removes the unsent attempt and its dependent suffix.
+   Replan outside admission with new IDs and unique commit tips. Existing
+   landing records stay immutable. If a push might have started, keep the
+   intent locked until Git confirms the exact tip.
 
 ## Before deployment
 
-The private service binding exposes status, proposal and evidence submission.
-Tests drive the writer-only operations directly. There is no GitHub adapter,
-live approval lookup, push, signing service, build dispatch or publisher yet.
-The two local buckets simulate replicas. Production needs independent storage.
+Tests supply signed evidence and observed Git tips. The service has no
+build planner, native test runner, live GitHub checks, Git push or publisher.
+The two local buckets simulate replicas. Use independent storage in production.
+Each Worker needs the same trusted SCOPE, POLICY and two public keys.
+The scope identifies the environment, repository and branch.
 
-Implement trusted initialization, live checks, conditional Git updates and
-recovery of rejected pushes before enabling the writer. A new attempt after
-a staged record needs a unique proposed tip. Never overwrite a previous
-record. Supply SCOPE, POLICY and the two public keys through trusted
-configuration. Keep the branch protected during all testing.
+Implement trusted initialization, current approval and revocation checks,
+dispatch backpressure and recovery of rejected pushes before enabling the
+writer. The Git adapter must check sendBefore immediately before sending
+and reconcile uncertain writes. The local tests establish ordering and
+deadline behavior. They do not measure GitHub latency.
