@@ -23,12 +23,22 @@ const bindings = {
 const bundle = await build({
   stdin: {
     contents: `
-      import { Credential } from "./src/credential.ts";
-      export { Credential };
+      import { Credential as Base } from "./src/credential.ts";
+      export class Credential extends Base {
+        seedExpiringToken() {
+          this.ctx.storage.kv.put("installation-token", {
+            token: "expiring", expiresAt: Date.now() + 10_000
+          });
+        }
+      }
       export default {
         async fetch(request, env) {
           const method = new URL(request.url).pathname.slice(1);
           const credential = env.CREDENTIAL.getByName("test/installation/repo");
+          if (method === "seedExpiringToken") {
+            await credential.seedExpiringToken();
+            return Response.json(null);
+          }
           if (method === "current")
             return Response.json(await credential.current());
           if (method === "refresh") {
@@ -132,7 +142,7 @@ async function runtime(
   });
 }
 
-type Method = "current" | "refresh";
+type Method = "current" | "refresh" | "seedExpiringToken";
 
 async function invoke(mf: Miniflare, method: Method) {
   const response = await mf.dispatchFetch(
@@ -213,6 +223,13 @@ test("a failed renewal preserves the valid prior token", async () => {
   } finally {
     await mf.dispose();
   }
+});
+
+test("a stored token inside the safety margin is withheld without renewal", async (t) => {
+  const mf = await runtime(async () => assert.fail("unexpected token request"));
+  t.after(() => mf.dispose());
+  await invoke(mf, "seedExpiringToken");
+  assert.equal(await invoke(mf, "current"), null);
 });
 
 test("a valid token survives a runtime restart", async (t) => {
