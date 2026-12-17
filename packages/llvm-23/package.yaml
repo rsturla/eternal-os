@@ -118,6 +118,22 @@ build:
       uses: cmake/build
       timeout: 4h
     - uses: cmake/install
+    - name: prune-static-archives
+      # Wolfi ships no wholesale LLVM, Clang or MLIR static sets. The archives
+      # and their CMake exports also exceed the runner disk. Keep the libclang
+      # and lld archives the static outputs ship.
+      runs: |
+        for archive in "$STAGE"/usr/lib/*.a; do
+          test -f "$archive" || continue
+          case "$(basename "$archive")" in
+            libclang.a|liblld*.a) ;;
+            *) rm -f "$archive" ;;
+          esac
+        done
+        rm -f "$STAGE"/usr/lib/cmake/llvm/LLVMStaticExports*.cmake \
+          "$STAGE"/usr/lib/cmake/clang/ClangStaticTargets*.cmake \
+          "$STAGE"/usr/lib/cmake/lld/LLDStaticTargets*.cmake \
+          "$STAGE"/usr/lib/cmake/mlir/MLIRStaticTargets*.cmake
     - name: discard-llvm-build
       # The staging tree replaces the build tree. Free its space before the
       # C++ runtime build and RPM packaging claim the disk.
@@ -217,7 +233,6 @@ build:
           - llvm-23
           - llvm-23-libs
           - llvm-23-devel
-          - llvm-23-static
           - llvm-cmake-23
           - llvm-23-default
           - clang-23
@@ -236,7 +251,6 @@ build:
           - mlir-23
           - mlir-23-libs
           - mlir-23-devel
-          - mlir-23-static
           - mlir-23-default
           - compiler-rt-23
           - libcxx-23
@@ -322,8 +336,6 @@ outputs:
         - /usr/lib/llvm-23/bin/llvm-config
         - /usr/bin/llvm-config-23
         - /usr/share/licenses/llvm-23-devel/**
-      exclude:
-        - /usr/lib/llvm-23/lib/cmake/llvm/LLVMStaticExports*.cmake
       license:
         - /usr/share/licenses/llvm-23-devel/**
     dependencies:
@@ -353,34 +365,6 @@ outputs:
           cmake -S . -B build -DLLVM_DIR="$(llvm-config-23 --cmakedir)"
           cmake --build build
           ./build/smoke
-  - name: llvm-23-static
-    summary: LLVM 23 static libraries
-    files:
-      include:
-        - /usr/lib/llvm-23/lib/libLLVM*.a
-        - /usr/lib/llvm-23/lib/cmake/llvm/LLVMStaticExports*.cmake
-        - /usr/share/licenses/llvm-23-static/**
-      license:
-        - /usr/share/licenses/llvm-23-static/**
-    dependencies:
-      run:
-        - llvm-23-devel = ${package.version}-${package.release}
-    tests:
-      - name: link-static
-        packages:
-          - gcc-c++
-          - libstdc++-devel
-          - glibc-devel
-          - zlib-devel
-          - zstd-devel
-          - libffi-devel
-        script: |
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          cd "$work"
-          printf '#include <llvm-c/Core.h>\nint main() { LLVMContextRef c = LLVMContextCreate(); LLVMContextDispose(c); }\n' > main.cc
-          g++ $(llvm-config-23 --cxxflags) main.cc $(llvm-config-23 --link-static --ldflags --libs core --system-libs) -o main
-          ./main
   - name: llvm-cmake-23
     summary: Shared CMake modules for LLVM 23
     files:
@@ -517,8 +501,6 @@ outputs:
         - /usr/share/licenses/clang-23-devel/**
       license:
         - /usr/share/licenses/clang-23-devel/**
-      exclude:
-        - /usr/lib/llvm-23/lib/cmake/clang/ClangStaticTargets*.cmake
     dependencies:
       run:
         - clang-23-libs = ${package.version}-${package.release}
@@ -545,18 +527,16 @@ outputs:
           cmake --build build
           ./build/smoke
   - name: clang-23-static
-    summary: Clang 23 static libraries
+    summary: Clang 23 libclang static archive
     files:
       include:
-        - /usr/lib/llvm-23/lib/libclang*.a
-        - /usr/lib/llvm-23/lib/cmake/clang/ClangStaticTargets*.cmake
+        - /usr/lib/llvm-23/lib/libclang.a
         - /usr/share/licenses/clang-23-static/**
       license:
         - /usr/share/licenses/clang-23-static/**
     dependencies:
       run:
         - clang-23-devel = ${package.version}-${package.release}
-        - llvm-23-static = ${package.version}-${package.release}
     tests:
       - name: link-static-api
         packages:
@@ -572,7 +552,7 @@ outputs:
           cd "$work"
           printf '#include <clang-c/Index.h>\nint main() { CXIndex c = clang_createIndex(0, 0); clang_disposeIndex(c); }\n' > main.cc
           g++ $(llvm-config-23 --cxxflags) -I/usr/lib/llvm-23/include -c main.cc -o main.o
-          g++ main.o -Wl,--start-group /usr/lib/llvm-23/lib/libclang*.a $(llvm-config-23 --link-static --ldflags --libs all) -Wl,--end-group $(llvm-config-23 --link-static --system-libs) -o main
+          g++ main.o /usr/lib/llvm-23/lib/libclang.a -L/usr/lib/llvm-23/lib -lclang-cpp $(llvm-config-23 --link-shared --ldflags --libs all) $(llvm-config-23 --link-shared --system-libs) -o main
           ./main
   - name: clang-23-default
     summary: Unversioned command names for clang 23
@@ -786,8 +766,6 @@ outputs:
         - /usr/share/licenses/lld-23-devel/**
       license:
         - /usr/share/licenses/lld-23-devel/**
-      exclude:
-        - /usr/lib/llvm-23/lib/cmake/lld/LLDStaticTargets*.cmake
     dependencies:
       run:
         - llvm-23-devel = ${package.version}-${package.release}
@@ -796,14 +774,12 @@ outputs:
     files:
       include:
         - /usr/lib/llvm-23/lib/liblld*.a
-        - /usr/lib/llvm-23/lib/cmake/lld/LLDStaticTargets*.cmake
         - /usr/share/licenses/lld-23-static/**
       license:
         - /usr/share/licenses/lld-23-static/**
     dependencies:
       run:
         - lld-23-devel = ${package.version}-${package.release}
-        - llvm-23-static = ${package.version}-${package.release}
     tests:
       - name: link-static-driver
         packages:
@@ -819,7 +795,7 @@ outputs:
           cd "$work"
           printf '#include <lld/Common/Driver.h>\nLLD_HAS_DRIVER(elf)\nint main() { const char *a[] = {"ld.lld", "--version"}; return lld::elf::link(a, llvm::outs(), llvm::errs(), false, false) ? 0 : 1; }\n' > main.cc
           g++ $(llvm-config-23 --cxxflags) -I/usr/lib/llvm-23/include -c main.cc -o main.o
-          g++ main.o -Wl,--start-group /usr/lib/llvm-23/lib/liblld*.a $(llvm-config-23 --link-static --ldflags --libs all) -Wl,--end-group $(llvm-config-23 --link-static --system-libs) -o main
+          g++ main.o -Wl,--start-group /usr/lib/llvm-23/lib/liblld*.a -Wl,--end-group $(llvm-config-23 --link-shared --ldflags --libs all) $(llvm-config-23 --link-shared --system-libs) -o main
           ./main
   - name: lld-23-default
     summary: Unversioned command names for lld 23
@@ -902,8 +878,6 @@ outputs:
         - /usr/share/licenses/mlir-23-devel/**
       license:
         - /usr/share/licenses/mlir-23-devel/**
-      exclude:
-        - /usr/lib/llvm-23/lib/cmake/mlir/MLIRStaticTargets*.cmake
     dependencies:
       run:
         - mlir-23-libs = ${package.version}-${package.release}
@@ -929,37 +903,6 @@ outputs:
           cmake -S . -B build -DCMAKE_PREFIX_PATH=/usr/lib/llvm-23
           cmake --build build
           ./build/smoke
-  - name: mlir-23-static
-    summary: MLIR 23 static libraries
-    files:
-      include:
-        - /usr/lib/llvm-23/lib/libMLIR*.a
-        - /usr/lib/llvm-23/lib/libmlir*.a
-        - /usr/lib/llvm-23/lib/cmake/mlir/MLIRStaticTargets*.cmake
-        - /usr/share/licenses/mlir-23-static/**
-      license:
-        - /usr/share/licenses/mlir-23-static/**
-    dependencies:
-      run:
-        - mlir-23-devel = ${package.version}-${package.release}
-        - llvm-23-static = ${package.version}-${package.release}
-    tests:
-      - name: link-static-api
-        packages:
-          - gcc-c++
-          - glibc-devel
-          - libstdc++-devel
-          - zlib-devel
-          - zstd-devel
-          - libffi-devel
-        script: |
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          cd "$work"
-          printf '#include <mlir/IR/MLIRContext.h>\nint main() { mlir::MLIRContext c; }\n' > main.cc
-          g++ $(llvm-config-23 --cxxflags) -I/usr/lib/llvm-23/include -c main.cc -o main.o
-          g++ main.o -Wl,--start-group /usr/lib/llvm-23/lib/libMLIR*.a $(llvm-config-23 --link-static --ldflags --libs all) -Wl,--end-group $(llvm-config-23 --link-static --system-libs) -o main
-          ./main
   - name: mlir-23-default
     summary: Unversioned command names for mlir 23
     files:

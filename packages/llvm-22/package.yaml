@@ -116,6 +116,22 @@ build:
       uses: cmake/build
       timeout: 4h
     - uses: cmake/install
+    - name: prune-static-archives
+      # Wolfi ships no wholesale LLVM, Clang or MLIR static sets. The archives
+      # and their CMake exports also exceed the runner disk. Keep the libclang
+      # and lld archives the static outputs ship.
+      runs: |
+        for archive in "$STAGE"/usr/lib/*.a; do
+          test -f "$archive" || continue
+          case "$(basename "$archive")" in
+            libclang.a|liblld*.a) ;;
+            *) rm -f "$archive" ;;
+          esac
+        done
+        rm -f "$STAGE"/usr/lib/cmake/llvm/LLVMStaticExports*.cmake \
+          "$STAGE"/usr/lib/cmake/clang/ClangStaticTargets*.cmake \
+          "$STAGE"/usr/lib/cmake/lld/LLDStaticTargets*.cmake \
+          "$STAGE"/usr/lib/cmake/mlir/MLIRStaticTargets*.cmake
     - name: discard-llvm-build
       # The staging tree replaces the build tree. Free its space before the
       # C++ runtime build and RPM packaging claim the disk.
@@ -215,7 +231,6 @@ build:
           - llvm-22
           - llvm-22-libs
           - llvm-22-devel
-          - llvm-22-static
           - llvm-cmake-22
           - llvm-22-default
           - clang-22
@@ -234,7 +249,6 @@ build:
           - mlir-22
           - mlir-22-libs
           - mlir-22-devel
-          - mlir-22-static
           - mlir-22-default
           - compiler-rt-22
           - libcxx-22
@@ -320,8 +334,6 @@ outputs:
         - /usr/lib/llvm-22/bin/llvm-config
         - /usr/bin/llvm-config-22
         - /usr/share/licenses/llvm-22-devel/**
-      exclude:
-        - /usr/lib/llvm-22/lib/cmake/llvm/LLVMStaticExports*.cmake
       license:
         - /usr/share/licenses/llvm-22-devel/**
     dependencies:
@@ -351,34 +363,6 @@ outputs:
           cmake -S . -B build -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
           cmake --build build
           ./build/smoke
-  - name: llvm-22-static
-    summary: LLVM 22 static libraries
-    files:
-      include:
-        - /usr/lib/llvm-22/lib/libLLVM*.a
-        - /usr/lib/llvm-22/lib/cmake/llvm/LLVMStaticExports*.cmake
-        - /usr/share/licenses/llvm-22-static/**
-      license:
-        - /usr/share/licenses/llvm-22-static/**
-    dependencies:
-      run:
-        - llvm-22-devel = ${package.version}-${package.release}
-    tests:
-      - name: link-static
-        packages:
-          - gcc-c++
-          - libstdc++-devel
-          - glibc-devel
-          - zlib-devel
-          - zstd-devel
-          - libffi-devel
-        script: |
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          cd "$work"
-          printf '#include <llvm-c/Core.h>\nint main() { LLVMContextRef c = LLVMContextCreate(); LLVMContextDispose(c); }\n' > main.cc
-          g++ $(llvm-config-22 --cxxflags) main.cc $(llvm-config-22 --link-static --ldflags --libs core --system-libs) -o main
-          ./main
   - name: llvm-cmake-22
     summary: Shared CMake modules for LLVM 22
     files:
@@ -515,8 +499,6 @@ outputs:
         - /usr/share/licenses/clang-22-devel/**
       license:
         - /usr/share/licenses/clang-22-devel/**
-      exclude:
-        - /usr/lib/llvm-22/lib/cmake/clang/ClangStaticTargets*.cmake
     dependencies:
       run:
         - clang-22-libs = ${package.version}-${package.release}
@@ -543,18 +525,16 @@ outputs:
           cmake --build build
           ./build/smoke
   - name: clang-22-static
-    summary: Clang 22 static libraries
+    summary: Clang 22 libclang static archive
     files:
       include:
-        - /usr/lib/llvm-22/lib/libclang*.a
-        - /usr/lib/llvm-22/lib/cmake/clang/ClangStaticTargets*.cmake
+        - /usr/lib/llvm-22/lib/libclang.a
         - /usr/share/licenses/clang-22-static/**
       license:
         - /usr/share/licenses/clang-22-static/**
     dependencies:
       run:
         - clang-22-devel = ${package.version}-${package.release}
-        - llvm-22-static = ${package.version}-${package.release}
     tests:
       - name: link-static-api
         packages:
@@ -570,7 +550,7 @@ outputs:
           cd "$work"
           printf '#include <clang-c/Index.h>\nint main() { CXIndex c = clang_createIndex(0, 0); clang_disposeIndex(c); }\n' > main.cc
           g++ $(llvm-config-22 --cxxflags) -I/usr/lib/llvm-22/include -c main.cc -o main.o
-          g++ main.o -Wl,--start-group /usr/lib/llvm-22/lib/libclang*.a $(llvm-config-22 --link-static --ldflags --libs all) -Wl,--end-group $(llvm-config-22 --link-static --system-libs) -o main
+          g++ main.o /usr/lib/llvm-22/lib/libclang.a -L/usr/lib/llvm-22/lib -lclang-cpp $(llvm-config-22 --link-shared --ldflags --libs all) $(llvm-config-22 --link-shared --system-libs) -o main
           ./main
   - name: clang-22-default
     summary: Unversioned command names for clang 22
@@ -784,8 +764,6 @@ outputs:
         - /usr/share/licenses/lld-22-devel/**
       license:
         - /usr/share/licenses/lld-22-devel/**
-      exclude:
-        - /usr/lib/llvm-22/lib/cmake/lld/LLDStaticTargets*.cmake
     dependencies:
       run:
         - llvm-22-devel = ${package.version}-${package.release}
@@ -794,14 +772,12 @@ outputs:
     files:
       include:
         - /usr/lib/llvm-22/lib/liblld*.a
-        - /usr/lib/llvm-22/lib/cmake/lld/LLDStaticTargets*.cmake
         - /usr/share/licenses/lld-22-static/**
       license:
         - /usr/share/licenses/lld-22-static/**
     dependencies:
       run:
         - lld-22-devel = ${package.version}-${package.release}
-        - llvm-22-static = ${package.version}-${package.release}
     tests:
       - name: link-static-driver
         packages:
@@ -817,7 +793,7 @@ outputs:
           cd "$work"
           printf '#include <lld/Common/Driver.h>\nLLD_HAS_DRIVER(elf)\nint main() { const char *a[] = {"ld.lld", "--version"}; return lld::elf::link(a, llvm::outs(), llvm::errs(), false, false) ? 0 : 1; }\n' > main.cc
           g++ $(llvm-config-22 --cxxflags) -I/usr/lib/llvm-22/include -c main.cc -o main.o
-          g++ main.o -Wl,--start-group /usr/lib/llvm-22/lib/liblld*.a $(llvm-config-22 --link-static --ldflags --libs all) -Wl,--end-group $(llvm-config-22 --link-static --system-libs) -o main
+          g++ main.o -Wl,--start-group /usr/lib/llvm-22/lib/liblld*.a -Wl,--end-group $(llvm-config-22 --link-shared --ldflags --libs all) $(llvm-config-22 --link-shared --system-libs) -o main
           ./main
   - name: lld-22-default
     summary: Unversioned command names for lld 22
@@ -900,8 +876,6 @@ outputs:
         - /usr/share/licenses/mlir-22-devel/**
       license:
         - /usr/share/licenses/mlir-22-devel/**
-      exclude:
-        - /usr/lib/llvm-22/lib/cmake/mlir/MLIRStaticTargets*.cmake
     dependencies:
       run:
         - mlir-22-libs = ${package.version}-${package.release}
@@ -927,37 +901,6 @@ outputs:
           cmake -S . -B build -DCMAKE_PREFIX_PATH=/usr/lib/llvm-22
           cmake --build build
           ./build/smoke
-  - name: mlir-22-static
-    summary: MLIR 22 static libraries
-    files:
-      include:
-        - /usr/lib/llvm-22/lib/libMLIR*.a
-        - /usr/lib/llvm-22/lib/libmlir*.a
-        - /usr/lib/llvm-22/lib/cmake/mlir/MLIRStaticTargets*.cmake
-        - /usr/share/licenses/mlir-22-static/**
-      license:
-        - /usr/share/licenses/mlir-22-static/**
-    dependencies:
-      run:
-        - mlir-22-devel = ${package.version}-${package.release}
-        - llvm-22-static = ${package.version}-${package.release}
-    tests:
-      - name: link-static-api
-        packages:
-          - gcc-c++
-          - glibc-devel
-          - libstdc++-devel
-          - zlib-devel
-          - zstd-devel
-          - libffi-devel
-        script: |
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          cd "$work"
-          printf '#include <mlir/IR/MLIRContext.h>\nint main() { mlir::MLIRContext c; }\n' > main.cc
-          g++ $(llvm-config-22 --cxxflags) -I/usr/lib/llvm-22/include -c main.cc -o main.o
-          g++ main.o -Wl,--start-group /usr/lib/llvm-22/lib/libMLIR*.a $(llvm-config-22 --link-static --ldflags --libs all) -Wl,--end-group $(llvm-config-22 --link-static --system-libs) -o main
-          ./main
   - name: mlir-22-default
     summary: Unversioned command names for mlir 22
     files:
