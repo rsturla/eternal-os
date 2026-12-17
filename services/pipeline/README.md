@@ -91,6 +91,48 @@ The default sandbox deployment has no queue binding. The release runner
 below can reuse work across restarts on the same host. Optional R2
 replication lets a different host retrieve the exact RPM.
 
+### Stage and verify one sandbox PR
+
+Use `intake-sandbox.jsonc` only for the dedicated staging account. Its
+public endpoint accepts signed webhook requests. It has no writer,
+publisher, artifact storage or GitHub App key. Keep the sandbox's own
+`GITHUB_WEBHOOK_SECRET` and read-only `GITHUB_READ_TOKEN` installed.
+Configure the webhook for the Worker's `/github` path. On first setup,
+create the queue, its HTTP consumer and two private R2 buckets.
+
+```sh
+npx wrangler queues create eternal-preview-sandbox
+npx wrangler queues consumer http add eternal-preview-sandbox --batch-size 1 --visibility-timeout-secs 60
+npx wrangler r2 bucket create eternal-preview-sandbox
+npx wrangler r2 bucket create eternal-preview-sandbox-mirror
+```
+
+Set the repository, numeric ID and policy digest for the deployment.
+The target branch in this configuration is `staging/basesystem`.
+
+```sh
+npx wrangler deploy --no-autoconfig -c intake-sandbox.jsonc \
+  --var "GITHUB_REPOSITORY:${GITHUB_REPOSITORY:?}" \
+  --var "GITHUB_REPOSITORY_ID:${GITHUB_REPOSITORY_ID:?}" \
+  --var "POLICY:${POLICY:?}"
+```
+
+On the native host, set the release runner pins, queue credentials,
+R2 variables, private receipt key and pinned public key described below.
+Run `npm run stage-preview` for one open PR. It checks the key pair before
+pulling, packages the pinned release change and acknowledges the message
+after reading back both replicas. A second process starts with an empty
+store and no queue token or receipt key path for signing. It uses the same
+host and R2 credentials, so this rehearsal does not establish independent
+operator permissions.
+
+The verifier checks the live PR before and after the rebuild and recipe
+tests. Only `preview-verified` indicates success. If verification fails
+after acknowledgement, the replicas remain available for diagnosis.
+`npm run verify-preview` can repeat the artifact check without another
+delivery. It does not check whether the PR is still eligible. Neither
+command admits changes, moves a Git branch or publishes a release.
+
 ### Verify a staging delivery
 
 Use a dedicated sandbox Worker and a separate deployment configuration.

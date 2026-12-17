@@ -1,0 +1,18 @@
+{
+  "name": "eternal-pipeline-intake-sandbox",
+  "main": "src/intake.ts",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "PREVIEWS", "class_name": "Preview" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Preview"] }],
+  "secrets": { "required": ["GITHUB_WEBHOOK_SECRET", "GITHUB_READ_TOKEN"] },
+  "queues": {
+    "producers": [{ "binding": "PREVIEW_BUILDS", "queue": "eternal-preview-sandbox" }]
+  },
+  "vars": {
+    "GITHUB_BRANCH": "staging/basesystem"
+  }
+}

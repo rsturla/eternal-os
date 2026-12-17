@@ -1,4 +1,5 @@
 // Single-use staging probe. PR builds require an exact release bump.
+import { createPublicKey } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -49,6 +50,17 @@ const remote = replicas
       ),
     }
   : undefined;
+if (process.argv[2] === "stage-preview") {
+  assert.ok(remote, "staging requires R2 replication");
+  const pinned = await receiptKey(
+    required("PREVIEW_PUBLIC_KEY_FILE"),
+    "public",
+  );
+  assert.ok(
+    createPublicKey(remote.receiptKey).equals(pinned),
+    "receipt key mismatch",
+  );
+}
 const releases =
   mode === "release"
     ? releaseStore(required("PREVIEW_STORE"), pins, remote)
