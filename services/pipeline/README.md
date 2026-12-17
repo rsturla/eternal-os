@@ -118,6 +118,43 @@ after saving the result. Use the private reader for authoritative status
 if the log is missing. A deadline that expires without a completed write
 can yield a failed status without a log entry.
 
+### Trigger a trusted RPM smoke build from the sandbox
+
+Use a fresh, dedicated [HTTP pull queue](https://developers.cloudflare.com/queues/configuration/pull-consumers/)
+and the pinned rpmx setup below. Add this producer only to the sandbox
+intake configuration and deploy it with the existing sandbox secrets.
+
+```json
+{
+  "queues": {
+    "producers": [{ "binding": "PREVIEW_BUILDS", "queue": "<sandbox-queue>" }]
+  }
+}
+```
+
+On a trusted host, configure the following environment for `npm run sandbox`.
+
+- Match the intake's repository, numeric ID, branch and policy variables.
+  Supply a local `GITHUB_READ_TOKEN` with PR read access.
+- Set `CLOUDFLARE_ACCOUNT_ID`, `PREVIEW_QUEUE_ID` and a private
+  `CLOUDFLARE_API_TOKEN` with queue pull and acknowledgement access.
+- Pin `SANDBOX_PR`, `SANDBOX_PARENT` and `SANDBOX_HEAD` to the expected
+  PR number and exact base and head commit IDs. Pin `FIXTURE_COMMIT`
+  to a reviewed commit in this checkout containing the basesystem recipe.
+
+Start the command, then reopen the pinned PR. The runner polls for up to
+two minutes. It checks the PR directly with GitHub before and after the
+build. It cannot verify the intake object's local version, so an older
+message with identical inputs can trigger the same smoke build. The PR
+only triggers the test. No PR checkout or recipe enters the build.
+Packaging runs without network access or inherited API credentials.
+The runner removes the temporary RPM, prints the fixture commit and
+digests, then acknowledges the message. Failures leave it unacknowledged.
+There is no durable result store, signing, merge or publication.
+
+Close the PR and confirm the target branch stayed unchanged. Remove the
+producer from the sandbox deployment before deleting the temporary queue.
+
 ## Rehearse one RPM change
 
 Pipeline CI runs the unit tests and bundle checks. Run this separate rehearsal

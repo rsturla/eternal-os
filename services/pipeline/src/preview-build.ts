@@ -12,7 +12,7 @@ interface BuildOutput {
   snapshot: string;
 }
 
-const buildRequest = z.strictObject({
+export const buildRequest = z.strictObject({
   version: positiveInteger,
   change: z.strictObject({
     pr: positiveInteger,
