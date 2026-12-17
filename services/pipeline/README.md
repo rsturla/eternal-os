@@ -149,7 +149,10 @@ message with identical inputs can trigger the same smoke build. The PR
 only triggers the test. No PR checkout or recipe enters the build.
 Packaging runs without network access or inherited API credentials.
 The runner removes the temporary RPM, prints the fixture commit and
-digests, then acknowledges the message. Failures leave it unacknowledged.
+digests, then requests acknowledgement. Cloudflare can omit the
+[acknowledgement counts](https://developers.cloudflare.com/api/resources/queues/subresources/messages/methods/ack/).
+When present, they must report one acknowledgement and zero retries.
+A build or recheck failure skips the acknowledgement request.
 The smoke build uses a 60-second lease. If the runner stops or the
 acknowledgement fails, redelivery can repeat a successful build. Check
 the queue and rerun the command after fixing the error. There is no
