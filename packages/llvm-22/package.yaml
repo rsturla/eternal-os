@@ -102,13 +102,13 @@ build:
           - -DCLANG_BUILD_EXAMPLES=OFF
     - name: build-llvm
       uses: cmake/build
-      timeout: 2h
+      timeout: 4h
       with:
         args:
           - --target LLVM llvm-libraries
     - name: build-clang
       uses: cmake/build
-      timeout: 2h
+      timeout: 4h
       with:
         args:
           - --target clang clang-cpp libclang
@@ -116,9 +116,11 @@ build:
       uses: cmake/build
       timeout: 4h
     - uses: cmake/install
-    - name: preserve-llvm-build
+    - name: discard-llvm-build
+      # The staging tree replaces the build tree. Free its space before the
+      # C++ runtime build and RPM packaging claim the disk.
       runs: |
-        mv build llvm-build
+        rm -rf build
     - name: configure-cxx-runtimes
       uses: cmake/configure
       with:

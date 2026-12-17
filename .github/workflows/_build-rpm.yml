@@ -41,10 +41,12 @@ jobs:
             /usr/share/swift \
             /opt/hostedtoolcache
           sudo docker system prune -af --volumes >/dev/null 2>&1 || true
-          sudo fallocate -l 16G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          # The images already hold a small swap file. Add a larger one under
+          # a name the image does not use, so both arches keep this step.
+          sudo fallocate -l 16G /swapfile-eternal
+          sudo chmod 600 /swapfile-eternal
+          sudo mkswap /swapfile-eternal
+          sudo swapon /swapfile-eternal
           df -h /
           free -h
       - uses: ./.github/actions/setup-rpmx

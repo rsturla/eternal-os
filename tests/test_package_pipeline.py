@@ -237,7 +237,7 @@ class ArtifactTest(unittest.TestCase):
                     process = start.return_value.__enter__.return_value
                     process.wait.side_effect = [subprocess.TimeoutExpired(command, 60), 0]
                     artifacts.run_rebuild(command, package, arch, self.root)
-                    expected = command + (['--jobs', '2'] if arch == 'aarch64' else [])
+                    expected = command + (['--jobs', '4'] if arch == 'aarch64' else [])
                     start.assert_called_once_with(expected, cwd=ROOT)
                     process.wait.assert_called_with(timeout=60)
                     self.assertEqual(event.call_count, 3)

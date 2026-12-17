@@ -299,9 +299,10 @@ def run_rebuild(command, package, arch, output):
         run(*command)
         return
 
-    # Limit concurrent C++ compilations on AArch64 after repeated runner shutdowns.
+    # Four jobs keep the AArch64 rebuild within the six-hour hosted runner
+    # limit. Links stay serial through LLVM_PARALLEL_LINK_JOBS.
     if arch == 'aarch64':
-        command = [*command, '--jobs', '2']
+        command = [*command, '--jobs', '4']
     log_resources(package, arch, output)
     with subprocess.Popen(command, cwd=ROOT) as process:
         while True:
