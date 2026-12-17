@@ -6,9 +6,8 @@ import {
 } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
-import { gitOrigin } from "./git-contract.ts";
+import { gitOrigin, maxGitBodyBytes } from "./git-contract.ts";
 
-const maximumBytes = 16 * 1024;
 const paths = new Set(["/read", "/push", "/verify"]);
 const secretPattern = /^[0-9a-f]{64}$/;
 
@@ -55,7 +54,7 @@ async function serve(
   const contentLength = request.headers["content-length"];
   if (
     typeof contentLength === "string" &&
-    (!/^\d+$/.test(contentLength) || Number(contentLength) > maximumBytes)
+    (!/^\d+$/.test(contentLength) || Number(contentLength) > maxGitBodyBytes)
   ) {
     return reject(response, 413);
   }
@@ -66,7 +65,7 @@ async function serve(
     for await (const chunk of request.iterator({ destroyOnReturn: false })) {
       const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       received += part.byteLength;
-      if (received > maximumBytes) return reject(response, 413);
+      if (received > maxGitBodyBytes) return reject(response, 413);
       chunks.push(part);
     }
   } catch {

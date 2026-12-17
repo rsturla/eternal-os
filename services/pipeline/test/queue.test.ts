@@ -156,7 +156,7 @@ async function runtime(
   storage?: string,
   verifierKey = verifier.publicKey,
   delay = false,
-  git: GitHandler = gitDouble(),
+  git: GitHandler | null = gitDouble(),
   gitSecret: string | null = testGitSecret,
 ) {
   const bindings = {
@@ -180,7 +180,10 @@ async function runtime(
             QUEUE: { className: "MergeQueue", useSQLite: true },
           },
           bindings,
-          serviceBindings: { VALIDATOR: "validator", GIT: localGit(git) },
+          serviceBindings: {
+            VALIDATOR: "validator",
+            ...(git ? { GIT: localGit(git) } : {}),
+          },
         },
         {
           name: "validator",
@@ -378,7 +381,10 @@ test("admission expires without a push, and a fresh check can succeed", async (t
   await assert.rejects(call("invalidate", retry.attempt), /resolve push/);
   await assert.rejects(call("confirm", retry.attempt, base), /unconfirmed/);
 });
-async function invalidGitSecretCase(secret: string | null) {
+async function invalidGitConfigCase(
+  secret: string | null,
+  missingBinding = false,
+) {
   const dir = await mkdtemp(join(tmpdir(), "pipeline-"));
   const double = gitDouble();
   let calls = 0;
@@ -395,11 +401,17 @@ async function invalidGitSecretCase(secret: string | null) {
     await worker.call("stage", 1, await proof(candidate));
     await mf.dispose();
     calls = 0;
-    worker = await runtime(dir, verifier.publicKey, false, git, secret);
+    worker = await runtime(
+      dir,
+      verifier.publicKey,
+      false,
+      missingBinding ? null : git,
+      secret,
+    );
     mf = worker.mf;
     await assert.rejects(
       worker.call("prepare", 1, Date.now()),
-      /invalid GIT_SECRET/,
+      missingBinding ? /missing Git binding/ : /invalid GIT_SECRET/,
     );
     const status = await worker.call("status");
     assert.equal(status.intent, undefined);
@@ -409,11 +421,14 @@ async function invalidGitSecretCase(secret: string | null) {
     await rm(dir, { recursive: true, force: true });
   }
 }
+test("a missing Git binding fails closed before intent", async () => {
+  await invalidGitConfigCase(testGitSecret, true);
+});
 test("a missing Git secret fails closed before intent", async () => {
-  await invalidGitSecretCase(null);
+  await invalidGitConfigCase(null);
 });
 test("an invalid Git secret fails closed before intent", async () => {
-  await invalidGitSecretCase("F".repeat(64));
+  await invalidGitConfigCase("F".repeat(64));
 });
 test("a redirected push stays locked and never forwards credentials", async (t) => {
   const paths: string[] = [];

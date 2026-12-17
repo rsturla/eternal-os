@@ -25,13 +25,20 @@ import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
 import { requireState, sha } from "./evidence.ts";
 
-import type { Intent, Result } from "./git-contract.ts";
-export type { Intent, Result } from "./git-contract.ts";
-
-export interface Git {
-  read(): Promise<string>;
-  push(intent: Intent): Promise<Result>;
-}
+import {
+  safeBranch,
+  safeRepository,
+  type Git,
+  type Intent,
+  type Result,
+} from "./git-contract.ts";
+export {
+  safeBranch,
+  safeRepository,
+  type Git,
+  type Intent,
+  type Result,
+} from "./git-contract.ts";
 
 // The operator configures one target. An intent cannot select a branch.
 export interface Remote {
@@ -69,33 +76,6 @@ function git(
       },
     );
   });
-}
-
-// Accept a conservative subset of Git branch names.
-export function safeBranch(branch: string) {
-  return branch
-    .split("/")
-    .every(
-      (part) =>
-        /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(part) &&
-        !part.includes("..") &&
-        !part.endsWith(".") &&
-        !part.endsWith(".lock"),
-    );
-}
-
-// Accept exactly one trusted owner/name pair. The fixed URL below cannot
-// redirect to another host, carry user info, or change the path.
-export function safeRepository(repository: string) {
-  const parts = repository.split("/");
-  return (
-    parts.length === 2 &&
-    parts.every(
-      (part) =>
-        /^[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9]$/.test(part) &&
-        !part.includes(".."),
-    )
-  );
 }
 
 // A fresh environment per GitHub command. No inherited Git overrides: the

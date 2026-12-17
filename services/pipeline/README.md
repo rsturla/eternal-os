@@ -14,7 +14,7 @@ npm test
 npm run bundle
 ```
 
-The tests run both Workers in workerd with local SQLite and R2. They generate
+The tests run the Workers in workerd with local SQLite and R2. They generate
 temporary key pairs. Git transport tests use disposable local repositories.
 Only the test bundle exposes internal methods over HTTP. The bundle command does a dry run.
 
@@ -136,6 +136,60 @@ tip. Keep publication paused until release checks pass. If the tip diverged
 or the policy changed, leave the branch frozen for investigation. Never
 delete queue storage to bypass a freeze.
 
+## Workers-only Git transport experiment
+
+The existing writer can use a private Git Worker through its `GIT` binding.
+The experiment replaces the loopback host, Git CLI and tunnel for landing.
+Keep the two transports separate. Never switch transports to retry a push
+whose outcome is unknown.
+
+1. Prepare candidate commits on GitHub **before validation**. Preserve each
+   commit ID through testing and signing. The Worker cannot upload objects
+   from a local Git repository. Verify the full ordered parent chain during
+   preparation. A fast-forward alone cannot establish which changes were tested.
+2. Check the frozen PR heads and required checks against the configured
+   repository. Send one [`updateRefs` mutation](https://docs.github.com/en/graphql/reference/git#updaterefs)
+   for the fixed branch. Set `beforeOid` to the tested parent, `afterOid`
+   to the tested tip and `force` to false. Reject zero IDs because GitHub
+   uses them for creation and deletion.
+3. Read the branch back. Only the exact tip and fresh approvals can release
+   the queue. Treat a lost reply as uncertain. The mutation's client ID
+   correlates responses and provides no retry guarantee.
+
+### Rehearse the Worker
+
+Use `git-worker.jsonc` for the private service. The development writer
+configuration binds `GIT` to that Worker alongside `VALIDATOR`.
+Keep both Workers private and give only the writer access.
+Set the same `GIT_SECRET` on both Workers. Configure the Git Worker with
+`GITHUB_REPOSITORY` (owner/name), `GITHUB_BRANCH`, the opaque GraphQL
+`GITHUB_REPOSITORY_NODE_ID` and `REQUIRED_CHECKS` as described below.
+Supply `GITHUB_INSTALLATION_TOKEN` and `GITHUB_INSTALLATION_TOKEN_EXPIRES_AT`
+as Worker secrets. Scope the token to one repository and use Unix
+milliseconds for expiry. Grant contents write and read access to pull
+requests, checks and statuses. Never put token values in Wrangler
+configuration. The prototype does not renew tokens. Pause new admissions
+and replace the token and expiry together before each rehearsal. Reconcile
+pending pushes before resuming. The node ID pins both the approval query
+and update target. Recheck it after a repository transfer or restore.
+The Node adapter uses the repository name and a token scoped by numeric ID.
+
+In the private sandbox, use a disposable branch and existing commits
+A → B → C. Advance A to B. Try A to C again while the branch points to B.
+This must fail even though C descends from B. Check a divergent commit
+and a protected branch separately. Simulate losing a successful response
+and confirm the exact tip with a read. Remove the temporary rule and branch.
+
+GitHub returned HTTP 200 with a generic GraphQL error for a stale parent
+in the rehearsal. Treat mutation errors as unknown. An unchanged or
+unexpected tip can leave the queue locked indefinitely. Keep the writer
+as the only branch updater. Follow [uncertain push handling](#if-a-push-fails).
+A delayed write may still arrive. Signed recovery only applies to a frozen
+landing after a failed recheck. It cannot clear an uncertain push.
+
+Before rollout, prove safe recovery, App permissions, token renewal,
+API quota and dispatch latency under load. Keep the Node path available until then.
+
 ## GitHub adapter
 
 The Node adapter runs separately from the Workers. Give it a trusted bare
@@ -205,7 +259,7 @@ for that tunnel targeting `127.0.0.1` on HTTP port `8789`. The local
 HTTP hop must stay on this host. The transport maps the three allowed
 paths to an internal HTTPS request object for the Git handler. This
 conversion performs no network request. Bind only the staging writer to that
-service. Add this field to a private copy of the writer configuration,
+service. Remove the `GIT` entry from `services` and add this field to a private copy of the writer configuration,
 using the actual service ID. Keep public routes and previews disabled.
 
 ```json
@@ -259,7 +313,8 @@ until the complete path passes the [launch tests](../../docs/pipeline/implementa
 | No release or operational proof | Publish only a confirmed tip. Rehearse rollback, alert on a stalled or frozen branch and pass the mixed-load tests with both architectures. |
 
 Local tests do not exercise Cloudflare Tunnel. The checked-in writer
-configuration deliberately has no live `GIT` binding.
+configuration selects the private Git Worker for development. No production
+configuration is enabled.
 
 ### Deployment checks
 

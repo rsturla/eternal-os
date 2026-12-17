@@ -11,7 +11,7 @@ import {
   type Admission,
 } from "./evidence.ts";
 import type Validator from "./validator.ts";
-import { result, type Send } from "./git-contract.ts";
+import { gitHttpOrigin, result, type Send } from "./git-contract.ts";
 import { verifyRecovery, type Recovery } from "./recovery.ts";
 
 // A timed-out push response leaves the intent locked for reconciliation.
@@ -55,7 +55,6 @@ type Env = Trust & {
   RECOVERY_KEY?: string;
 };
 
-const gitHttpOrigin = "http://git.internal";
 const gitSecretPattern = /^[0-9a-f]{64}$/;
 
 function gitSecret(env: Pick<Env, "GIT_SECRET">) {
@@ -247,6 +246,10 @@ export class MergeQueue extends DurableObject<Env> {
   }
   async #authorize(id: number, data: Admission, sendBefore: number) {
     // Check the candidate before touching the single branch alarm.
+    requireState(
+      typeof this.env.GIT?.fetch === "function",
+      "missing Git binding",
+    );
     gitSecret(this.env);
     const state = this.#state();
     requireState(!state.intent && this.#head()?.id === id, "stale or pending");
