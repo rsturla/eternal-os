@@ -16,6 +16,32 @@ const scope = "test/eternal/main",
 const base = "0".repeat(40);
 const review = await generateKeyPair("ES256"),
   verifier = await generateKeyPair("ES256");
+const gitDouble = `
+import { WorkerEntrypoint } from "cloudflare:workers";
+let mode = "accepted";
+let pushes = 0;
+let remote = ${JSON.stringify(base)};
+export default class GitDouble extends WorkerEntrypoint {
+  async read() {
+    if (mode === "read-throw") throw new Error("read failed");
+    return remote;
+  }
+  pushCount() { return pushes; }
+  async push(intent) {
+    pushes++;
+    if (mode === "rejected" || mode === "expired" || mode === "unavailable") return mode;
+    if (mode === "unknown") return "unknown";
+    if (mode === "throw") throw new Error("git unavailable");
+    remote = intent.tip;
+    return "accepted";
+  }
+  setMode(next) {
+    mode = next;
+  }
+  setRemote(next) {
+    remote = next;
+  }
+}`;
 const bundle = await build({
   stdin: {
     contents: `
@@ -25,7 +51,13 @@ const bundle = await build({
  export default {async fetch(req,env,ctx){
  const [method,...args]=await req.json()
  try {
- const target=method==="admit"?new Writer(ctx,env):method==="stage"?env.VALIDATOR:env.QUEUE.getByName(env.SCOPE)
+ let target = env.QUEUE.getByName(env.SCOPE)
+ if (method === "stage") target = env.VALIDATOR
+ if (["initialize", "admit", "reconcile"].includes(method)) target = new Writer(ctx, env)
+ if (method === "git") {
+   const name = args.shift()
+   return Response.json((await env.GIT[name](...args)) ?? null)
+ }
  const result=await target[method](...args)
  return Response.json(result??null)
  }catch(e){return new Response(e.message,{status:409})}
@@ -70,7 +102,13 @@ async function runtime(
             QUEUE: { className: "MergeQueue", useSQLite: true },
           },
           bindings,
-          serviceBindings: { VALIDATOR: "validator" },
+          serviceBindings: { VALIDATOR: "validator", GIT: "git" },
+        },
+        {
+          name: "git",
+          modules: true,
+          script: gitDouble,
+          compatibilityDate: "2026-06-01",
         },
         {
           name: "validator",
@@ -91,10 +129,14 @@ async function runtime(
   });
   type Methods = Pick<
     MergeQueue,
-    "status" | "initialize" | "propose" | "invalidate" | "prepare" | "confirm"
+    "status" | "propose" | "invalidate" | "prepare" | "confirm"
   > &
     Pick<Validator, "stage"> &
-    Pick<Writer, "admit">;
+    Pick<Writer, "initialize" | "admit" | "reconcile"> & {
+      git: (
+        ...args: ["setMode" | "setRemote", string] | ["pushCount"]
+      ) => Promise<number | void>;
+    };
   async function call<K extends keyof Methods>(
     method: K,
     ...args: Parameters<Methods[K]>
@@ -141,7 +183,7 @@ async function proof(c: Candidate) {
 test("32 candidates validate independently and land in parent order", async (t) => {
   const { call, mf } = await runtime();
   t.after(() => mf.dispose());
-  await call("initialize", base);
+  await call("initialize");
   const batches: Candidate[] = [];
   for (let n = 1; n <= 32; n++)
     batches.push(
@@ -153,16 +195,16 @@ test("32 candidates validate independently and land in parent order", async (t) 
   await assert.rejects(call("prepare", 2, Date.now()), /not first/);
   await call("stage", 1, await proof(batches[0]!));
   for (const c of batches) {
-    const intent = await call("admit", c.attempt);
-    assert.equal(intent.tip, c.commits[0]);
-    await call("confirm", c.attempt, intent.tip);
+    assert.equal(await call("admit", c.attempt), "landed");
   }
-  assert.equal((await call("status")).head, undefined);
+  const landed = await call("status");
+  assert.equal(landed.head, undefined);
+  assert.equal(landed.base, batches.at(-1)!.commits[0]);
 });
 test("invalidating a parent rejects its previously prepared descendants", async (t) => {
   const { call, mf } = await runtime();
   t.after(() => mf.dispose());
-  await call("initialize", base);
+  await call("initialize");
   const a = await call("propose", 1, proposed(1));
   await assert.rejects(call("propose", 1, proposed(2)), /queue changed/);
   await assert.rejects(call("propose", 2, proposed(2)), /wrong base/);
@@ -178,7 +220,7 @@ test("invalidating a parent rejects its previously prepared descendants", async 
 test("admission expires without a push, and a fresh check can succeed", async (t) => {
   const { call, mf } = await runtime();
   t.after(() => mf.dispose());
-  await call("initialize", base);
+  await call("initialize");
   const a = await call("propose", 1, proposed(1));
   await call("stage", 1, await proof(a));
   for (const name of ["PRIMARY", "MIRROR"]) {
@@ -202,7 +244,7 @@ test("admission expires without a push, and a fresh check can succeed", async (t
 test("reject forged, expired and mismatched signatures and conflicting replicas", async (t) => {
   const { call, mf } = await runtime();
   t.after(() => mf.dispose());
-  await call("initialize", base);
+  await call("initialize");
   const a = await call("propose", 1, proposed(1));
   const tokens = await proof(a);
   const data = { ...a, snapshot: "b".repeat(64), root: "c".repeat(64) };
@@ -233,45 +275,114 @@ test("reject forged, expired and mismatched signatures and conflicting replicas"
   assert.equal((await call("status")).intent, undefined);
 });
 
-test("a restart preserves the pending push until Git confirms the exact tip", async (t) => {
+test("an uncertain push stays locked across a restart until the trusted read shows the tip", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pipeline-"));
   let worker = await runtime(dir);
   t.after(async () => {
     await worker.mf.dispose();
     await rm(dir, { recursive: true, force: true });
   });
-  await worker.call("initialize", base);
+  await worker.call("initialize");
   const a = await worker.call("propose", 1, proposed(1));
-  const tokens = await proof(a);
-  await worker.call("stage", 1, tokens);
-  await worker.call("stage", 1, tokens);
-  const intent = await worker.call("prepare", 1, Date.now());
+  await worker.call("stage", 1, await proof(a));
+  await worker.call("git", "setMode", "unknown");
+  assert.equal(await worker.call("admit", 1), "locked");
   await worker.mf.dispose();
   worker = await runtime(dir);
   assert.equal((await worker.call("status")).intent, 1);
-  await assert.rejects(worker.call("prepare", 1, Date.now()), /pending/);
-  await worker.call("confirm", 1, intent.tip);
-  assert.equal((await worker.call("status")).base, intent.tip);
+  await assert.rejects(worker.call("admit", 1), /push pending/);
+  assert.equal(await worker.call("reconcile"), "locked");
+  await worker.call("git", "setRemote", "5".repeat(40));
+  assert.equal(await worker.call("reconcile"), "locked");
+  await worker.call("git", "setRemote", a.commits[0]!);
+  assert.equal(await worker.call("reconcile"), "landed");
+  assert.equal(await worker.call("git", "pushCount"), 0);
+  assert.equal((await worker.call("status")).base, a.commits[0]);
 });
 
-test("concurrent prepares produce one intent", async (t) => {
+test("a rejected or expired push releases the suffix", async (t) => {
   const { call, mf } = await runtime();
   t.after(() => mf.dispose());
-  await call("initialize", base);
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  await call("propose", 2, proposed(3, a.commits[0]));
+  await call("git", "setMode", "rejected");
+  assert.equal(await call("admit", 1), "rejected");
+  let status = await call("status");
+  assert.equal(status.intent, undefined);
+  assert.equal(status.head, undefined);
+  assert.equal(status.base, base);
+  const b = await call("propose", status.version, proposed(2));
+  await call("stage", b.attempt, await proof(b));
+  await call("git", "setMode", "expired");
+  assert.equal(await call("admit", b.attempt), "expired");
+  status = await call("status");
+  assert.equal(status.intent, undefined);
+  assert.equal(status.head, undefined);
+  assert.equal(status.base, base);
+});
+
+test("a failed send stays locked and never resends", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  await call("git", "setMode", "throw");
+  await assert.rejects(call("admit", 1), /git unavailable/);
+  assert.equal((await call("status")).intent, 1);
+  await assert.rejects(call("admit", 1), /push pending/);
+  await call("git", "setMode", "read-throw");
+  await assert.rejects(call("reconcile"), /read failed/);
+  assert.equal((await call("status")).intent, 1);
+  await call("git", "setMode", "accepted");
+  assert.equal(await call("reconcile"), "locked");
+  await call("git", "setRemote", a.commits[0]!);
+  assert.equal(await call("reconcile"), "landed");
+  assert.equal((await call("status")).base, a.commits[0]);
+});
+
+test("initialization takes the base from the trusted read only", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  const start = "d".repeat(40);
+  await call("git", "setRemote", start);
+  await call("initialize");
+  await assert.rejects(call("initialize"), /already initialized/);
+  assert.equal(await call("reconcile"), "idle");
+  const status = await call("status");
+  assert.equal(status.base, start);
+  assert.equal(status.parent, start);
+  const a = await call("propose", status.version, proposed(1, start));
+  await call("stage", a.attempt, await proof(a));
+  assert.equal(await call("admit", a.attempt), "landed");
+  assert.equal((await call("status")).base, a.commits[0]);
+});
+
+test("concurrent admits produce one landed push", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  await call("initialize");
   const a = await call("propose", 1, proposed(1));
   await call("stage", 1, await proof(a));
   const results = await Promise.allSettled([
-    call("prepare", 1, Date.now()),
-    call("prepare", 1, Date.now()),
+    call("admit", 1),
+    call("admit", 1),
   ]);
-  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
-  assert.equal((await call("status")).intent, 1);
+  const ok = results.filter((r) => r.status === "fulfilled");
+  assert.equal(await call("git", "pushCount"), 1);
+  assert.equal(ok.length, 1);
+  assert.equal(ok[0]!.value, "landed");
+  const status = await call("status");
+  assert.equal(status.intent, undefined);
+  assert.equal(status.base, a.commits[0]);
 });
 
 test("review and verification cannot share a key", async (t) => {
   const { call, mf } = await runtime(undefined, review.publicKey);
   t.after(() => mf.dispose());
-  await call("initialize", base);
+  await call("initialize");
   const a = await call("propose", 1, proposed(1));
   await assert.rejects(call("stage", 1, await proof(a)), /independent keys/);
 });
@@ -279,7 +390,7 @@ test("review and verification cannot share a key", async (t) => {
 test("a slow read cannot leave a late intent", async (t) => {
   const { call, mf } = await runtime(undefined, verifier.publicKey, true);
   t.after(() => mf.dispose());
-  await call("initialize", base);
+  await call("initialize");
   await call("propose", 1, proposed(1));
   await assert.rejects(call("prepare", 1, Date.now() - 1900), /deadline/);
   assert.equal((await call("status")).head, undefined);
@@ -289,7 +400,7 @@ test("a slow read cannot leave a late intent", async (t) => {
 test("a duplicate PR rolls back the reservation and cancellation frees its members", async (t) => {
   const { call, mf } = await runtime();
   t.after(() => mf.dispose());
-  await call("initialize", base);
+  await call("initialize");
   const a = await call("propose", 1, proposed(1));
   const b = proposed(2, a.commits[0]);
   await assert.rejects(
@@ -299,4 +410,20 @@ test("a duplicate PR rolls back the reservation and cancellation frees its membe
   assert.equal((await call("propose", 2, b)).attempt, 2);
   assert.equal(await call("invalidate", 2), 1);
   assert.equal((await call("propose", 4, b)).attempt, 3);
+});
+
+test("an unavailable ancestry check preserves both staged attempts", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  const b = await call("propose", 2, proposed(2, a.commits[0]));
+  await call("stage", 1, await proof(a));
+  await call("stage", 2, await proof(b));
+  await call("git", "setMode", "unavailable");
+  assert.equal(await call("admit", 1), "unavailable");
+  assert.equal(await call("reconcile"), "idle");
+  await call("git", "setMode", "accepted");
+  assert.equal(await call("admit", 1), "landed");
+  assert.equal(await call("admit", 2), "landed");
 });
