@@ -18,6 +18,29 @@ The tests run the Workers in workerd with local SQLite and R2. They generate
 temporary key pairs. Git transport tests use disposable local repositories.
 Only the test bundle exposes internal methods over HTTP. The bundle command does a dry run.
 
+## Preview GitHub pull requests
+
+The intake Worker has no writer, builder, signing or publishing bindings.
+Keep it private during setup. The checked-in [configuration](intake.jsonc)
+has no public route. Configure a dedicated webhook secret
+(`GITHUB_WEBHOOK_SECRET`) and a repository-scoped token with pull request
+read access (`GITHUB_READ_TOKEN`). Set `GITHUB_REPOSITORY` to `owner/name`,
+`GITHUB_REPOSITORY_ID` to its numeric ID as a string, `GITHUB_BRANCH` to the
+target branch and `POLICY` to the installed policy's SHA-256 digest.
+
+The only HTTP endpoint is `POST /github`. Use JSON pull request events.
+A 202 acknowledges durable receipt. An alarm reads the latest PR from
+GitHub, so an old notification cannot supply an old commit for a build.
+The private `PreviewReader.status(pr)` binding returns the last preview
+for that PR. A pending or ignored preview supplies no change.
+
+A ready preview describes an open, non-draft, single-commit PR from the
+same repository targeting the configured branch. It does not establish
+approval or prove that the head is a direct child of the current base.
+Only the local rehearsal passes a preview to the coordinator. Before live
+admission, prepare and validate the exact commit chain, check for missed
+events and recheck approvals. No webhook route is deployed by this test.
+
 ## Rehearse one RPM change
 
 Pipeline CI runs the unit tests and bundle checks. Run this separate rehearsal
@@ -42,7 +65,8 @@ against accidental version drift and assumes a trusted installation. Both
 rpmx commands run in isolated network namespaces because staged builds
 cannot use the rpmx `--offline` option.
 
-The rehearsal bumps the release in a temporary Git repository, packages
+The rehearsal bumps the release in a temporary Git repository, submits
+a signed PR event, reads the resulting preview, packages
 the license from the candidate commit and signs the result with two temporary
 keys. The validator, writer and Git Worker run in workerd. The test simulates
 GitHub token issuance and approvals. A conditional Git ref update moves only

@@ -10,7 +10,7 @@
     "rehearse": "bash test/rehearse.sh",
     "check": "tsc --noEmit && prettier --check src test",
     "test": "node --test test/*.test.ts",
-    "bundle": "wrangler deploy --dry-run --no-autoconfig -c validator.jsonc && wrangler deploy --dry-run --no-autoconfig -c wrangler.jsonc && wrangler deploy --dry-run --no-autoconfig -c git-worker.jsonc"
+    "bundle": "wrangler deploy --dry-run --no-autoconfig -c validator.jsonc && wrangler deploy --dry-run --no-autoconfig -c wrangler.jsonc && wrangler deploy --dry-run --no-autoconfig -c git-worker.jsonc && wrangler deploy --dry-run --no-autoconfig -c intake.jsonc"
   },
   "dependencies": {
     "jose": "6.3.1",
