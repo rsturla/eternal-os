@@ -265,3 +265,34 @@ cold caches. Require all five checks before opening the queue.
 If capacity falls short, tune the limiting resource and repeat. Never skip
 a gate. Verify the first snapshot and rehearse recovery before reopening.
 These are proposed tests. No throughput result has been measured.
+
+## Implementation decisions after the Durable Objects review
+
+- The writer allocates increasing attempt IDs per branch. A proposal carries
+  the expected queue version. The writer checks current heads, branch rules,
+  checks and reviews before issuing a push. Periodic resync checks the same
+  data even if GitHub webhooks stop. Invalidate on drift.
+- Require distinct verifier and reviewer keys on the same evidence. Bind the
+  repository, branch, attempt, parent, ordered commits and heads, installed
+  policy, snapshot, evidence root and expiry. Recheck policy, revocation and
+  deadlines at landing and release. The signing service verifies independently.
+- Before sending a push, create an immutable record under the proposed tip in
+  both stores. Include the signed evidence and snapshot digest. A record alone
+  cannot prove landing. Recover from Git and the record even if all notifications
+  are lost. Stop if the last confirmed tip is no longer an ancestor, the branch
+  disappears or either copy disagrees. Reconcile uncertain writes before retry.
+- Claim work and schedule its retry in one storage transaction. Perform network
+  calls outside it. Commit results only for the same claim. Apply delivery IDs
+  to private calls too. After bounded retries quarantine failed deliveries and
+  alert. Keep the version marker permanently and retain delivery records through
+  queue retention plus retry time and clock skew.
+- Group subscribers by shard. Request a shared job once per shard. Use random
+  leases bound to the worker, with ten-minute expiry and renewal. Verify input
+  partitions by digest. Limit a shard to 500 entries. On timeout reject the
+  attempt and release its slots. Keep a failed shared pin out of the ready
+  queue while unrelated changes proceed. Require a reviewed repair before the
+  coupled set lands. Never silently exclude a broken image.
+- Test notification loss, stale heads, branch rewrites, signing outages, missing
+  replicas and delayed messages after pruning. Measure queue pressure and
+  subscriber counts alongside object traffic. Split dispatch queues by pool
+  and platform when measured limits require it.

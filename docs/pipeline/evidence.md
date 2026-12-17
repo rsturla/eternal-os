@@ -38,7 +38,7 @@ predecessors. Its merge limits govern how many passing PRs land together.
 They do not combine their validation builds. Thirty individual PRs can
 therefore still require thirty cumulative checks.
 
-Choose a coordinator-owned queue to freeze several independent PRs into one
+Choose a custom queue to freeze several independent PRs into one
 validation unit and bind the resulting snapshot to exact rebased commits.
 The coordinator schedules builds. The private Git writer owns the ordered
 branch queue and its two validation slots. Keep review, discussion and
