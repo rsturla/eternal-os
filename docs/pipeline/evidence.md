@@ -1,7 +1,7 @@
 # Evidence and design review
 
 These are precedents for individual decisions. No source demonstrates this
-entire design at Eternal's target load. See the [qualification plan](implementation.md#7-qualify-the-system)
+entire design at Eternal's target load. See the [qualification plan](implementation.md#5-load-test)
 for the measurements needed before reopening the repository.
 
 ## Where to put the queue
@@ -70,15 +70,15 @@ in the load test even if every build runs elsewhere.
 
 ## Independent RITS reviews
 
-Each model researched a separate area and then reviewed the same initial
-[design](README.md) for scale, repository usability and security. The table
+Each model researched a separate area and then reviewed the same
+initial proposal for scale, repository usability and security. The table
 records the objections and resulting changes. These were design reviews.
 The models did not certify the revised protocols or run the proposed tests.
 
 | Reviewer | Main objection | Resolution |
 | --- | --- | --- |
-| GLM 5.3 | Deep speculation collapses under churn. The writer and planner can silently limit throughput or coverage. | Bound speculation, split attempts and landing windows. Budget combined validation and independently verify affected work. |
-| Inkling 2 Small | A checksum cannot recover an unavailable upstream. Stale admissions, partial mirrors and skipped releases can break clients. | Replicate inputs, fence old epochs, expire admissions, retain pinned generations and test the real upgrade jump. |
+| GLM 5.3 | Deep speculation collapses under churn. The writer and planner can silently limit throughput or coverage. | Start with one batch at a time. Budget combined validation and independently verify affected work. |
+| Inkling 2 Small | A checksum cannot recover an unavailable upstream. Stale admissions, partial mirrors and skipped releases can break clients. | Replicate inputs, expire approvals, retain pinned releases and test the actual upgrade. |
 | Muse Spark Open | A hostile manifest, poisoned cache or overpowered coordinator can turn PR promotion into a release compromise. | Isolate parsing and caches, bind owner reviews to heads, require two independent signatures and isolate the writer. |
 
 Two suggestions require qualification. Disjoint work still needs a fresh
