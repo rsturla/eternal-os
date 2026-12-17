@@ -11,6 +11,8 @@ import { rehearsalRuntime } from "./rehearsal-runtime.ts";
 import { buildRpm, stageRpm } from "./local-rpm.ts";
 import { runChange } from "../src/one-change.ts";
 import { previewBuilder } from "../src/preview-build.ts";
+import { pullPreview } from "../src/pull-preview.ts";
+import { sandboxPreview } from "../src/sandbox-preview.ts";
 
 async function sandbox(repo: string, withdraw: boolean) {
   const git = (...args: string[]) =>
@@ -231,3 +233,63 @@ test(
     t.diagnostic("Preview RPM sha256:" + receipt.snapshot);
   },
 );
+
+test("the sandbox acknowledges only after packaging and rechecking the PR", async (t) => {
+  const repo = await mkdtemp(join(tmpdir(), "pipeline-smoke-"));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const { head, parent, main } = await sandbox(repo, false);
+  const work = join(repo, "build");
+  await mkdir(work);
+  const expected = {
+    pr: 1,
+    parent: "1".repeat(40),
+    head: "2".repeat(40),
+    policy: "a".repeat(64),
+  };
+  const steps: string[] = [];
+  const run = sandboxPreview(
+    expected,
+    async (pr) => {
+      assert.equal(pr, 1);
+      steps.push("read");
+      return expected;
+    },
+    async () => {
+      steps.push("build");
+      return buildRpm(repo, head, work);
+    },
+  );
+  const body = Buffer.from(
+    JSON.stringify({ change: expected, version: 1 }),
+  ).toString("base64");
+  const consumed = await pullPreview(
+    { account: "a".repeat(32), queue: "b".repeat(32), token: "test" },
+    async (message) => {
+      const receipt = await run(message);
+      assert.match(receipt.snapshot, /^[a-f0-9]{64}$/);
+    },
+    async (url, init) => {
+      if (String(url).endsWith("/pull")) {
+        steps.push("pull");
+        return Response.json({
+          success: true,
+          result: {
+            messages: [{ id: "d".repeat(32), body, lease_id: "lease" }],
+          },
+        });
+      }
+      steps.push("ack");
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        acks: [{ lease_id: "lease" }],
+        retries: [],
+      });
+      return Response.json({
+        success: true,
+        result: { ackCount: 1, retryCount: 0 },
+      });
+    },
+  );
+  assert.equal(consumed, true);
+  assert.deepEqual(steps, ["pull", "read", "build", "read", "ack"]);
+  assert.equal(main(), parent);
+});

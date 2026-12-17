@@ -1,0 +1,72 @@
+// Single-use staging probe. Only operator-pinned local inputs reach rpmx.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { sha, positiveInteger } from "../src/evidence.ts";
+import { readChange, validateTarget } from "../src/pull-request.ts";
+import { pullPreview } from "../src/pull-preview.ts";
+import { sandboxPreview } from "../src/sandbox-preview.ts";
+import { buildRpm } from "./local-rpm.ts";
+
+function required(name: string) {
+  const value = process.env[name];
+  assert.ok(value, "Missing " + name);
+  return value;
+}
+const github = {
+  GITHUB_REPOSITORY: required("GITHUB_REPOSITORY"),
+  GITHUB_REPOSITORY_ID: required("GITHUB_REPOSITORY_ID"),
+  GITHUB_BRANCH: required("GITHUB_BRANCH"),
+  GITHUB_READ_TOKEN: required("GITHUB_READ_TOKEN"),
+  POLICY: required("POLICY"),
+};
+validateTarget(github);
+const expected = {
+  pr: positiveInteger.parse(Number(required("SANDBOX_PR"))),
+  parent: sha.parse(required("SANDBOX_PARENT")),
+  head: sha.parse(required("SANDBOX_HEAD")),
+  policy: github.POLICY,
+};
+const fixture = sha.parse(required("FIXTURE_COMMIT"));
+const queue = {
+  account: required("CLOUDFLARE_ACCOUNT_ID"),
+  queue: required("PREVIEW_QUEUE_ID"),
+  token: required("CLOUDFLARE_API_TOKEN"),
+};
+
+const run = sandboxPreview(
+  expected,
+  (pr) => readChange(github, pr),
+  async () => {
+    const work = await mkdtemp(join(tmpdir(), "sandbox-rpm-"));
+    try {
+      return await buildRpm("../..", fixture, work);
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  },
+);
+
+const deadline = Date.now() + 120000;
+while (true) {
+  const consumed = await pullPreview(queue, async (message) => {
+    const { root, snapshot } = await run(message);
+    console.log(
+      JSON.stringify({
+        event: "sandbox-build",
+        pr: expected.pr,
+        head: expected.head,
+        fixture,
+        root,
+        snapshot,
+      }),
+    );
+  });
+  if (consumed) break;
+  if (Date.now() >= deadline)
+    throw new Error("No preview received within two minutes");
+  await delay(2000);
+}
+console.log("Acknowledged one sandbox preview");
