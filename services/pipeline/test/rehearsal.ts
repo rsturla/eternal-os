@@ -13,7 +13,7 @@ import { buildRpm, stageRpm } from "./local-rpm.ts";
 import { runChange } from "../src/one-change.ts";
 import { previewBuilder } from "../src/preview-build.ts";
 import { pullPreview } from "../src/pull-preview.ts";
-import { sandboxPreview } from "../src/sandbox-preview.ts";
+import { releaseStore } from "./release-store.ts";
 
 async function sandbox(repo: string, withdraw: boolean) {
   const git = (...args: string[]) =>
@@ -137,15 +137,33 @@ for (const withdraw of [false, true]) {
     t.after(() => runtime.dispose());
     const { writer, validator, sign } = runtime;
     await writer.initialize();
-    const work = join(repo, "build"),
-      destination = join(repo, "staging");
-    await mkdir(work);
+    const destination = join(repo, "staging");
+    const dir = join(repo, "verified");
+    const inputs = {
+      repositoryId: "1",
+      branch: "main",
+      fixture: parent,
+      change,
+    };
+    const preview = await releaseStore(dir, inputs).preview(
+      { change, version: 1 },
+      async () => change,
+      (work) =>
+        buildReleasePreview(work, { local: repo }, change, {
+          repo,
+          commit: parent,
+        }),
+    );
+    assert.equal(preview.reused, false);
+    // A new coordinator gets only the durable directory and pinned inputs.
+    const restarted = releaseStore(dir, inputs);
     const outcome = await runChange(change, {
       writer,
       validator,
       sign,
-      build: async () => buildRpm(repo, head, work),
+      build: restarted.forCandidate,
       publish: async (admission, rpm) => {
+        assert.equal(admission.snapshot, preview.snapshot);
         assert.equal(main(), head);
         assert.deepEqual(
           await runtime.record(head),
@@ -240,8 +258,6 @@ test("the sandbox fetches the exact PR release bump and rechecks it before ackno
   const repo = await mkdtemp(join(tmpdir(), "pipeline-smoke-"));
   t.after(() => rm(repo, { recursive: true, force: true }));
   const { head, parent, main } = await sandbox(repo, false);
-  const work = join(repo, "build");
-  await mkdir(work);
   const expected = {
     pr: 1,
     parent,
@@ -256,46 +272,60 @@ test("the sandbox fetches the exact PR release bump and rechecks it before ackno
     commit: parent,
   });
   const steps: string[] = [];
-  const run = sandboxPreview(
-    expected,
-    async (pr) => {
-      assert.equal(pr, 1);
-      steps.push("read");
-      return expected;
-    },
-    async () => {
-      steps.push("build");
-      const built = await buildReleasePreview(work, { local: repo }, expected, {
-        repo,
-        commit: parent,
-      });
-      assert.notEqual(
-        built.root,
-        original.root,
-        "input root must bind the PR recipe commit",
-      );
-      assert.notEqual(
-        built.snapshot,
-        original.snapshot,
-        "release bump must change the RPM",
-      );
-      const release = execFileSync(
-        "rpm",
-        ["-qp", "--qf", "%{RELEASE}", built.rpm],
-        { encoding: "utf8" },
-      );
-      const recipe = await readFile(
-        join(repo, "packages/basesystem/package.yaml"),
-        "utf8",
-      );
-      assert.equal(
-        release,
-        recipe.match(/^  release: (\d+)$/m)?.[1] + ".eternal",
-      );
-      t.diagnostic("Built basesystem release " + release + " from " + head);
-      return built;
-    },
-  );
+  const dir = join(repo, "verified");
+  const inputs = {
+    repositoryId: "1",
+    branch: "main",
+    fixture: parent,
+    change: expected,
+  };
+  const store = releaseStore(dir, inputs);
+  const run = (message: unknown) =>
+    store.preview(
+      message,
+      async (pr) => {
+        assert.equal(pr, 1);
+        steps.push("read");
+        return expected;
+      },
+      async (work) => {
+        steps.push("build");
+        const built = await buildReleasePreview(
+          work,
+          { local: repo },
+          expected,
+          {
+            repo,
+            commit: parent,
+          },
+        );
+        assert.notEqual(
+          built.root,
+          original.root,
+          "input root must bind the PR recipe commit",
+        );
+        assert.notEqual(
+          built.snapshot,
+          original.snapshot,
+          "release bump must change the RPM",
+        );
+        const release = execFileSync(
+          "rpm",
+          ["-qp", "--qf", "%{RELEASE}", built.rpm],
+          { encoding: "utf8" },
+        );
+        const recipe = await readFile(
+          join(repo, "packages/basesystem/package.yaml"),
+          "utf8",
+        );
+        assert.equal(
+          release,
+          recipe.match(/^  release: (\d+)$/m)?.[1] + ".eternal",
+        );
+        t.diagnostic("Built basesystem release " + release + " from " + head);
+        return built;
+      },
+    );
   const body = Buffer.from(
     JSON.stringify({ change: expected, version: 1 }),
   ).toString("base64");
@@ -328,5 +358,51 @@ test("the sandbox fetches the exact PR release bump and rechecks it before ackno
   );
   assert.equal(consumed, true);
   assert.deepEqual(steps, ["pull", "read", "build", "read", "ack"]);
+  const cached = execFileSync(
+    process.execPath,
+    ["test/replay-preview.ts", dir, JSON.stringify(inputs)],
+    {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        RPMX: process.env.RPMX,
+        RPMX_SHA256: process.env.RPMX_SHA256,
+      },
+    },
+  );
+  const candidate = {
+    attempt: 2,
+    policy: expected.policy,
+    parent,
+    commits: [head],
+    heads: [{ pr: 1, head }],
+  };
+  await assert.rejects(
+    store.forCandidate({ ...candidate, parent: head }),
+    /does not match/,
+  );
+  const saved = await store.forCandidate(candidate);
+  assert.equal(saved.snapshot, cached);
+  const other = releaseStore(join(repo, "withdrawn"), inputs);
+  let reads = 0;
+  await assert.rejects(
+    other.preview(
+      { change: expected, version: 1 },
+      async () => (++reads === 1 ? expected : null),
+      async () => saved,
+    ),
+    /stale/,
+  );
+  await assert.rejects(other.forCandidate(candidate), /missing verified build/);
+  await writeFile(saved.rpm, "corrupt");
+  await assert.rejects(store.forCandidate(candidate));
+  await assert.rejects(
+    store.preview(
+      { change: expected, version: 3 },
+      async () => null,
+      async () => saved,
+    ),
+    /stale/,
+  );
   assert.equal(main(), parent);
 });

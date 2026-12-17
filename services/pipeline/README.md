@@ -87,9 +87,9 @@ A preview is advisory. A missed webhook can leave it stale. Never use
 its output as admission evidence or run arbitrary PR recipes on this host.
 The test removes the RPM when it finishes.
 
-The sandbox has no queue binding. Live use still needs an isolated native
-runner, a trusted source checkout, and durable handling of duplicate
-deliveries across runner restarts.
+The default sandbox deployment has no queue binding. The release runner
+below can reuse work across restarts on the same host. Separate hosts
+still need shared storage and coordination.
 
 ### Verify a staging delivery
 
@@ -149,24 +149,28 @@ message with identical inputs can trigger the same smoke build. The default
 `SANDBOX_MODE=fixture` uses the PR as a trigger and packages the pinned
 local recipe. To build the PR recipe, use the release mode below.
 Packaging runs without network access or inherited API credentials.
-The runner removes the temporary RPM, prints the fixture commit and
-digests, then requests acknowledgement. Cloudflare can omit the
+In fixture mode the runner removes the temporary RPM. Release mode saves
+the verified RPM as described below. Both modes print the fixture commit
+and digests before requesting acknowledgement. Cloudflare can omit the
 [acknowledgement counts](https://developers.cloudflare.com/api/resources/queues/subresources/messages/methods/ack/).
 When present, they must report one acknowledgement and zero retries.
 A build or recheck failure skips the acknowledgement request.
 The smoke build uses a 60-second lease. If the runner stops or the
 acknowledgement fails, redelivery can repeat a successful build. Check
-the queue and rerun the command after fixing the error. There is no
-durable result store, signing, merge or publication.
+the queue and rerun the command after fixing the error. The sandbox
+runner cannot sign, merge or publish.
 
 Close the PR and confirm the target branch stayed unchanged. Remove the
 producer from the sandbox deployment before deleting the temporary queue.
 
 ### Build a basesystem release bump from a PR
 
-Use the same dedicated sandbox queue and pins. Set `SANDBOX_MODE=release`
-and grant the runner's local GitHub token read access to repository contents
-as well as pull requests. The runner fetches `refs/pull/<number>/head`
+Use the same dedicated sandbox queue and pins. Set `PREVIEW_STORE` to an
+absolute path on persistent local disk, outside the checkout and scratch
+directories. Use a private directory owned by the runner account. Set
+`SANDBOX_MODE=release` and grant the runner's local GitHub token read
+access to repository contents as well as pull requests. On a cache miss,
+the runner fetches `refs/pull/<number>/head`
 into a temporary bare repository. The head must match the pin and have
 the expected base as its only parent. The only allowed edit is incrementing
 the release by one in `packages/basesystem/package.yaml`. The recipe at
@@ -174,11 +178,33 @@ the release by one in `packages/basesystem/package.yaml`. The recipe at
 
 The candidate supplies just the verified recipe. The pinned local commit
 supplies the profile and license. The runner stages the license itself.
-The release check requires all script bytes to match the trusted recipe.
+The release check compares the complete recipe except for the increment.
 Git fetches and unpacks objects on the host before validation. The fetch
 has a 20-second timeout and no separate byte limit. Host RPM and cpio
 tools check the package identity and license before cleanup. This is a
 staged package test. It does not run a full source build or installation test.
+
+### Reuse a verified release build
+
+The runner saves the RPM and validation record together after the second
+PR read and before it acknowledges the queue message. The record binds
+the repository ID, branch, PR number, base, head, policy, fixture commit
+and pinned rpmx binary digest to the input and RPM digests. A new process
+on the same host can reuse an exact match. It rechecks the PR on each
+side of the lookup. A miss starts a build. Corruption or a conflicting
+write stops the run. Investigate the entry before removing it.
+
+The local admission rehearsal uses the stored RPM only for an exact
+single-change candidate. It recomputes the input digest, checks the RPM
+bytes, and requests new proofs for each attempt. Stored builds contain
+no approvals or signing keys. A failed approval check still blocks
+publication.
+
+This store trusts the local filesystem and its writer. Keep other users
+and untrusted builds out. It has no replication, automatic collection or
+protection against a malicious writer replacing both files. It covers
+process restarts on a persistent disk. Production needs independent
+verification and durable artifact replication before admission.
 
 ## Rehearse one RPM change
 
@@ -207,8 +233,9 @@ This leaves time for Git and GitHub calls during the 60-second preview
 lease. Repository indexing runs only in the local publication rehearsal.
 
 The rehearsal bumps the release in a temporary Git repository, submits
-a signed PR event, reads the resulting preview, packages
-the license from the candidate commit and signs the result with two temporary
+a signed PR event and packages the trusted license with the verified
+candidate recipe. It stores the RPM before entering the merge queue.
+The coordinator loads the RPM and signs a new attempt with two temporary
 keys. The validator, writer and Git Worker run in workerd. The test simulates
 GitHub token issuance and approvals. A conditional Git ref update moves only
 the temporary branch. The test compares the two local R2 landing records,
@@ -222,7 +249,10 @@ The two build-only tests exercise automatic dispatch and the release
 runner separately. The latter fetches a disposable PR ref and checks
 that the release bump changes both the input digest and the RPM digest.
 It checks the packaged release number and the order of GitHub reads,
-packaging and acknowledgement. Neither test needs a live queue.
+packaging and acknowledgement. A second Node process repeats the preview
+with the build callback disabled. It must return the same digest. The
+test also checks that corrupted RPMs and stale PRs cannot be reused.
+Neither test needs a live queue.
 
 This exercises one prepared, single-commit change. The staged build skips
 build-root provisioning and installed-system tests. The local signers share a
