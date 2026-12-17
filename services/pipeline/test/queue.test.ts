@@ -7,6 +7,7 @@ import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Log, LogLevel } from "miniflare";
 import { SignJWT, generateKeyPair, exportSPKI } from "jose";
 import { signRecovery } from "../src/sign-recovery.ts";
+import { rotatingService } from "../src/rotating-service.ts";
 import { gitService } from "../src/git-service.ts";
 import type { Git } from "../src/git.ts";
 import type Validator from "../src/validator.ts";
@@ -417,6 +418,56 @@ test("alarm scheduling failure leaves no intent and never sends", async (t) => {
   await assert.rejects(call("admit", 1), /alarm unavailable/);
   assert.equal((await call("status")).intent, undefined);
   assert.equal(await call("git", "pushCount"), 0);
+});
+
+test("an alarm confirms a pending push after credential rotation", async (t) => {
+  let remote = base;
+  let pushes = 0;
+  const git: Git = {
+    read: async () => remote,
+    async push(intent) {
+      pushes++;
+      remote = intent.tip;
+      return "accepted";
+    },
+  };
+  let token = "original";
+  const adapter = rotatingService(
+    {
+      gitDir: "/unused",
+      branch: "main",
+      repository: "fixture/repo",
+      requiredChecks: [],
+    },
+    async () => ({
+      token,
+      expiresAt: Date.now() + (token === "original" ? 120_000 : 3600_000),
+    }),
+    (_, credential) =>
+      gitService(git, async (_heads, _deadline, phase) =>
+        phase === "confirmation" && credential.token === "original"
+          ? "unavailable"
+          : "approved",
+      ),
+  );
+  await adapter.refresh();
+  const worker = await runtime(
+    undefined,
+    verifier.publicKey,
+    false,
+    adapter.fetch,
+  );
+  t.after(() => worker.mf.dispose());
+  const { call } = worker;
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  assert.equal(await call("admit", 1), "locked");
+  token = "renewed";
+  await adapter.refresh();
+  await runAutomaticAlarm(worker);
+  assert.equal((await call("status")).base, a.commits[0]);
+  assert.equal(pushes, 1);
 });
 
 test("a successor with a lost reply settles on its own alarm without resending", async (t) => {
