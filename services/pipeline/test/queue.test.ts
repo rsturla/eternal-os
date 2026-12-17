@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Log, LogLevel } from "miniflare";
 import { SignJWT, generateKeyPair, exportSPKI } from "jose";
+import { signRecovery } from "../src/sign-recovery.ts";
 import { gitService } from "../src/git-service.ts";
 import type { Git } from "../src/git.ts";
 import type Validator from "../src/validator.ts";
@@ -17,7 +18,8 @@ const scope = "test/eternal/main",
   policy = "a".repeat(64);
 const base = "0".repeat(40);
 const review = await generateKeyPair("ES256"),
-  verifier = await generateKeyPair("ES256");
+  verifier = await generateKeyPair("ES256"),
+  recoveryKey = await generateKeyPair("ES256");
 const gitDouble = `
 let mode = "accepted";
 let verifyMode = "approved";
@@ -68,7 +70,7 @@ const bundle = await build({
  try {
  let target = env.QUEUE.getByName(env.SCOPE)
  if (method === "stage") target = env.VALIDATOR
- if (["initialize", "admit", "reconcile"].includes(method)) target = new Writer(ctx, env)
+ if (["initialize", "admit", "reconcile", "recover", "recoveryRecord"].includes(method)) target = new Writer(ctx, env)
  if (method === "git") {
    const name = args.shift()
    const reply = await env.GIT.fetch("https://git.internal/" + name, { method: "POST", body: JSON.stringify(args) })
@@ -106,6 +108,7 @@ async function runtime(
     POLICY: policy,
     REVIEW_KEY: await exportSPKI(review.publicKey),
     VERIFIER_KEY: await exportSPKI(verifierKey),
+    RECOVERY_KEY: await exportSPKI(recoveryKey.publicKey),
   };
   const mf = new Miniflare({
     ...convertV4MiniflareOptions({
@@ -154,7 +157,10 @@ async function runtime(
     "status" | "propose" | "invalidate" | "prepare" | "confirm"
   > &
     Pick<Validator, "stage"> &
-    Pick<Writer, "initialize" | "admit" | "reconcile"> & {
+    Pick<
+      Writer,
+      "initialize" | "admit" | "reconcile" | "recover" | "recoveryRecord"
+    > & {
       git: (
         ...args:
           | ["setMode" | "setRemote" | "setVerify", string]
@@ -204,6 +210,42 @@ async function proof(c: Candidate) {
     review: await sign(data, "review", review.privateKey),
     verification: await sign(data, "verifier", verifier.privateKey),
   };
+}
+type Runtime = Awaited<ReturnType<typeof runtime>>;
+// Sign an operator recovery request. Options replace the defaults.
+function recoverySign(
+  claims: {
+    attempt: number;
+    tip: string;
+    version: number;
+    policy: string;
+    reason: string;
+  },
+  options: {
+    key?: CryptoKey;
+    issuer?: string;
+    audience?: string;
+    subject?: string;
+    expiry?: string;
+  } = {},
+) {
+  return new SignJWT({ ...claims })
+    .setProtectedHeader({ alg: "ES256" })
+    .setIssuer(options.issuer ?? "recovery")
+    .setAudience(options.audience ?? scope)
+    .setSubject(options.subject ?? "on-call")
+    .setIssuedAt()
+    .setExpirationTime(options.expiry ?? "3m")
+    .sign(options.key ?? recoveryKey.privateKey);
+}
+// Land one attempt, then freeze the branch on a late rejection.
+async function frozenBranch(worker: Runtime) {
+  await worker.call("initialize");
+  const a = await worker.call("propose", 1, proposed(1));
+  await worker.call("stage", 1, await proof(a));
+  await worker.call("git", "setVerify", "rejected");
+  assert.equal(await worker.call("admit", 1), "frozen");
+  return a;
 }
 test("32 candidates validate independently and land in parent order", async (t) => {
   const { call, mf } = await runtime();
@@ -693,4 +735,281 @@ test("admission and reconciliation share a single post-push decision", async (t)
   ]);
   assert.equal(checks, 2);
   assert.equal((await call("status")).base, base);
+});
+
+test("a signed recovery lands once and its audit survives restarts", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pipeline-"));
+  let worker = await runtime(dir);
+  t.after(async () => {
+    await worker.mf.dispose();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const a = await frozenBranch(worker);
+  // The freeze survives a restart and keeps its exact state.
+  await worker.mf.dispose();
+  worker = await runtime(dir, review.publicKey);
+  const frozen = await worker.call("status");
+  assert.deepEqual(frozen.frozen, { id: 1, tip: a.commits[0] });
+  const token = await signRecovery(
+    recoveryKey.privateKey,
+    scope,
+    policy,
+    frozen,
+    "on-call",
+    "incident 42 resolved",
+  );
+  // A restart with duplicated admission keys cannot lift the freeze.
+  await assert.rejects(worker.call("recover", token), /must differ/);
+  assert.deepEqual(await worker.call("status"), frozen);
+  await worker.mf.dispose();
+  worker = await runtime(dir);
+  await worker.call("git", "setRemote", a.commits[0]!);
+  await worker.call("git", "setVerify", "approved");
+  const before = Date.now();
+  assert.equal(await worker.call("recover", token), "landed");
+  const landed = await worker.call("status");
+  assert.equal(landed.base, a.commits[0]);
+  assert.equal(landed.intent, undefined);
+  assert.equal(landed.frozen, undefined);
+  assert.equal(landed.head, undefined);
+  // Recovery never pushes. The restart reset the Git double counter.
+  assert.equal(await worker.call("git", "pushCount"), 0);
+  const record = await worker.call("recoveryRecord", 1);
+  assert.ok(record);
+  assert.deepEqual(record.proposal, a);
+  assert.equal(await worker.call("recoveryRecord", 99), null);
+  assert.equal(record.operator, "on-call");
+  assert.equal(record.reason, "incident 42 resolved");
+  assert.equal(record.version, frozen.version);
+  assert.equal(record.tip, a.commits[0]);
+  assert.equal(record.policy, policy);
+  assert.ok(record.time >= before && record.time <= Date.now());
+  // The same token cannot land twice.
+  await assert.rejects(worker.call("recover", token), /not frozen/);
+  // Both the landing and the audit survive another restart.
+  await worker.mf.dispose();
+  worker = await runtime(dir);
+  assert.deepEqual(await worker.call("status"), landed);
+  assert.deepEqual(await worker.call("recoveryRecord", 1), record);
+  assert.equal(await worker.call("git", "pushCount"), 0);
+});
+
+test("stale or invalid recovery requests leave the branch frozen", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  const a = await frozenBranch({ call, mf });
+  const frozen = await call("status");
+  const claims = {
+    attempt: 1,
+    tip: a.commits[0]!,
+    version: frozen.version,
+    policy,
+    reason: "incident 42 resolved",
+  };
+  // Invalid requests: not signed by the recovery key, wrong issuer or
+  // audience, expired authorization, and not a token at all.
+  await assert.rejects(
+    call("recover", await recoverySign(claims, { key: review.privateKey })),
+  );
+  await assert.rejects(
+    call("recover", await recoverySign(claims, { issuer: "review" })),
+  );
+  await assert.rejects(
+    call("recover", await recoverySign(claims, { audience: "other/scope" })),
+  );
+  await assert.rejects(
+    call("recover", await recoverySign(claims, { expiry: "-1m" })),
+  );
+  await assert.rejects(call("recover", "not a token"));
+  // Stale requests: a precise mismatch with the stored freeze.
+  await assert.rejects(
+    call("recover", await recoverySign({ ...claims, attempt: 2 })),
+    /wrong frozen attempt/,
+  );
+  await assert.rejects(
+    call("recover", await recoverySign({ ...claims, tip: "9".repeat(40) })),
+    /wrong frozen tip/,
+  );
+  await assert.rejects(
+    call("recover", await recoverySign({ ...claims, version: 99 })),
+    /stale version/,
+  );
+  await assert.rejects(
+    call("recover", await recoverySign({ ...claims, policy: "b".repeat(64) })),
+  );
+  await assert.rejects(
+    call("recover", await recoverySign({ ...claims, reason: "" })),
+  );
+  assert.deepEqual(await call("status"), frozen);
+  // No refusal reached the approval check or wrote to Git.
+  assert.equal(await call("git", "verifyCount"), 1);
+  assert.equal(await call("git", "pushCount"), 1);
+  // The branch stays recoverable after every refusal.
+  await call("git", "setVerify", "approved");
+  assert.equal(await call("recover", await recoverySign(claims)), "landed");
+});
+
+test("recovery needs a fresh approval and the exact tip on Git", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  const a = await frozenBranch({ call, mf });
+  const frozen = await call("status");
+  const token = await recoverySign({
+    attempt: 1,
+    tip: a.commits[0]!,
+    version: frozen.version,
+    policy,
+    reason: "incident 42 resolved",
+  });
+  // A check that is not APPROVED refuses recovery.
+  for (const mode of ["unavailable", "expired", "rejected"]) {
+    await call("git", "setVerify", mode);
+    await assert.rejects(call("recover", token), /not approved/);
+    assert.deepEqual(await call("status"), frozen);
+  }
+  for (const mode of ["malformed", "throw"]) {
+    await call("git", "setVerify", mode);
+    await assert.rejects(call("recover", token), /verify/);
+    assert.deepEqual(await call("status"), frozen);
+  }
+  // Approval alone cannot resolve an unreadable or divergent branch.
+  await call("git", "setVerify", "approved");
+  await call("git", "setMode", "read-throw");
+  await assert.rejects(call("recover", token), /read failed/);
+  assert.deepEqual(await call("status"), frozen);
+  assert.equal(await call("recoveryRecord", 1), null);
+  await call("git", "setMode", "accepted");
+  await call("git", "setRemote", "5".repeat(40));
+  await assert.rejects(call("recover", token), /divergent git/);
+  assert.deepEqual(await call("status"), frozen);
+  assert.equal(await call("recoveryRecord", 1), null);
+  // The exact tip lands. Recovery never pushes.
+  assert.equal(await call("git", "pushCount"), 1);
+  await call("git", "setRemote", a.commits[0]!);
+  assert.equal(await call("recover", token), "landed");
+  assert.equal(await call("git", "pushCount"), 1);
+  const landed = await call("status");
+  assert.equal(landed.base, a.commits[0]);
+  assert.equal(landed.intent, undefined);
+  assert.equal(landed.frozen, undefined);
+});
+
+test("concurrent recoveries share no decision and a replay cannot land twice", async (t) => {
+  let remote = base;
+  let sends = 0;
+  let checks = 0;
+  let started!: () => void;
+  let release!: () => void;
+  const startedCall = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Admission approves the push, confirmation freezes the branch, and the
+  // first recovery blocks inside its approval check.
+  const service = gitService(
+    {
+      async read() {
+        return remote;
+      },
+      async push(intent) {
+        sends++;
+        remote = intent.tip;
+        return "accepted";
+      },
+    },
+    async () => {
+      checks++;
+      if (checks === 1) return "approved";
+      if (checks === 2) return "rejected";
+      if (checks === 3) {
+        started();
+        await blocked;
+      }
+      return "approved";
+    },
+  );
+  const { call, mf } = await runtime(
+    undefined,
+    verifier.publicKey,
+    false,
+    service,
+  );
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  assert.equal(await call("admit", 1), "frozen");
+  const frozen = await call("status");
+  const token = await recoverySign({
+    attempt: 1,
+    tip: a.commits[0]!,
+    version: frozen.version,
+    policy,
+    reason: "incident 42 resolved",
+  });
+  // The first recovery blocks inside the approval check.
+  const first = call("recover", token);
+  await startedCall;
+  // A concurrent recovery lands while the first one waits.
+  assert.equal(await call("recover", token), "landed");
+  release();
+  await assert.rejects(first, /not frozen/);
+  const landed = await call("status");
+  assert.equal(landed.base, a.commits[0]);
+  assert.equal(landed.intent, undefined);
+  assert.equal(landed.frozen, undefined);
+  // One admission push. Every recovery only checked and read.
+  assert.equal(sends, 1);
+  assert.equal(checks, 4);
+  // The spent token cannot land again.
+  await assert.rejects(call("recover", token), /not frozen/);
+  const record = await call("recoveryRecord", 1);
+  assert.ok(record);
+  assert.deepEqual(record, {
+    proposal: a,
+    id: 1,
+    operator: "on-call",
+    reason: "incident 42 resolved",
+    version: frozen.version,
+    tip: a.commits[0],
+    time: record.time,
+    policy,
+  });
+});
+
+test("recovery lands only the frozen head and keeps ids monotonic", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  const b = await call("propose", 2, proposed(2, a.commits[0]));
+  await call("stage", 2, await proof(b));
+  await call("git", "setVerify", "rejected");
+  assert.equal(await call("admit", 1), "frozen");
+  const frozen = await call("status");
+  const token = await recoverySign({
+    attempt: 1,
+    tip: a.commits[0]!,
+    version: frozen.version,
+    policy,
+    reason: "incident 42 resolved",
+  });
+  await call("git", "setVerify", "approved");
+  assert.equal(await call("recover", token), "landed");
+  let landed = await call("status");
+  assert.equal(landed.base, a.commits[0]);
+  assert.equal(landed.head?.id, 2);
+  assert.equal(landed.intent, undefined);
+  assert.equal(landed.frozen, undefined);
+  // The staged successor lands on the recovered base.
+  assert.equal(await call("admit", 2), "landed");
+  landed = await call("status");
+  assert.equal(landed.base, b.commits[0]);
+  assert.equal(landed.head, undefined);
+  // Monotonic ids: the next proposal continues past every used id.
+  const c = await call("propose", landed.version, proposed(3, b.commits[0]));
+  assert.equal(c.attempt, 3);
 });
