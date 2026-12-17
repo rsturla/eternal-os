@@ -75,7 +75,7 @@ export class Preview extends DurableObject<PullRequestEnv> {
       result = { state: "failed", change: null };
     }
 
-    await this.ctx.storage.transaction(async (txn) => {
+    const committedResult = await this.ctx.storage.transaction(async (txn) => {
       const current = await txn.get<State>("state");
       // Even a replay after digest eviction must supersede the earlier read.
       if (
@@ -93,6 +93,18 @@ export class Preview extends DurableObject<PullRequestEnv> {
         current.result = result;
       }
       await txn.put("state", current);
+      return current.result?.state;
     });
+
+    if (committedResult) {
+      console.info(
+        JSON.stringify({
+          event: "pr-preview",
+          pr: state.pr,
+          version: state.version,
+          state: committedResult,
+        }),
+      );
+    }
   }
 }
