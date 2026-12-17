@@ -18,15 +18,23 @@ A snapshot lists the exact inputs, artifacts and test results for a batch.
 Unchanged files carry over by digest. The next batch uses this snapshot
 immediately, even if the public release is still catching up.
 
-## What keeps it fast?
+## What if 10,000 images share a base?
 
-Group related bot updates before opening PRs. Give each image its own lock.
-If two images change and one needs a new RPM, only that image and its
-dependants need to redo work that used the old RPM.
+Pin the base digest once. Each image references that pin and locks its own
+dependencies. A security update changes **one pin in one PR**. The coordinator
+shows reviewers the affected images and schedules builds for both platforms.
+The release switches once, after all required images pass.
 
-Keep slow rebuilds out of the ready queue until their artifacts are available.
-Start without speculative merges. Measure how many changes each batch can
-land per second before adding more machinery.
+| Bottleneck | From day one |
+| --- | --- |
+| Merge queue | Prepare builds in parallel. Reuse verified results and test the combined batch before landing. |
+| Shared dependencies | Run large rebuilds outside the ready queue. Reserve workers for unrelated changes on each platform. |
+| GitHub | Group bot updates before opening PRs. Report one summary per PR and keep task details in the coordinator. |
+| Storage and transfers | Share layers by digest. Fetch only missing bytes and protect active snapshots from deletion. |
+| Planning | Index consumers of each input. Follow affected dependencies without scanning every image. |
+
+Make this update a [launch test](implementation.md#launch-criteria). Start with
+one batch at a time. Add speculative validation only if measurements justify it.
 
 ## What happens on failure?
 
