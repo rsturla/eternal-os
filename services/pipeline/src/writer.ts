@@ -10,9 +10,15 @@ import {
   type Admission,
 } from "./evidence.ts";
 import type Validator from "./validator.ts";
+import type { Git } from "./git.ts";
 
 export const admissionMs = 2000;
-type State = { version: number; last: number; base: string; intent?: number };
+type State = {
+  version: number;
+  last: number;
+  base: string;
+  intent?: number;
+};
 type Entry = { id: number; tip: string };
 type Env = Trust & { VALIDATOR: Service<Validator> };
 
@@ -164,6 +170,18 @@ export class MergeQueue extends DurableObject<Env> {
     this.#save(state);
     return { attempt: id, parent: data.parent, tip: tip(data), sendBefore };
   }
+  // Only a definite non-write can release the intent without observing Git.
+  unsent(id: number, reason: "unavailable" | "expired" | "rejected") {
+    const state = this.#state();
+    requireState(state.intent === id, "no pending push");
+    return this.ctx.storage.transactionSync(() => {
+      delete state.intent;
+      if (reason !== "unavailable") {
+        this.ctx.storage.sql.exec("DELETE FROM chain WHERE id>=?", id);
+      }
+      this.#save(state);
+    });
+  }
   confirm(id: number, observed: string) {
     const state = this.#state();
     requireState(
@@ -179,8 +197,11 @@ export class MergeQueue extends DurableObject<Env> {
   }
 }
 
+export type Outcome =
+  "landed" | "rejected" | "expired" | "locked" | "unavailable";
+
 export default class Writer extends WorkerEntrypoint<
-  Env & { QUEUE: DurableObjectNamespace<MergeQueue> }
+  Env & { QUEUE: DurableObjectNamespace<MergeQueue>; GIT: Git }
 > {
   get #queue() {
     return this.env.QUEUE.getByName(this.env.SCOPE);
@@ -191,8 +212,40 @@ export default class Writer extends WorkerEntrypoint<
   propose(version: number, input: unknown) {
     return this.#queue.propose(version, input);
   }
+  // The base comes from a trusted read. The caller gives no tip.
+  async initialize() {
+    return this.#queue.initialize(await this.env.GIT.read());
+  }
+  // Resolve a pending push by trusted read only. Never sends again.
+  async reconcile() {
+    const { intent, head } = await this.#queue.status();
+    if (!intent) return "idle";
+    requireState(head?.id === intent, "missing pending attempt");
+    return this.#observe(intent, head.tip);
+  }
   // Stamp at ingress so waiting for the branch object consumes the same budget.
-  admit(attempt: number) {
-    return this.#queue.prepare(attempt, Date.now());
+  async admit(attempt: number): Promise<Outcome> {
+    const intent = await this.#queue.prepare(attempt, Date.now());
+    const result =
+      Date.now() >= intent.sendBefore
+        ? "expired"
+        : await this.env.GIT.push(intent);
+    if (
+      result === "rejected" ||
+      result === "expired" ||
+      result === "unavailable"
+    ) {
+      await this.#queue.unsent(intent.attempt, result);
+      return result;
+    }
+    // "accepted" and "unknown" both need the exact tip from a trusted read.
+    return this.#observe(intent.attempt, intent.tip);
+  }
+  // Confirm only when the trusted read shows the exact tip.
+  async #observe(id: number, tip: string): Promise<"locked" | "landed"> {
+    const observed = await this.env.GIT.read();
+    if (observed !== tip) return "locked";
+    await this.#queue.confirm(id, observed);
+    return "landed";
   }
 }
