@@ -1,4 +1,4 @@
-// Single-use staging probe. Only operator-pinned local inputs reach rpmx.
+// Single-use staging probe. PR builds require an exact release bump.
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { sha, positiveInteger } from "../src/evidence.ts";
 import { readChange, validateTarget } from "../src/pull-request.ts";
 import { pullPreview } from "../src/pull-preview.ts";
 import { sandboxPreview } from "../src/sandbox-preview.ts";
+import { buildReleasePreview } from "./pr-rpm.ts";
 import { buildRpm } from "./local-rpm.ts";
 
 function required(name: string) {
@@ -30,6 +31,8 @@ const expected = {
   policy: github.POLICY,
 };
 const fixture = sha.parse(required("FIXTURE_COMMIT"));
+const mode = process.env.SANDBOX_MODE ?? "fixture";
+assert.ok(mode === "fixture" || mode === "release");
 const queue = {
   account: required("CLOUDFLARE_ACCOUNT_ID"),
   queue: required("PREVIEW_QUEUE_ID"),
@@ -42,11 +45,19 @@ const run = sandboxPreview(
   async () => {
     const work = await mkdtemp(join(tmpdir(), "sandbox-rpm-"));
     try {
-      return await buildRpm(
-        join(import.meta.dirname, "../../.."),
-        fixture,
-        work,
-      );
+      const repo = join(import.meta.dirname, "../../..");
+      if (mode === "release") {
+        return await buildReleasePreview(
+          work,
+          {
+            repository: github.GITHUB_REPOSITORY,
+            token: github.GITHUB_READ_TOKEN,
+          },
+          expected,
+          { repo, commit: fixture },
+        );
+      }
+      return await buildRpm(repo, fixture, work);
     } finally {
       await rm(work, { recursive: true, force: true });
     }
@@ -60,6 +71,7 @@ while (true) {
     console.log(
       JSON.stringify({
         event: "sandbox-build",
+        mode,
         pr: expected.pr,
         head: expected.head,
         fixture,

@@ -81,7 +81,7 @@ function git(
 // A fresh environment per GitHub command. No inherited Git overrides: the
 // user, global and system configurations stay off, prompts stay disabled, and
 // the token appears only as a URL-scoped extra header for github.com.
-function gitEnv(): Env {
+export function gitEnv(): Env {
   return {
     PATH: process.env.PATH,
     GIT_TERMINAL_PROMPT: "0",
@@ -94,7 +94,7 @@ function gitEnv(): Env {
   };
 }
 
-function githubEnv(token: string): Env {
+export function githubEnv(token: string): Env {
   const credential = Buffer.from(`x-access-token:${token}`).toString("base64");
   return {
     ...gitEnv(),
