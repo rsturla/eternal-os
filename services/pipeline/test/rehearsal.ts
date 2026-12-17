@@ -6,6 +6,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { intakeRuntime, pullRequest } from "./intake-runtime.ts";
 import { rehearsalRuntime } from "./rehearsal-runtime.ts";
 import { buildRpm, stageRpm } from "./local-rpm.ts";
 import { runChange } from "../src/one-change.ts";
@@ -119,37 +120,42 @@ for (const withdraw of [false, true]) {
     const repo = await mkdtemp(join(tmpdir(), "pipeline-rehearsal-"));
     t.after(() => rm(repo, { recursive: true, force: true }));
     const { github, main, parent, head } = await sandbox(repo, withdraw);
+    const pr = pullRequest(parent, head);
+    const intake = await intakeRuntime(async () => Response.json(pr));
+    t.after(() => intake.dispose());
+    assert.equal(await intake.deliver(pr), 202);
+    const { change } = await intake.settled();
+    assert.ok(change);
+    // Only this local fixture owns the prepared commit and can hand it to the writer.
+    assert.deepEqual(change, { pr: 1, parent, head, policy: "a".repeat(64) });
     const runtime = await rehearsalRuntime(github);
     t.after(() => runtime.dispose());
-    const { writer, validator, policy, sign } = runtime;
+    const { writer, validator, sign } = runtime;
     await writer.initialize();
     const work = join(repo, "build"),
       destination = join(repo, "staging");
     await mkdir(work);
-    const outcome = await runChange(
-      { pr: 1, parent, head, policy },
-      {
-        writer,
-        validator,
-        sign,
-        build: async () => buildRpm(repo, head, work),
-        publish: async (admission, rpm) => {
-          assert.equal(main(), head);
-          assert.deepEqual(
-            await runtime.record(head),
-            await validator.ready(admission.attempt),
-          );
-          await assert.rejects(
-            stageRpm(rpm, "0".repeat(64), destination),
-            /RPM digest mismatch/,
-          );
-          await stageRpm(rpm, admission.snapshot, destination);
-          t.diagnostic(
-            "Landed " + head + " and staged RPM sha256:" + admission.snapshot,
-          );
-        },
+    const outcome = await runChange(change, {
+      writer,
+      validator,
+      sign,
+      build: async () => buildRpm(repo, head, work),
+      publish: async (admission, rpm) => {
+        assert.equal(main(), head);
+        assert.deepEqual(
+          await runtime.record(head),
+          await validator.ready(admission.attempt),
+        );
+        await assert.rejects(
+          stageRpm(rpm, "0".repeat(64), destination),
+          /RPM digest mismatch/,
+        );
+        await stageRpm(rpm, admission.snapshot, destination);
+        t.diagnostic(
+          "Landed " + head + " and staged RPM sha256:" + admission.snapshot,
+        );
       },
-    );
+    });
     assert.equal(main(), head);
     if (withdraw) {
       assert.equal(outcome, "frozen");

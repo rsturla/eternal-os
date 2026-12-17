@@ -1,0 +1,12 @@
+{
+  "name": "eternal-pipeline-intake-dev",
+  "main": "src/intake.ts",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "PREVIEWS", "class_name": "Preview" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Preview"] }],
+  "secrets": { "required": ["GITHUB_WEBHOOK_SECRET", "GITHUB_READ_TOKEN"] },
+}
