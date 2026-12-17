@@ -1,0 +1,166 @@
+// Stand in for GitHub only. The Git Worker still handles the App token,
+// approval queries, conditional mutation and post-landing read-back.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { rehearsalRuntime } from "./rehearsal-runtime.ts";
+import { buildRpm, stageRpm } from "./local-rpm.ts";
+import { runChange } from "../src/one-change.ts";
+
+async function sandbox(repo: string, withdraw: boolean) {
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: repo, GIT_CONFIG_NOSYSTEM: "1" },
+    }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Rehearsal");
+  git("config", "user.email", "test@example.invalid");
+  for (const path of ["packages/basesystem", "profiles/native.profile.yaml"]) {
+    await cp("../../" + path, join(repo, path), { recursive: true });
+  }
+  git("add", "packages", "profiles");
+  git("commit", "-qm", "base");
+  const parent = git("rev-parse", "HEAD");
+  git("switch", "-qc", "change");
+  const recipe = join(repo, "packages/basesystem/package.yaml");
+  const source = await readFile(recipe, "utf8");
+  await writeFile(
+    recipe,
+    source.replace(
+      /^(  release: )([0-9]+)$/m,
+      (_, prefix, n) => prefix + (Number(n) + 1),
+    ),
+  );
+  git("commit", "-qam", "bump basesystem release");
+  const head = git("rev-parse", "HEAD");
+  const main = () => git("rev-parse", "refs/heads/main");
+  let pushes = 0;
+  const github = async (request: Request) => {
+    if (request.url.startsWith("https://api.github.com/app/installations/"))
+      return Response.json(
+        {
+          token: "mock",
+          expires_at: new Date(Date.now() + 3600000).toISOString(),
+        },
+        { status: 201 },
+      );
+    assert.equal(request.url, "https://api.github.com/graphql");
+    assert.equal(request.headers.get("Authorization"), "Bearer mock");
+    const { query, variables } = (await request.json()) as {
+      query: string;
+      variables: {
+        p0?: number;
+        input?: {
+          clientMutationId: string;
+          refUpdates: unknown[];
+          repositoryId: string;
+        };
+      };
+    };
+    if (query.includes("pullRequest(")) {
+      assert.equal(variables.p0, 1);
+      const p0 = {
+        state: main() === head ? "MERGED" : "OPEN",
+        isDraft: false,
+        baseRefName: "main",
+        headRefOid: head,
+        reviewDecision:
+          withdraw && main() === head ? "REVIEW_REQUIRED" : "APPROVED",
+        author: { login: "author" },
+        latestOpinionatedReviews: {
+          pageInfo: { hasNextPage: false },
+          nodes: [
+            {
+              state: "APPROVED",
+              commit: { oid: head },
+              author: { __typename: "User", login: "reviewer" },
+            },
+          ],
+        },
+      };
+      return Response.json({ data: { repository: { id: "R_exact", p0 } } });
+    }
+    if (variables.input) {
+      assert.equal(++pushes, 1);
+      const { clientMutationId, repositoryId, refUpdates } = variables.input;
+      assert.equal(repositoryId, "R_exact");
+      assert.deepEqual(refUpdates, [
+        {
+          name: "refs/heads/main",
+          beforeOid: parent,
+          afterOid: head,
+          force: false,
+        },
+      ]);
+      git("update-ref", "refs/heads/main", head, parent);
+      return Response.json({ data: { updateRefs: { clientMutationId } } });
+    }
+    return Response.json({
+      data: {
+        node: {
+          ref: { prefix: "refs/heads/", name: "main", target: { oid: main() } },
+        },
+      },
+    });
+  };
+  return { github, main, parent, head };
+}
+
+for (const withdraw of [false, true]) {
+  const title = withdraw
+    ? "late withdrawal freezes the landing and prevents staging"
+    : "one basesystem change lands and stages the exact tested RPM";
+  test(title, async (t) => {
+    const repo = await mkdtemp(join(tmpdir(), "pipeline-rehearsal-"));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    const { github, main, parent, head } = await sandbox(repo, withdraw);
+    const runtime = await rehearsalRuntime(github);
+    t.after(() => runtime.dispose());
+    const { writer, validator, policy, sign } = runtime;
+    await writer.initialize();
+    const work = join(repo, "build"),
+      destination = join(repo, "staging");
+    await mkdir(work);
+    const outcome = await runChange(
+      { pr: 1, parent, head, policy },
+      {
+        writer,
+        validator,
+        sign,
+        build: async () => buildRpm(repo, head, work),
+        publish: async (admission, rpm) => {
+          assert.equal(main(), head);
+          assert.deepEqual(
+            await runtime.record(head),
+            await validator.ready(admission.attempt),
+          );
+          await assert.rejects(
+            stageRpm(rpm, "0".repeat(64), destination),
+            /RPM digest mismatch/,
+          );
+          await stageRpm(rpm, admission.snapshot, destination);
+          t.diagnostic(
+            "Landed " + head + " and staged RPM sha256:" + admission.snapshot,
+          );
+        },
+      },
+    );
+    assert.equal(main(), head);
+    if (withdraw) {
+      assert.equal(outcome, "frozen");
+      assert.equal((await writer.status()).base, parent);
+      await assert.rejects(readFile(destination), { code: "ENOENT" });
+      return;
+    }
+    assert.equal(outcome, "landed");
+    assert.match(
+      await readFile(join(destination, "repodata/repomd.xml"), "utf8"),
+      /<repomd/,
+    );
+  });
+}

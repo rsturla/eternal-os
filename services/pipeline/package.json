@@ -7,6 +7,7 @@
   },
   "scripts": {
     "adapter": "node src/adapter.ts",
+    "rehearse": "node --test test/rehearsal.ts",
     "check": "tsc --noEmit && prettier --check src test",
     "test": "node --test test/*.test.ts",
     "bundle": "wrangler deploy --dry-run --no-autoconfig -c validator.jsonc && wrangler deploy --dry-run --no-autoconfig -c wrangler.jsonc && wrangler deploy --dry-run --no-autoconfig -c git-worker.jsonc"
