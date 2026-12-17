@@ -5,6 +5,7 @@ import type { Intent, Result } from "../src/git-contract.ts";
 import type { InstallationToken } from "../src/github-app.ts";
 import {
   credentialStub,
+  refreshCredential,
   gitWorker,
   parseGitWorkerConfig,
   type GitWorkerEnv,
@@ -290,6 +291,17 @@ test("a credential error does not leak or dispatch a mutation", async () => {
   assert.equal(await (await handle(request("/read"))).json(), "unavailable");
   assert.equal(currentCalls, 2);
   assert.deepEqual(gitCalls, []);
+});
+
+test("invalid request policy blocks dispatch but leaves renewal independent", async () => {
+  const binding = credentialBinding();
+  const env = { ...environment(binding), REQUIRED_CHECKS: "{" };
+  assert.throws(() => gitWorker(env));
+  await refreshCredential(env);
+  assert.equal(binding.name(), '["Iv1.testclient",42,907,"R_exact"]');
+  await assert.rejects(async () =>
+    refreshCredential({ ...env, GITHUB_INSTALLATION_ID: "0" }),
+  );
 });
 
 test("the durable object is named by the exact credential identity tuple", async () => {

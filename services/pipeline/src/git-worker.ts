@@ -21,15 +21,17 @@ const checks = z.array(
     appId: z.int().positive().nullable(),
   }),
 );
-const environment = z.object({
-  GIT_SECRET: z.string().regex(/^[0-9a-f]{64}$/),
-  GITHUB_REPOSITORY: z.string().refine(safeRepository),
-  GITHUB_BRANCH: z.string().refine(safeBranch),
+const credentialConfig = z.object({
   GITHUB_REPOSITORY_NODE_ID: z.string().trim().min(1),
   GITHUB_APP_CLIENT_ID: z.string().trim().min(1),
   GITHUB_INSTALLATION_ID: positiveId(),
   GITHUB_REPOSITORY_ID: positiveId(),
   GITHUB_APP_PRIVATE_KEY: z.string().trim().min(1),
+});
+const environment = credentialConfig.extend({
+  GIT_SECRET: z.string().regex(/^[0-9a-f]{64}$/),
+  GITHUB_REPOSITORY: z.string().refine(safeRepository),
+  GITHUB_BRANCH: z.string().refine(safeBranch),
   REQUIRED_CHECKS: z.string(),
 });
 
@@ -69,6 +71,7 @@ function authorized(request: Request, expected: string) {
 }
 
 function unavailable(path: string) {
+  // HTTP 200 with "unavailable" confirms no write began. A failed reply locks the writer.
   return Response.json("unavailable", {
     status: path === "/push" ? 200 : 503,
   });
@@ -85,7 +88,14 @@ export function parseGitWorkerConfig(env: GitWorkerEnv): ParsedGitWorkerEnv {
   };
 }
 
-export function credentialStub(env: ParsedGitWorkerEnv): CredentialStub {
+export function refreshCredential(env: GitWorkerEnv) {
+  const target = credentialConfig.parse(env);
+  return credentialStub({ ...target, CREDENTIAL: env.CREDENTIAL }).refresh();
+}
+
+export function credentialStub(
+  env: z.output<typeof credentialConfig> & Pick<GitWorkerEnv, "CREDENTIAL">,
+): CredentialStub {
   const name = JSON.stringify([
     env.GITHUB_APP_CLIENT_ID,
     Number(env.GITHUB_INSTALLATION_ID),

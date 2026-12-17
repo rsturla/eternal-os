@@ -1,8 +1,7 @@
 import { Credential } from "./credential.ts";
 import {
-  credentialStub,
+  refreshCredential,
   gitWorker,
-  parseGitWorkerConfig,
   type GitWorkerEnv,
 } from "./git-worker.ts";
 
@@ -13,6 +12,6 @@ export default {
     return gitWorker(env)(request);
   },
   async scheduled(_event: ScheduledEvent, env: GitWorkerEnv): Promise<void> {
-    await credentialStub(parseGitWorkerConfig(env)).refresh();
+    await refreshCredential(env);
   },
 };

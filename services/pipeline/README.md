@@ -161,6 +161,7 @@ whose outcome is unknown.
 Use `git-worker.jsonc` for the private service. The development writer
 configuration binds `GIT` to that Worker alongside `VALIDATOR`.
 Keep both Workers private and give only the writer access.
+Supply non-secret settings through Wrangler deployment variables.
 Set the same `GIT_SECRET` on both Workers. Configure the Git Worker with
 `GITHUB_REPOSITORY` (owner/name), `GITHUB_BRANCH`, the opaque GraphQL
 `GITHUB_REPOSITORY_NODE_ID` and `REQUIRED_CHECKS` as described below.
@@ -176,11 +177,16 @@ installation to the sandbox and grant contents write plus read access to
 pull requests, checks and statuses. The private key can mint tokens for
 other installations of the same App, so use a dedicated staging App.
 
+When migrating an existing sandbox, pause admission, remove the old
+`GITHUB_INSTALLATION_TOKEN` and `GITHUB_INSTALLATION_TOKEN_EXPIRES_AT`
+secrets and revoke the previous token or wait for it to expire.
+
 Once a minute the Git Worker checks whether the installation token has
 five minutes or less remaining. Its private Durable Object holds the
 current token across restarts. A failed renewal leaves that token in place.
-Alert on scheduled failures. With 30 seconds or less remaining the adapter
-stops using the token. New pushes return `unavailable` and pending landings
+Alert on failed cron events in Workers Observability. With 30 seconds or less remaining the adapter
+stops using the token. A push reply of HTTP 200 with `unavailable` confirms
+that no write started. Reads and verification return HTTP 503. Pending landings
 stay locked until the writer can read and verify them again. Requests
 never mint credentials or retry a mutation.
 
