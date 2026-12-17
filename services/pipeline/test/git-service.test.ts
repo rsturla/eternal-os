@@ -66,7 +66,12 @@ test("an expired credential skips the approval request", async (t) => {
     throw Error("unexpected request");
   });
   const handle = githubService(
-    { gitDir: "/unused", branch: "main", repository: "fixture/repo" },
+    {
+      gitDir: "/unused",
+      branch: "main",
+      repository: "fixture/repo",
+      requiredChecks: [],
+    },
     { token: "fixture", expiresAt: 1 },
   );
   const reply = await handle(
@@ -77,4 +82,29 @@ test("an expired credential skips the approval request", async (t) => {
   );
   assert.equal(await reply.json(), "unavailable");
   assert.equal(request.mock.callCount(), 0);
+});
+
+test("post-push verification only reads decisions for the frozen heads", async () => {
+  const unexpected = async (): Promise<never> =>
+    assert.fail("unexpected Git operation");
+  const handler = gitService(
+    { read: unexpected, push: unexpected },
+    async (heads, deadline) => {
+      assert.deepEqual(heads, intent.heads);
+      assert.ok(deadline > Date.now());
+      return "rejected";
+    },
+  );
+  const verify = (body: unknown) =>
+    handler(
+      new Request("https://git.internal/verify", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    );
+  assert.equal((await verify(intent)).status, 400);
+  assert.equal(
+    await (await verify({ heads: intent.heads })).json(),
+    "rejected",
+  );
 });

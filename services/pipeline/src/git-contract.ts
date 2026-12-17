@@ -10,6 +10,7 @@ export const result = z.enum([
   "unavailable",
 ]);
 export type Result = z.infer<typeof result>;
+export const verifyRequest = z.strictObject({ heads: proposal.shape.heads });
 export const pushRequest = z.strictObject({
   attempt: z.int().positive(),
   parent: sha,

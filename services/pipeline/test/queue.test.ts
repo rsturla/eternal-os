@@ -20,7 +20,9 @@ const review = await generateKeyPair("ES256"),
   verifier = await generateKeyPair("ES256");
 const gitDouble = `
 let mode = "accepted";
+let verifyMode = "approved";
 let pushes = 0;
+let verifies = 0;
 let remote = ${JSON.stringify(base)};
 const arg = async (request) => (await request.json())[0];
 export default {
@@ -40,9 +42,18 @@ export default {
       remote = intent.tip;
       return Response.json("accepted");
     }
+    if (path === "/verify") {
+      verifies++;
+      await request.json();
+      if (verifyMode === "throw") return new Response(null, { status: 500 });
+      if (verifyMode === "malformed") return Response.json({ nope: true });
+      return Response.json(verifyMode);
+    }
     if (path === "/setMode") { mode = await arg(request); return Response.json(null); }
+    if (path === "/setVerify") { verifyMode = await arg(request); return Response.json(null); }
     if (path === "/setRemote") { remote = await arg(request); return Response.json(null); }
     if (path === "/pushCount") return Response.json(pushes);
+    if (path === "/verifyCount") return Response.json(verifies);
     return new Response(null, { status: 404 });
   },
 };`;
@@ -145,7 +156,10 @@ async function runtime(
     Pick<Validator, "stage"> &
     Pick<Writer, "initialize" | "admit" | "reconcile"> & {
       git: (
-        ...args: ["setMode" | "setRemote", string] | ["pushCount"]
+        ...args:
+          | ["setMode" | "setRemote" | "setVerify", string]
+          | ["pushCount"]
+          | ["verifyCount"]
       ) => Promise<number | void>;
     };
   async function call<K extends keyof Methods>(
@@ -456,14 +470,15 @@ test("the private Git service rechecks the signed heads before it sends", async 
       return "accepted";
     },
   };
+  const service = gitService(git, async (heads, sendBefore) => {
+    seen.push({ heads, sendBefore });
+    return decision;
+  });
   const { call, mf } = await runtime(
     undefined,
     verifier.publicKey,
     false,
-    gitService(git, async (heads, sendBefore) => {
-      seen.push({ heads, sendBefore });
-      return decision;
-    }),
+    service,
   );
   t.after(() => mf.dispose());
   await call("initialize");
@@ -490,12 +505,15 @@ test("the private Git service rechecks the signed heads before it sends", async 
   decision = "approved";
   assert.equal(await call("admit", b.attempt), "landed");
   assert.equal(sent.length, 1);
-  assert.deepEqual(seen.at(-1)!.heads, b.heads);
+  assert.deepEqual(
+    seen.map((entry) => entry.heads),
+    [a.heads, b.heads, b.heads, b.heads],
+  );
   assert.deepEqual(sent[0], {
     attempt: b.attempt,
     parent: base,
     tip: b.commits[0],
-    sendBefore: seen.at(-1)!.sendBefore,
+    sendBefore: seen.at(-2)!.sendBefore,
   });
   assert.equal((await call("status")).base, b.commits[0]);
 });
@@ -503,7 +521,7 @@ test("the private Git service rechecks the signed heads before it sends", async 
 test("a lost private service reply keeps the intent until reconciliation", async (t) => {
   let remote = base;
   let sends = 0;
-  const handler = gitService(
+  const service = gitService(
     {
       async read() {
         return remote;
@@ -520,7 +538,7 @@ test("a lost private service reply keeps the intent until reconciliation", async
     undefined,
     verifier.publicKey,
     false,
-    handler,
+    service,
   );
   t.after(() => mf.dispose());
   await call("initialize");
@@ -530,4 +548,149 @@ test("a lost private service reply keeps the intent until reconciliation", async
   assert.equal((await call("status")).intent, 1);
   assert.equal(await call("reconcile"), "landed");
   assert.equal(sends, 1);
+});
+
+test("a late withdrawal freezes the branch and restored approval cannot unfreeze it", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  await call("git", "setVerify", "rejected");
+  assert.equal(await call("admit", 1), "frozen");
+  assert.equal(await call("git", "pushCount"), 1);
+  let status = await call("status");
+  assert.equal(status.intent, 1);
+  assert.deepEqual(status.frozen, { id: 1, tip: a.commits[0] });
+  assert.equal(status.base, base);
+  await assert.rejects(
+    call("propose", status.version, proposed(2, status.parent)),
+    /branch frozen/,
+  );
+  await assert.rejects(call("invalidate", 1), /branch frozen/);
+  assert.deepEqual(await call("status"), status);
+  // Approval restored. No reconciliation, admission, or confirm unfreezes.
+  await call("git", "setVerify", "approved");
+  assert.equal(await call("reconcile"), "frozen");
+  await assert.rejects(call("admit", 1), /push pending/);
+  assert.equal(await call("confirm", 1, a.commits[0]!), "frozen");
+  status = await call("status");
+  assert.equal(status.intent, 1);
+  assert.deepEqual(status.frozen, { id: 1, tip: a.commits[0] });
+  assert.equal(status.base, base);
+  assert.equal(await call("git", "pushCount"), 1);
+  assert.equal(await call("git", "verifyCount"), 1);
+});
+
+test("recovery detects a withdrawal and the freeze survives another restart", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pipeline-"));
+  let worker = await runtime(dir);
+  t.after(async () => {
+    await worker.mf.dispose();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await worker.call("initialize");
+  const a = await worker.call("propose", 1, proposed(1));
+  await worker.call("stage", 1, await proof(a));
+  await worker.call("git", "setVerify", "unavailable");
+  assert.equal(await worker.call("admit", 1), "locked");
+  await worker.mf.dispose();
+  worker = await runtime(dir);
+  await worker.call("git", "setRemote", a.commits[0]!);
+  await worker.call("git", "setVerify", "rejected");
+  assert.equal(await worker.call("reconcile"), "frozen");
+  assert.equal(await worker.call("git", "pushCount"), 0);
+  await worker.mf.dispose();
+  worker = await runtime(dir);
+  let status = await worker.call("status");
+  assert.equal(status.intent, 1);
+  assert.deepEqual(status.frozen, { id: 1, tip: a.commits[0] });
+  assert.equal(status.base, base);
+  await worker.call("git", "setVerify", "approved");
+  assert.equal(await worker.call("reconcile"), "frozen");
+  status = await worker.call("status");
+  assert.equal(status.intent, 1);
+  assert.deepEqual(status.frozen, { id: 1, tip: a.commits[0] });
+  assert.equal(status.base, base);
+  await assert.rejects(worker.call("admit", 1), /push pending/);
+  assert.equal(await worker.call("git", "pushCount"), 0);
+});
+
+test("a transient verify failure keeps the intent until reconciliation lands", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  await call("git", "setVerify", "unavailable");
+  assert.equal(await call("admit", 1), "locked");
+  assert.equal((await call("status")).intent, 1);
+  assert.equal((await call("status")).frozen, undefined);
+  await call("git", "setVerify", "expired");
+  assert.equal(await call("reconcile"), "locked");
+  await call("git", "setVerify", "malformed");
+  assert.equal(await call("reconcile"), "locked");
+  await call("git", "setVerify", "throw");
+  assert.equal(await call("reconcile"), "locked");
+  assert.equal((await call("status")).intent, 1);
+  await call("git", "setVerify", "approved");
+  assert.equal(await call("reconcile"), "landed");
+  const status = await call("status");
+  assert.equal(status.intent, undefined);
+  assert.equal(status.frozen, undefined);
+  assert.equal(status.base, a.commits[0]);
+  // One push for the whole sequence. Verification never resends.
+  assert.equal(await call("git", "pushCount"), 1);
+});
+
+test("admission and reconciliation share a single post-push decision", async (t) => {
+  let start!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let remote = base;
+  let checks = 0;
+  const handler = gitService(
+    {
+      async read() {
+        return remote;
+      },
+      async push(intent) {
+        remote = intent.tip;
+        return "accepted";
+      },
+    },
+    async () => {
+      checks++;
+      if (checks !== 2) return "approved";
+      start();
+      await blocked;
+      return "rejected";
+    },
+  );
+  const { call, mf } = await runtime(
+    undefined,
+    verifier.publicKey,
+    false,
+    handler,
+  );
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  const admission = call("admit", 1);
+  await started;
+  const recovery = call("reconcile");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  assert.deepEqual(await Promise.all([admission, recovery]), [
+    "frozen",
+    "frozen",
+  ]);
+  assert.equal(checks, 2);
+  assert.equal((await call("status")).base, base);
 });
