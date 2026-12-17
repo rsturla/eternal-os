@@ -30,6 +30,27 @@ illustrates conservative handling of changes that defeat precise analysis.
 For RPMs the difficult case is a new provider. A graph of yesterday's selected
 packages alone cannot show who might choose it tomorrow.
 
+## Queue ownership
+
+[GitHub’s native queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
+already tests successive combinations concurrently and handles failed
+predecessors. Its merge limits govern how many passing PRs land together.
+They do not combine their validation builds. Thirty individual PRs can
+therefore still require thirty cumulative checks.
+
+Choose a coordinator-owned queue to freeze several independent PRs into one
+validation unit and bind the resulting snapshot to exact rebased commits.
+Keep it inside the existing coordinator process. Keep review, discussion
+and check reporting on GitHub. Use one ordered sequence with two validation
+slots and one writer. Avoid a tree of speculative alternatives.
+
+This trades hosted merge enforcement for fewer combined checks and control
+over the exact landed tip. Benchmark both approaches on the same grouped bot
+traffic. If native checks meet the budget and preserve the tested snapshot
+binding, prefer the hosted queue to reduce maintenance. Never run both
+writers on main. If the custom writer cannot enforce branch policy, block
+launch.
+
 ## What makes a distribution usable
 
 | Practice | Decision for Eternal |
@@ -77,7 +98,7 @@ The models did not certify the revised protocols or run the proposed tests.
 
 | Reviewer | Main objection | Resolution |
 | --- | --- | --- |
-| GLM 5.3 | Deep speculation collapses under churn. The writer and planner can silently limit throughput or coverage. | Start with one batch at a time. Budget combined validation and independently verify affected work. |
+| GLM 5.3 | Deep speculation collapses under churn. The writer and planner can silently limit throughput or coverage. | Limit parallel validation to two batches initially. Track wasted work and fall back to one under churn. |
 | Inkling 2 Small | A checksum cannot recover an unavailable upstream. Stale admissions, partial mirrors and skipped releases can break clients. | Replicate inputs, expire approvals, retain pinned releases and test the actual upgrade. |
 | Muse Spark Open | A hostile manifest, poisoned cache or overpowered coordinator can turn PR promotion into a release compromise. | Isolate parsing and caches, bind owner reviews to heads, require two independent signatures and isolate the writer. |
 

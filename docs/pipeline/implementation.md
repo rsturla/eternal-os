@@ -44,19 +44,27 @@ builds, accepted snapshots and supported releases. Recheck references before
 collecting expired objects. Reserve room for a repair build in both stores.
 Pause new bulk work before it can consume that reserve.
 
-## 3. Land one batch at a time
+## 3. Validate batches in parallel and land in order
 
-Group related bot edits before opening PRs. A shared pin gets one PR with all required owner reviews. Update one
-GitHub check per PR at state changes only. Queue API calls within the observed
-installation budget. Back off on throttling and block merges until current
+Group related bot edits before opening PRs. A shared pin gets one PR with
+all required owner reviews. Update one GitHub check per PR at state changes
+only. Queue API calls within the observed installation budget. Back off on throttling and block merges until current
 approvals can be verified.
 
 Limit concurrent bulk jobs on each architecture. Reserve slots for people
 and urgent fixes, and guarantee bulk work a share. Build large changes in
 the background. Once ready, prioritize them by original enqueue time.
-Take the oldest ready group, freeze its
-PR heads and rebase mechanically onto the current main SHA. Return conflicts
-to the author. Replan the combined tree and run the checks from step 1.
+
+Start with two validation slots. In PostgreSQL, record each attempt's ID,
+predecessor, expected parent SHA, ordered PR heads, exact proposed tip,
+tree and policy version. Append the oldest ready group to the last proposed
+tip, or to main if the queue is empty. Rebase once and preserve those commits
+through landing. Return conflicts to the author.
+
+Plan and test each cumulative tree independently against its declared inputs.
+Start successor work as soon as the commits exist. Share identical jobs and
+wait only for required outputs. Give the first batch priority over speculative
+work. Never treat an unverified predecessor as a trusted snapshot.
 Reuse test results only for identical inputs, subjects and test harnesses.
 Always check combined installability and cross-target compatibility. If a
 rebase needs long builds, return that group to preparation and let other
@@ -65,12 +73,31 @@ ready groups proceed. Keep coupled changes together when splitting failures.
 An independent verifier checks plan coverage, results and both architectures.
 Replicate and pin the snapshot and inputs in two failure domains. Bind the
 parent, exact commits, heads, snapshot, policy and expiry to signed evidence
-from the verifier and review authority.
+from the verifier and review authority. Include the attempt ID and reject
+evidence for superseded attempts.
 
-Only the Git writer can advance main. Recheck signatures, current owner
-approvals, heads and policy. Fast-forward only if the parent still matches.
-Otherwise discard the batch decision and replan. Approval withdrawal after
-the final read can race the push. Freeze and investigate late withdrawals.
+Keep scheduling and reconciliation credentials read-only for main. Test
+branch rules in a disposable repository. Require the writer to enforce
+required reviews and checks on the frozen heads and reject other writers,
+deletions and history rewrites. Report the landed commit range on each PR
+and close it after confirming the push.
+
+Only the Git writer can advance main. Serialize the final decision for the
+first active attempt. Recheck signatures, expiry, current owner approvals,
+heads and policy. Fast-forward to the exact tested tip only if the parent
+still matches. Confirm Git before retiring the attempt and filling its slot.
+
+If a batch fails, changes or leaves the queue, invalidate its attempt and
+all successors in one transaction. Reject late completions by attempt ID.
+Cancel unshared jobs and replan the surviving PRs on the last valid tip.
+Never publish a speculative snapshot. If repeated invalidations waste more
+than 10% of worker time over 15 minutes, temporarily admit only one batch.
+Restore parallel validation after a healthy interval.
+
+Persist one push intent per branch before sending it. Serialize cancellation
+with authorization and resolve uncertain pushes before issuing another.
+Approval withdrawal after the final read can race the push. Freeze and
+investigate late withdrawals.
 
 Kill the writer during a push. Before retrying, reconcile Git with the stored
 snapshot by tip SHA. Confirm no partial batch, missing snapshot or duplicate
@@ -92,6 +119,31 @@ version pointing to verified good content. Provide a forward repair for
 already upgraded clients. Revoke compromised keys and quarantine affected
 outputs and dependants before resuming.
 
+### Reconcile from main
+
+Run a reconciliation loop in the coordinator after each landing and on a
+timer to recover missed events. Use the latest landed snapshot as the record
+of what was built. Keep desired versions in an approved update feed separate
+from the exact locks used to build. Default to requiring current inputs.
+
+| Difference | Action |
+| --- | --- |
+| Newer optional dependency available | Allow the locked build within its policy deadline. Group updates by shared pin or owner. |
+| PR changes a lock, source or build input | Require matching results before landing. Never relabel an older artifact. |
+| Revocation, mandatory fix, expired grace period or incompatible runtime | Block affected merges and promotions. Prioritize a repair and assess exposed releases immediately. |
+
+Record the selected digest, target digest, reason and deadline. Recheck
+policy and compatibility at merge and publication. Keep one pending update
+per group in PostgreSQL. Coalesce newer versions without extending the
+original deadline. Freeze queued heads. Retry failed updates with backoff
+and alert the owner before expiry. A failed refresh cannot replace good
+content. Never bypass review or write directly to main from this loop.
+
+Test a v1 image with v2 and v3 arriving during validation. Allow v1 only
+while eligible. Replay duplicate events and restart the coordinator. Require
+one pending refresh, eventual convergence to v3 and no downgrade from a
+stale job. Revoke v1 between merge and release and verify publication stops.
+
 ## 5. Load test
 
 At c8f80384 the repository had 161 package directories. The busiest UTC day
@@ -99,22 +151,30 @@ in a sample of 1,000 commits had 234 commits. Use 161,000 RPM targets and
 234,000 changes/day as stress inputs. Add 10,000 images and 1,000 services.
 Commits are a proxy. Also replay 1,000 times the measured queue arrivals.
 
-**Throughput is changes per batch divided by seconds per batch.** At 2.71
-changes/s, a batch of 30 must finish in under 11.1 seconds on average to
-keep up. At 12/s it gets 2.5 seconds. Count lock edits and PRs separately.
-Grouping helps only if validation time grows more slowly than batch size.
+Measure **landed edits per second** over wall time, including retries and
+waiting. Count PRs and platform jobs separately. With two slots, 30 edits per
+batch and ten seconds per occupied slot, the ideal ceiling is six edits/s.
+A slow writer, shared dependencies or invalidated batches can lower it.
+Compare one and two slots on the same trace. Record validation time by batch
+size, writer time, preparation latency and discarded worker time.
 
 ### Launch criteria
 
-Replay a day of traffic with a 15-minute burst at 12 edits/s. During the
-run, change one base used by 10,000 dual-platform images. Repeat with cold
-caches. Require all five checks before opening the queue.
+Replay a day of traffic with a 15-minute burst at 12 edits/s total. During
+the run, change one base used by 10,000 dual-platform images. Repeat with
+cold caches. Require all five checks before opening the queue.
 
-1. **Merge throughput.** The queue stays bounded at steady load and drains
-   the burst within 30 minutes. For unrelated warm changes, p95 time from
-   ready to landed stays below two minutes during the rebuild. Record
-   preparation time separately so waiting cannot disappear from the report.
-2. **Fan-out.** Account for all 20,000 platform results. Inject one ARM
+1. **Merge throughput.** During the rebuild, sustain twice the steady arrival
+   rate in a separate replay (5.42 edits/s for the sample). In the burst run,
+   drain the backlog within 30 minutes while normal traffic continues.
+   Keep p95 ready-to-land time below two minutes for unrelated warm edits.
+
+   Prove overlap by delaying A until B passes. B must wait, then land without
+   retesting if A lands unchanged. Repeat with A failing, an approval withdrawn
+   and a writer crash. Require zero stale landings or publications. Verify
+   recovery on the actual Git tip and exercise the one-slot fallback.
+2. **Fan-out.** Verify all 20,000 platform results and any additional
+   consumers against the clean plan. Inject one ARM
    failure. Neither main nor the channel may accept a partial update.
    Repair it and finish the update under continued traffic. Reuse unchanged
    successful results. Verify one coordinated release.

@@ -1,8 +1,17 @@
 # Build once, merge in batches, publish later
 
-**Proposal.** Let one external coordinator run the queue. Build PRs in
-parallel. Test one batch at a time against the current main branch. Publish
-the results separately so a slow registry cannot hold up the next batch.
+**Proposal.** Let one external coordinator run the queue. Build PRs
+and validate batches in parallel from day one. Advance main in order.
+Publish separately so a slow registry cannot hold up the next batch.
+
+## Who owns the queue?
+
+Build a small queue inside the coordinator. GitHub hosts PRs, reviews and
+checks. The coordinator groups ready PRs, validates each combined tree once
+and records its snapshot. One restricted Git writer lands the exact tested
+commits. Disable GitHub's merge queue for this branch so there is one writer.
+The [trade-off](evidence.md#queue-ownership) is responsibility for enforcing
+reviews and recovering interrupted writes.
 
 ## From PR to release
 
@@ -17,9 +26,18 @@ A documentation change may need only lint. A library update can trigger
 builds across all three kinds of target. A failed check keeps the PR out of
 the ready queue. Nothing reaches the public release.
 
-### 2. Merge queue — test the combination
+### 2. Merge queue — validate in parallel and land in order
 
-The coordinator rebases approved, ready PRs onto the latest main commit.
+Start with two batches in flight. The coordinator prepares the exact commits
+for batch A on main, then prepares B on the proposed tip of A. Workers test
+**main + A** and **main + A + B** at the same time.
+
+- If B passes first, it waits. Once A lands exactly as tested, B can land
+  without repeating its validation. The coordinator can already start C on B.
+- If A fails or changes, discard B's approval to land. Test B again on its
+  new parent, reusing only results whose inputs still match.
+
+The coordinator freezes the approved PR heads in each batch.
 It resolves dependencies again for the combined tree. For example, suppose
 four PRs passed separately.
 
@@ -51,6 +69,19 @@ destinations serve the required files before switching one signed channel
 pointer. If publication fails, clients keep using the previous version while
 the publisher retries from the same snapshot.
 
+### 4. Main — reconcile routine updates
+
+Suppose an image passes with base v1. While it waits, v2 becomes available.
+If the reviewed lock still selects v1 and policy permits it, merge and ship
+the tested image. The coordinator compares main with the latest approved
+base and opens one follow-up PR for v2. That PR follows the same pipeline.
+If v3 arrives before work starts, one update can cover both releases.
+
+This also works for routine RPM and service dependency refreshes. It does
+not allow an old build to stand in for a changed lock, source or required
+security fix. If the batch already selects v2, the image must match v2.
+Recheck eligibility before publication, even if the merge passed earlier.
+
 ## How images differ from RPMs
 
 Images use the same queue. The unit of promotion is an OCI image index.
@@ -77,14 +108,14 @@ The release switches once, after all required images pass.
 
 | Bottleneck | From day one |
 | --- | --- |
-| Merge queue | Prepare builds in parallel. Reuse verified results and test the combined batch before landing. |
+| Merge queue | Validate two successive batches concurrently. Only the first can advance main. |
 | Shared dependencies | Run large rebuilds outside the ready queue. Reserve workers for unrelated changes on each platform. |
 | GitHub | Group bot updates before opening PRs. Report one summary per PR and keep task details in the coordinator. |
 | Storage and transfers | Share layers by digest. Fetch only missing bytes and protect active snapshots from deletion. |
 | Planning | Index consumers of each input. Follow affected dependencies without scanning every image. |
 
-Make this update a [launch test](implementation.md#launch-criteria). Start with
-one batch at a time. Add speculative validation only if measurements justify it.
+Make this update a [launch test](implementation.md#launch-criteria). Measure how
+many changes actually land while the rebuild runs.
 
 ## What happens on failure?
 
