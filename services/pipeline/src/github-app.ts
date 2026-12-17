@@ -49,7 +49,7 @@ export async function installationToken(
       },
       body: JSON.stringify({
         repository_ids: [config.repositoryId],
-        permissions: { contents: "write" },
+        permissions: { contents: "write", pull_requests: "read" },
       }),
       redirect: "error",
       signal: AbortSignal.timeout(10_000),

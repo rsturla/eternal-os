@@ -33,7 +33,11 @@ Only the test bundle exposes internal methods over HTTP. The bundle command does
    proof, verifies the signatures again and checks the live branch state
    after the asynchronous work. The returned send deadline also respects
    evidence expiry. A timed-out read cannot create a late push intent.
-4. The writer records a pending push before calling Git. The Git adapter
+4. The writer saves a pending push and sends the signed PR numbers and
+   head SHAs with the intent to the private Git service. The service checks
+   all PRs in one GitHub GraphQL request. A closed PR, draft, changed head,
+   different base branch or missing approval blocks the batch.
+5. The Git adapter
    checks ancestry and requires the branch to match the expected parent.
    Only a read of the tested tip confirms the landing.
 
@@ -41,11 +45,15 @@ Only the test bundle exposes internal methods over HTTP. The bundle command does
 
 | Observation | Writer action |
 | --- | --- |
-| Deadline passed before dispatch, the tip diverged, or Git refused the update | Remove the attempt and its dependent suffix. Replan with new IDs and commit tips. |
-| Git could not check ancestry or obtain credentials (`unavailable`) | Clear only the intent. Restore Git access and retry admission with fresh checks. |
+| Deadline passed before the approval check, the tip diverged, or Git refused the update | Remove the attempt and its dependent suffix. Replan with new IDs and commit tips. |
+| GitHub revoked an approval or the PR changed | Reject the batch and replan its successors. |
+| Approval or Git preparation timed out, Git could not check ancestry, or credentials were unavailable (`unavailable`) | Clear only the intent. Restore Git access and retry admission with fresh checks. |
 | Lost reply, interrupted writer or failed read | Keep the intent. Read the branch again without sending another push. |
 | Branch points to the tested tip | Confirm the landing and let the next attempt proceed. |
 | Outcome uncertain and branch still points to the parent or another commit | Keep the branch locked for investigation. A delayed push could still arrive. |
+
+The check reads the latest approval or change request from up to 100 reviewers per PR. If more exist, the writer
+rejects the batch for manual investigation. It never approves a partial list.
 
 If a send throws or returns `locked`, call `reconcile()`. It reads Git and
 never repeats the update. If the branch stays locked, the operator must stop
@@ -73,17 +81,22 @@ process and refresh the token outside the two-second dispatch window.
 const credential = await installationToken({
   clientId, installationId, repositoryId, privateKey,
 });
-const git = new GitCli({
-  gitDir,
-  branch: "main",
-  github: { repository: "owner/repo", ...credential },
-});
+const handler = githubService(
+  { gitDir, branch: "main", repository: "owner/repo" },
+  credential,
+);
 ```
+
+Bind the handler to the writer alone as `GIT`. In Miniflare, pass
+`serviceBindings: { VALIDATOR: "validator", GIT: handler }`. The binding
+is the only access control. The handler does not authenticate callers. Never expose the handler over a public URL. The
+Node process trusts the writer to verify the signatures and bind the
+tested tip to those PRs. An arbitrary caller could supply unrelated heads.
 
 Create a new adapter with a fresh credential before `expiresAt` falls
 within the Git command timeout. If renewal fails, pause dispatch. Use the
 renewed adapter to reconcile pending writes before sending new ones.
-The App requests only contents write access for one repository. Exclude
+The App requests contents write and pull request read access for one repository. Exclude
 workflow changes from admission until a separate policy covers them.
 
 The adapter checks ancestry locally. GitHub must still match the exact
@@ -93,12 +106,22 @@ reply. Keep force pushes and deletion blocked even for the writer App.
 
 ## Before deployment
 
-The Worker tests use a Git double. The two local buckets simulate replicas.
+The Worker tests use a local binding. The two local buckets simulate replicas.
 Use independent storage in production.
 Each Worker needs the same trusted SCOPE, POLICY and two public keys.
 The scope identifies the environment, repository and branch.
 
-Keep the writer disabled until it has a private connection to Git, live
-approval and revocation checks, and verified branch rules. The local tests
+Before enabling a deployment, verify all of the following.
+
+- Only the writer can reach the Node handler through an authenticated
+  private binding. Requests from other services must fail.
+- Branch rules require approvals, dismiss stale reviews and enforce owner
+  requirements. Only the writer can advance the branch. Test that even
+  the writer cannot delete the branch or force a divergent update.
+- The writer verifies required checks and a monitor detects late revocations.
+  Both features are still pending.
+
+Reviews can change between the live read and GitHub accepting the update. A late withdrawal
+requires a freeze and investigation. The local tests
 do not measure GitHub latency. Planning, native builds, dispatch backpressure
 and publication are outside this slice.

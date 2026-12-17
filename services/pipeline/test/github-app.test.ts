@@ -49,7 +49,10 @@ function capturedRequest(token: string, expiry = expires_at) {
     assert.ok(typeof jwt === "string");
     const body = JSON.parse(String(init.body));
     assert.deepEqual(body.repository_ids, [907]);
-    assert.deepEqual(body.permissions, { contents: "write" });
+    assert.deepEqual(body.permissions, {
+      contents: "write",
+      pull_requests: "read",
+    });
     return new Response(JSON.stringify({ token, expires_at: expiry }), {
       status: 201,
       headers: { "content-type": "application/json" },

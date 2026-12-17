@@ -25,14 +25,8 @@ import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
 import { requireState, sha } from "./evidence.ts";
 
-export type Intent = {
-  attempt: number;
-  parent: string;
-  tip: string;
-  sendBefore: number;
-};
-export type Result =
-  "accepted" | "rejected" | "unknown" | "expired" | "unavailable";
+import type { Intent, Result } from "./git-contract.ts";
+export type { Intent, Result } from "./git-contract.ts";
 
 export interface Git {
   read(): Promise<string>;

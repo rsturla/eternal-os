@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Log, LogLevel } from "miniflare";
 import { SignJWT, generateKeyPair, exportSPKI } from "jose";
+import { gitService } from "../src/git-service.ts";
+import type { Git } from "../src/git.ts";
 import type Validator from "../src/validator.ts";
 import type Writer from "../src/writer.ts";
 import type { MergeQueue } from "../src/writer.ts";
@@ -17,31 +19,33 @@ const base = "0".repeat(40);
 const review = await generateKeyPair("ES256"),
   verifier = await generateKeyPair("ES256");
 const gitDouble = `
-import { WorkerEntrypoint } from "cloudflare:workers";
 let mode = "accepted";
 let pushes = 0;
 let remote = ${JSON.stringify(base)};
-export default class GitDouble extends WorkerEntrypoint {
-  async read() {
-    if (mode === "read-throw") throw new Error("read failed");
-    return remote;
-  }
-  pushCount() { return pushes; }
-  async push(intent) {
-    pushes++;
-    if (mode === "rejected" || mode === "expired" || mode === "unavailable") return mode;
-    if (mode === "unknown") return "unknown";
-    if (mode === "throw") throw new Error("git unavailable");
-    remote = intent.tip;
-    return "accepted";
-  }
-  setMode(next) {
-    mode = next;
-  }
-  setRemote(next) {
-    remote = next;
-  }
-}`;
+const arg = async (request) => (await request.json())[0];
+export default {
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (request.method !== "POST") return new Response(null, { status: 405 });
+    if (path === "/read") {
+      if (mode === "read-throw") return new Response(null, { status: 500 });
+      return Response.json(remote);
+    }
+    if (path === "/push") {
+      pushes++;
+      const intent = await request.json();
+      if (mode === "throw") return new Response(null, { status: 500 });
+      if (mode === "rejected" || mode === "expired" || mode === "unknown" || mode === "unavailable")
+        return Response.json(mode);
+      remote = intent.tip;
+      return Response.json("accepted");
+    }
+    if (path === "/setMode") { mode = await arg(request); return Response.json(null); }
+    if (path === "/setRemote") { remote = await arg(request); return Response.json(null); }
+    if (path === "/pushCount") return Response.json(pushes);
+    return new Response(null, { status: 404 });
+  },
+};`;
 const bundle = await build({
   stdin: {
     contents: `
@@ -56,7 +60,9 @@ const bundle = await build({
  if (["initialize", "admit", "reconcile"].includes(method)) target = new Writer(ctx, env)
  if (method === "git") {
    const name = args.shift()
-   return Response.json((await env.GIT[name](...args)) ?? null)
+   const reply = await env.GIT.fetch("https://git.internal/" + name, { method: "POST", body: JSON.stringify(args) })
+   if (!reply.ok) throw new Error("git double failed")
+   return Response.json((await reply.json()) ?? null)
  }
  const result=await target[method](...args)
  return Response.json(result??null)
@@ -82,6 +88,7 @@ async function runtime(
   storage?: string,
   verifierKey = verifier.publicKey,
   delay = false,
+  git: string | ((request: Request) => Promise<Response>) = "git",
 ) {
   const bindings = {
     SCOPE: scope,
@@ -102,14 +109,18 @@ async function runtime(
             QUEUE: { className: "MergeQueue", useSQLite: true },
           },
           bindings,
-          serviceBindings: { VALIDATOR: "validator", GIT: "git" },
+          serviceBindings: { VALIDATOR: "validator", GIT: git },
         },
-        {
-          name: "git",
-          modules: true,
-          script: gitDouble,
-          compatibilityDate: "2026-06-01",
-        },
+        ...(git === "git"
+          ? [
+              {
+                name: "git",
+                modules: true,
+                script: gitDouble,
+                compatibilityDate: "2026-06-01",
+              },
+            ]
+          : []),
         {
           name: "validator",
           modules: true,
@@ -426,4 +437,97 @@ test("an unavailable ancestry check preserves both staged attempts", async (t) =
   await call("git", "setMode", "accepted");
   assert.equal(await call("admit", 1), "landed");
   assert.equal(await call("admit", 2), "landed");
+});
+
+test("the private Git service rechecks the signed heads before it sends", async (t) => {
+  let remote = base;
+  let decision: "approved" | "rejected" | "expired" | "unavailable" =
+    "approved";
+  const sent: Parameters<Git["push"]>[0][] = [];
+  const seen: { heads: Candidate["heads"]; sendBefore: number }[] = [];
+  // A Node test double. No live Git command and no external credential.
+  const git: Git = {
+    async read() {
+      return remote;
+    },
+    async push(intent) {
+      sent.push(intent);
+      remote = intent.tip;
+      return "accepted";
+    },
+  };
+  const { call, mf } = await runtime(
+    undefined,
+    verifier.publicKey,
+    false,
+    gitService(git, async (heads, sendBefore) => {
+      seen.push({ heads, sendBefore });
+      return decision;
+    }),
+  );
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  // A newly withdrawn approval blocks the send after the queue staged the
+  // attempt. Nothing reaches Git and the attempt is removed.
+  decision = "rejected";
+  assert.equal(await call("admit", 1), "rejected");
+  assert.equal(sent.length, 0);
+  let status = await call("status");
+  assert.equal(status.intent, undefined);
+  assert.equal(status.head, undefined);
+  // An unavailable check clears only the intent. The attempt stays staged.
+  const b = await call("propose", status.version, proposed(2));
+  await call("stage", b.attempt, await proof(b));
+  decision = "unavailable";
+  assert.equal(await call("admit", b.attempt), "unavailable");
+  status = await call("status");
+  assert.equal(status.intent, undefined);
+  assert.ok(status.head);
+  assert.equal(sent.length, 0);
+  // An approved batch sends once, with the exact signed heads.
+  decision = "approved";
+  assert.equal(await call("admit", b.attempt), "landed");
+  assert.equal(sent.length, 1);
+  assert.deepEqual(seen.at(-1)!.heads, b.heads);
+  assert.deepEqual(sent[0], {
+    attempt: b.attempt,
+    parent: base,
+    tip: b.commits[0],
+    sendBefore: seen.at(-1)!.sendBefore,
+  });
+  assert.equal((await call("status")).base, b.commits[0]);
+});
+
+test("a lost private service reply keeps the intent until reconciliation", async (t) => {
+  let remote = base;
+  let sends = 0;
+  const handler = gitService(
+    {
+      async read() {
+        return remote;
+      },
+      async push(intent) {
+        sends++;
+        remote = intent.tip;
+        throw new Error("reply lost");
+      },
+    },
+    async () => "approved",
+  );
+  const { call, mf } = await runtime(
+    undefined,
+    verifier.publicKey,
+    false,
+    handler,
+  );
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  await assert.rejects(call("admit", 1));
+  assert.equal((await call("status")).intent, 1);
+  assert.equal(await call("reconcile"), "landed");
+  assert.equal(sends, 1);
 });
