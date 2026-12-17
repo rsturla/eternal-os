@@ -75,8 +75,11 @@ A `ready` preview alone does not prove a build ran.
 
 Each runner serves one repository and branch. Concurrent duplicates share
 one build. The runner keeps the last 64 successful results in memory and
-rechecks the preview before returning a cached result. A failed build
-can run again on redelivery.
+rechecks the preview before returning a cached result. A new version can
+rebuild the same head. The test consumer disables automatic redelivery
+so a build failure fails the rehearsal immediately. Storage errors during
+dispatch log `preview-dispatch-error` and rely on platform alarm retries.
+Exhausting those retries can leave a dispatch pending.
 
 The test runner accepts only the exact commit created by the rehearsal. It
 reports input and RPM digests and has no writer, signer or publisher.
