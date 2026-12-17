@@ -36,13 +36,9 @@ const pullRequest = z.object({
   }),
 });
 
-// This is an advisory preview only: GitHub pull-request metadata does not
-// prove commit ancestry and is not approval evidence.
-export async function readChange(
-  env: PullRequestEnv,
-  pr: number,
-  request: typeof fetch = fetch,
-): Promise<Change | null> {
+export class RetryableRead extends Error {}
+
+export function validateTarget(env: PullRequestEnv) {
   requireState(
     typeof env.GITHUB_REPOSITORY === "string" &&
       safeRepository(env.GITHUB_REPOSITORY),
@@ -66,25 +62,43 @@ export async function readChange(
     "invalid read token",
   );
   requireState(digest.safeParse(env.POLICY).success, "invalid policy digest");
+  return repositoryId;
+}
+
+// This is an advisory preview only: GitHub pull-request metadata does not
+// prove commit ancestry and is not approval evidence.
+export async function readChange(
+  env: PullRequestEnv,
+  pr: number,
+  request: typeof fetch = fetch,
+): Promise<Change | null> {
+  const repositoryId = validateTarget(env);
   requireState(
     Number.isSafeInteger(pr) && pr > 0,
     "invalid pull-request number",
   );
 
-  const response = await request(
-    `https://api.github.com/repos/${env.GITHUB_REPOSITORY}/pulls/${pr}`,
-    {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_READ_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "eternal-os-pipeline",
+  let response: Response;
+  try {
+    response = await request(
+      `https://api.github.com/repos/${env.GITHUB_REPOSITORY}/pulls/${pr}`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${env.GITHUB_READ_TOKEN}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "eternal-os-pipeline",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       },
-      redirect: "manual",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    },
-  );
+    );
+  } catch {
+    throw new RetryableRead("GitHub read interrupted");
+  }
+  if (response.status >= 500 || response.status === 408)
+    throw new RetryableRead("GitHub temporarily unavailable");
   requireState(
     response.ok,
     `pull request unavailable with status ${response.status}`,

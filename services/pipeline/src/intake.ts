@@ -1,7 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { positiveInteger } from "./evidence.ts";
 import { Preview } from "./preview.ts";
-import type { PullRequestEnv } from "./pull-request.ts";
+import { validateTarget, type PullRequestEnv } from "./pull-request.ts";
 import { webhook } from "./webhook.ts";
 
 export { Preview };
@@ -12,6 +12,7 @@ type Env = PullRequestEnv & {
 };
 
 function preview(env: Env, pr: number) {
+  validateTarget(env);
   return env.PREVIEWS.getByName(
     JSON.stringify([
       env.GITHUB_REPOSITORY_ID,

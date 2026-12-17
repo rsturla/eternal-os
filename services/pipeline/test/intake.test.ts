@@ -100,3 +100,19 @@ test("an unavailable GitHub read retries without another webhook", async (t) => 
   assert.equal(result.change?.head, next);
   assert.equal(reads, 2);
 });
+
+test("an inaccessible PR fails closed until a new delivery", async (t) => {
+  let reads = 0;
+  const updated = pullRequest(parent, next);
+  const runtime = await intakeRuntime(async () =>
+    ++reads === 1
+      ? new Response(null, { status: 401 })
+      : Response.json(updated),
+  );
+  t.after(() => runtime.dispose());
+  assert.equal(await runtime.deliver(pullRequest(parent, first)), 202);
+  assert.deepEqual(await runtime.settled(), { state: "failed", change: null });
+  assert.equal(reads, 1);
+  assert.equal(await runtime.deliver(updated), 202);
+  assert.equal((await runtime.settled()).change?.head, next);
+});
