@@ -20,7 +20,8 @@ Only the test bundle exposes internal methods over HTTP. The bundle command does
 
 ## Preview GitHub pull requests
 
-The intake Worker has no writer, builder, signing or publishing bindings.
+The default intake configuration has no build queue, writer, signing or
+publishing bindings.
 Keep it private during setup. The checked-in [configuration](intake.jsonc)
 has no public route. Configure a dedicated webhook secret
 (`GITHUB_WEBHOOK_SECRET`) and a repository-scoped token with pull request
@@ -56,6 +57,36 @@ approval or prove that the head is a direct child of the current base.
 Only the local rehearsal passes a preview to the coordinator. Before live
 admission, prepare and validate the exact commit chain, check for missed
 events and recheck approvals. No webhook route is deployed by this test.
+
+### Build a preview locally
+
+Run the RPM rehearsal below to exercise the optional `PREVIEW_BUILDS`
+queue. In this test a signed webhook triggers the GitHub read and the
+ready preview sends its version and change to a local Cloudflare Queue.
+A test consumer forwards each message to the native runner. The runner
+compares it with the private `PreviewReader.buildRequest(pr)` before and
+after packaging. A new delivery supersedes the previous version even if
+the PR head stays the same. Closing the PR clears the current request.
+
+The preview object saves the pending dispatch and its alarm together.
+If sending fails, it retries after 1, 5 and 30 seconds without another
+GitHub read. After the last failure it logs `preview-dispatch-failed`.
+A `ready` preview alone does not prove a build ran.
+
+Each runner serves one repository and branch. Concurrent duplicates share
+one build. The runner keeps the last 64 successful results in memory and
+rechecks the preview before returning a cached result. A failed build
+can run again on redelivery.
+
+The test runner accepts only the exact commit created by the rehearsal. It
+reports input and RPM digests and has no writer, signer or publisher.
+A preview is advisory. A missed webhook can leave it stale. Never use
+its output as admission evidence or run arbitrary PR recipes on this host.
+The test removes the RPM when it finishes.
+
+The sandbox has no queue binding. Live use still needs an isolated native
+runner, a trusted source checkout, and durable handling of duplicate
+deliveries across runner restarts.
 
 ### Verify a staging delivery
 
@@ -122,7 +153,7 @@ R2 copies of the signed evidence remain and no RPM repository is created.
 
 This exercises one prepared, single-commit change. The staged build skips
 build-root provisioning and installed-system tests. The local signers share a
-test process. Production still needs independent signers, PR intake, native
+test process. Production still needs independent signers, isolated native
 build scheduling and a publisher that can resume after a crash. The final
 queue read permits a waiting successor because it has not changed the
 confirmed tip. It cannot prevent a later change during publication. A production

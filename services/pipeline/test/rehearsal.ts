@@ -10,6 +10,7 @@ import { intakeRuntime, pullRequest } from "./intake-runtime.ts";
 import { rehearsalRuntime } from "./rehearsal-runtime.ts";
 import { buildRpm, stageRpm } from "./local-rpm.ts";
 import { runChange } from "../src/one-change.ts";
+import { previewBuilder } from "../src/preview-build.ts";
 
 async function sandbox(repo: string, withdraw: boolean) {
   const git = (...args: string[]) =>
@@ -177,3 +178,55 @@ for (const withdraw of [false, true]) {
     );
   });
 }
+
+test(
+  "a signed webhook automatically builds the trusted preview without landing",
+  { timeout: 30000 },
+  async (t) => {
+    const repo = await mkdtemp(join(tmpdir(), "pipeline-preview-"));
+    t.after(() => rm(repo, { recursive: true, force: true }));
+    const { main, parent, head } = await sandbox(repo, false);
+    const pr = pullRequest(parent, head);
+    const work = join(repo, "build");
+    await mkdir(work);
+    const completed = Promise.withResolvers<{
+      root: string;
+      snapshot: string;
+    } | null>();
+    let builds = 0;
+    const intake = await intakeRuntime(
+      async () => Response.json(pr),
+      undefined,
+      {
+        consume: async (message) => {
+          await consume(message).then(completed.resolve, completed.reject);
+        },
+      },
+    );
+    t.after(() => intake.dispose());
+    const consume = previewBuilder({
+      current: intake.current,
+      build: async (change) => {
+        // This runner accepts only the exact commit created by sandbox() above.
+        assert.deepEqual(change, {
+          pr: 1,
+          parent,
+          head,
+          policy: "a".repeat(64),
+        });
+        builds++;
+        return buildRpm(repo, head, work);
+      },
+    });
+    assert.equal(await intake.deliver(pr), 202);
+    const receipt = await completed.promise;
+    assert.ok(receipt);
+    assert.match(receipt.snapshot, /^[a-f0-9]{64}$/);
+    assert.equal(builds, 1);
+    assert.equal(main(), parent);
+    await assert.rejects(readFile(join(repo, "staging/repodata/repomd.xml")), {
+      code: "ENOENT",
+    });
+    t.diagnostic("Preview RPM sha256:" + receipt.snapshot);
+  },
+);

@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import type { BuildRequest } from "./preview-build.ts";
 import type { Change } from "./one-change.ts";
 import {
   RetryableRead,
@@ -22,11 +23,16 @@ interface State {
   retries: number;
   deadline: number;
   result: Result | null;
+  dispatch?: { state: "pending" | "sent" | "failed"; retries: number };
 }
+
+type PreviewEnv = PullRequestEnv & {
+  PREVIEW_BUILDS?: Queue<BuildRequest>;
+};
 
 // One object per PR refreshes an advisory preview. GitHub, not the webhook,
 // remains authoritative; a newer delivery can supersede an in-flight read.
-export class Preview extends DurableObject<PullRequestEnv> {
+export class Preview extends DurableObject<PreviewEnv> {
   async receive(delivery: Delivery): Promise<void> {
     await this.ctx.storage.transaction(async (txn) => {
       const state = await txn.get<State>("state");
@@ -61,7 +67,12 @@ export class Preview extends DurableObject<PullRequestEnv> {
 
   async alarm() {
     const state = await this.ctx.storage.get<State>("state");
-    if (!state || state.result || Date.now() >= state.deadline) return;
+    if (!state) return;
+    if (state.result) {
+      await this.#dispatch(state);
+      return;
+    }
+    if (Date.now() >= state.deadline) return;
 
     let result: Result;
     let delay: number | undefined;
@@ -91,6 +102,13 @@ export class Preview extends DurableObject<PullRequestEnv> {
         await txn.setAlarm(Date.now() + delay);
       } else {
         current.result = result;
+        if (this.env.PREVIEW_BUILDS && result.state === "ready") {
+          current.dispatch = {
+            state: "pending",
+            retries: 0,
+          };
+          await txn.setAlarm(Date.now());
+        }
       }
       await txn.put("state", current);
       return current.result?.state;
@@ -103,6 +121,60 @@ export class Preview extends DurableObject<PullRequestEnv> {
           pr: state.pr,
           version: state.version,
           state: committedResult,
+        }),
+      );
+    }
+  }
+
+  async buildRequest(): Promise<BuildRequest | null> {
+    const state = await this.ctx.storage.get<State>("state");
+    return state?.result?.state === "ready"
+      ? { change: state.result.change, version: state.version }
+      : null;
+  }
+
+  async #dispatch(state: State) {
+    const queue = this.env.PREVIEW_BUILDS;
+    if (
+      !queue ||
+      state.result?.state !== "ready" ||
+      state.dispatch?.state !== "pending"
+    )
+      return;
+    const { retries } = state.dispatch;
+    let sent = false;
+    try {
+      await queue.send({ change: state.result.change, version: state.version });
+      sent = true;
+    } catch {
+      // A lost acknowledgment may redeliver the same version.
+    }
+
+    const failed = await this.ctx.storage.transaction(async (txn) => {
+      const current = await txn.get<State>("state");
+      if (
+        current?.version !== state.version ||
+        current.dispatch?.state !== "pending" ||
+        current.dispatch.retries !== retries
+      )
+        return;
+
+      const delay = retryDelays[retries];
+      if (sent) current.dispatch.state = "sent";
+      else if (delay === undefined) current.dispatch.state = "failed";
+      else {
+        current.dispatch.retries++;
+        await txn.setAlarm(Date.now() + delay);
+      }
+      await txn.put("state", current);
+      return current.dispatch.state === "failed";
+    });
+    if (failed) {
+      console.error(
+        JSON.stringify({
+          event: "preview-dispatch-failed",
+          pr: state.pr,
+          version: state.version,
         }),
       );
     }
