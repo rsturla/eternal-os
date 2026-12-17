@@ -25,6 +25,28 @@ jobs:
     runs-on: ${{ inputs.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free runner disk space and add swap
+        # Large toolchains such as LLVM need the build and staging trees at
+        # the same time. Remove preinstalled toolchains this job never runs.
+        # The builds also spike above physical memory. Swap absorbs the
+        # spikes before they stop the runner service.
+        run: |
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/local/.ghcup \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /usr/lib/dotnet \
+            /usr/share/dotnet \
+            /usr/share/swift \
+            /opt/hostedtoolcache
+          sudo docker system prune -af --volumes >/dev/null 2>&1 || true
+          sudo fallocate -l 16G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          df -h /
+          free -h
       - uses: ./.github/actions/setup-rpmx
       - name: Download shared source
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
