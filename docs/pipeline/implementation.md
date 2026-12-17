@@ -5,40 +5,67 @@ Pause merges during installation. Keep the last public release available.
 ## Cloudflare services
 
 Deploy three Workers with separate credentials and deployment permissions.
-Use PostgreSQL for durable queue state. Give each Worker a distinct database
-role through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/).
-Disable query caching for queue state and authorization decisions.
+Each Worker owns its [SQLite-backed Durable Objects](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/).
+Use one local transaction for each decision. Exchange IDs and immutable
+evidence references between objects.
 
 1. **Coordinator.** Expose only the signed GitHub webhook. Deduplicate events,
    persist work and report checks. Run reconciliation here. Its bot can
    propose updates but branch rules deny it writes to main. It cannot sign
    admissions or releases.
 2. **Git writer.** Expose only a private [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/)
-   to the coordinator. Accept an attempt ID, load the signed evidence and
-   check GitHub independently. Never accept a caller-supplied ref or command.
+   to the coordinator. Accept batch proposals and evidence references.
+   For landing, load signed evidence by attempt ID and check GitHub
+   independently. Never accept a caller-supplied ref or command.
    Only the writer can record a confirmed landing.
 3. **Publisher.** Read confirmed landings and verify Git history independently.
    Only the publisher can request release signatures and switch the channel.
    Keep signing keys in the signing service. Run package signing, transfers
    and install tests as separate trusted jobs outside Workers.
 
-Record a durable work item before notifying another Worker. Use
-[scheduled triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
-to recover missed notifications and reconcile Git, pending pushes and release
-state. Deduplicate retries by attempt ID or channel and generation. Each
-service must resume without waiting for the coordinator to restart.
+### State ownership
+
+Scope every object name to the repository and environment.
+
+| Worker | Object and key | State it owns |
+| --- | --- | --- |
+| Coordinator | `BuildTransaction` per attempt, with child objects per platform and shard | Expected work, completed results and evidence roots |
+| Coordinator | `BuildJob` per trust pool and action digest | Current lease, subscribers and verified result |
+| Coordinator | `Reconciler` per update group | Desired version, open PR, deadline and retry time |
+| Git writer | `MergeQueue` per branch | Ordered attempts, validation slots, cancellations and one pending push |
+| Publisher | `ReleaseChannel` per channel | Selected snapshot, pending publication and confirmed generation |
+
+### Delivery and recovery
+
+[Cloudflare Queues](https://developers.cloudflare.com/queues/reference/delivery-guarantees/)
+can deliver a message more than once. Save the state change and outgoing
+message together in the sending object. Schedule a wake-up for the earliest
+pending retry before returning. Send after commit. Retry unconfirmed
+sends with the same ID using a [Durable Object alarm](https://developers.cloudflare.com/durable-objects/api/alarms/).
+The receiver records the ID and transition together before acknowledging.
+Check the attempt and expected version to reject stale messages. Reload
+authoritative state on a version gap. No transaction spans two objects.
+
+Use [scheduled triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+to revisit stalled work from active batch and release manifests. Reconcile
+Git and the signed channel pointer before retrying uncertain writes. The
+publisher can discover landed snapshots from Git even during a coordinator
+outage. Archive completed records in R2 and prune local history only after
+the retry window. Keep a version marker to reject old deliveries after
+pruning. Never reuse an attempt ID.
 
 Use isolated native runners for x86_64 and aarch64. Keep artifacts in R2
 and an independent second store. Limit runners to scoped transfers through
 their supervisors. Test each Worker outage separately, replay notifications
 and verify that a compromised coordinator cannot authorize a push or publish
-an unverified snapshot. A shared database outage pauses all state changes.
+an unverified snapshot. If an object is unavailable, pause decisions that need it.
 Clients must still be able to fetch the last signed release.
 
 ## 1. Find the work
 
-Build a full dependency graph first. Index files, RPM capabilities, image
-bases, locks, services and tests. Then add incremental planning. Compare the
+Store immutable graph and index partitions in R2. Pin their root digest
+in the snapshot. Build a full dependency graph first. Index files, RPM
+capabilities, image bases, locks, services and tests. Then add incremental planning. Compare the
 old and new graphs so a deleted file or a new provider cannot escape detection.
 
 | Change | Check |
@@ -62,7 +89,14 @@ installed policy. A PR cannot change the rules used to approve itself.
 Deduplicate webhook deliveries and queue work by input digest. Hash the
 command, environment, file tree, locked dependencies, platform, builder,
 toolchain, policy and trust pool. Mirror external inputs by digest.
-Workers lease jobs from PostgreSQL. Reject results from expired attempts.
+Queue consumers request a lease from the matching `BuildJob` before dispatch.
+Require the current lease token on completion. Reject expired attempts.
+
+Partition large plans by platform and action hash. Each child compares
+signed results with its expected action list and emits one digest of the
+complete set. The parent checks all expected shard digests. Send only the
+verified batch verdict and evidence root to `MergeQueue`. Missing results
+block completion even if duplicate messages inflate a delivery count.
 
 Run builds in disposable VMs without credentials or network access. A trusted
 supervisor hashes outputs and signs the input and output digests. Verify both
@@ -86,7 +120,7 @@ Limit concurrent bulk jobs on each architecture. Reserve slots for people
 and urgent fixes, and guarantee bulk work a share. Build large changes in
 the background. Once ready, prioritize them by original enqueue time.
 
-Start with two validation slots. In PostgreSQL, record each attempt's ID,
+Start with two validation slots. In `MergeQueue`, record each attempt's ID,
 predecessor, expected parent SHA, ordered PR heads, exact proposed tip,
 tree and policy version. Append the oldest ready group to the last proposed
 tip, or to main if the queue is empty. Rebase once and preserve those commits
@@ -119,13 +153,13 @@ heads and policy. Fast-forward to the exact tested tip only if the parent
 still matches. Confirm Git before retiring the attempt and filling its slot.
 
 If a batch fails, changes or leaves the queue, invalidate its attempt and
-all successors in one transaction. Reject late completions by attempt ID.
+all successors in one local `MergeQueue` transaction. Reject late completions by attempt ID.
 Cancel unshared jobs and replan the surviving PRs on the last valid tip.
 Never publish a speculative snapshot. If repeated invalidations waste more
 than 10% of worker time over 15 minutes, temporarily admit only one batch.
 Restore parallel validation after a healthy interval.
 
-Persist one push intent per branch before sending it. Serialize cancellation
+Persist one push intent in `MergeQueue` before sending it. Serialize cancellation
 with authorization and resolve uncertain pushes before issuing another.
 Approval withdrawal after the final read can race the push. Freeze and
 investigate late withdrawals.
@@ -136,7 +170,8 @@ merge. Test a stale approval and two PRs that pass alone but fail together.
 
 ## 4. Release independently
 
-Select a landed snapshot. Verify provenance and revocations. Copy OCI images
+Record the landed snapshot and expected channel version in `ReleaseChannel`
+before publication. Verify provenance and revocations. Copy OCI images
 by digest. Sign RPMs and verify their payloads still match. Test installation
 and upgrade from the live release, including any required intermediate steps.
 
@@ -165,7 +200,7 @@ from the exact locks used to build. Default to requiring current inputs.
 
 Record the selected digest, target digest, reason and deadline. Recheck
 policy and compatibility at merge and publication. Keep one pending update
-per group in PostgreSQL. Coalesce newer versions without extending the
+per group in its `Reconciler` object. Coalesce newer versions without extending the
 original deadline. Freeze queued heads. Retry failed updates with backoff
 and alert the owner before expiry. A failed refresh cannot replace good
 content. Never bypass review or write directly to main from this loop.
@@ -209,6 +244,13 @@ cold caches. Require all five checks before opening the queue.
    failure. Neither main nor the channel may accept a partial update.
    Repair it and finish the update under continued traffic. Reuse unchanged
    successful results. Verify one coordinated release.
+
+   Restart objects between commit and send, and between receipt and
+   acknowledgement. Replay duplicate and reordered messages. Require no
+   lost jobs, stale lease acceptance, duplicate landings or channel switches.
+   Measure peak requests and storage per object against [Cloudflare limits](https://developers.cloudflare.com/durable-objects/platform/limits/).
+   Verify that branch queue traffic scales with batches, independent of
+   the number of platform jobs.
 3. **GitHub.** Compare 10 and 10,000 consumers. Both use one update PR and
    one summary check, with no per-image API calls. Simulate throttling and
    duplicate webhooks. Require recovery without duplicate work or stale merges.
