@@ -155,7 +155,10 @@ export class Preview extends DurableObject<PreviewEnv> {
     const { retries } = state.dispatch;
     let sent = false;
     try {
-      await queue.send({ change: state.result.change, version: state.version });
+      await queue.send(
+        { change: state.result.change, version: state.version },
+        { contentType: "json" },
+      );
       sent = true;
     } catch {
       // A lost acknowledgment may redeliver the same version.

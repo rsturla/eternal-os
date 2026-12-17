@@ -214,3 +214,24 @@ test("non-success and redirect responses do not leak credentials or retry", asyn
   );
   assert.equal(calls, 1);
 });
+
+test("accepts raw JSON from the sandbox and rejects an explicit zero acknowledgement", async () => {
+  const raw = message({}, { body: '{"version":1}' });
+  const { request } = double([
+    success({ messages: [raw] }),
+    success({ ackCount: 0 }),
+  ]);
+  let consumed = false;
+  await assert.rejects(
+    pullPreview(
+      config(),
+      async (body) => {
+        assert.deepEqual(body, { version: 1 });
+        consumed = true;
+      },
+      request,
+    ),
+    /did not acknowledge/,
+  );
+  assert.ok(consumed);
+});
