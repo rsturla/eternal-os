@@ -3,10 +3,19 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { verifyPointer } from "../src/channel.ts";
 import { intakeRuntime, pullRequest } from "./intake-runtime.ts";
 import { rehearsalRuntime } from "./rehearsal-runtime.ts";
 import { buildReleasePreview } from "./pr-rpm.ts";
@@ -115,7 +124,18 @@ async function sandbox(repo: string, withdraw: boolean) {
       },
     });
   };
-  return { github, main, parent, head };
+  return {
+    github,
+    main,
+    parent,
+    head,
+    revoke: () => {
+      withdraw = true;
+    },
+    approve: () => {
+      withdraw = false;
+    },
+  };
 }
 
 for (const withdraw of [false, true]) {
@@ -125,7 +145,10 @@ for (const withdraw of [false, true]) {
   test(title, async (t) => {
     const repo = await mkdtemp(join(tmpdir(), "pipeline-rehearsal-"));
     t.after(() => rm(repo, { recursive: true, force: true }));
-    const { github, main, parent, head } = await sandbox(repo, withdraw);
+    const { github, main, parent, head, revoke, approve } = await sandbox(
+      repo,
+      withdraw,
+    );
     const pr = pullRequest(parent, head);
     const intake = await intakeRuntime(async () => Response.json(pr));
     t.after(() => intake.dispose());
@@ -184,6 +207,39 @@ for (const withdraw of [false, true]) {
           /RPM digest mismatch/,
         );
         await stageRpm(rpm, admission.snapshot, destination);
+        const files = await Promise.all(
+          (await readdir(destination, { recursive: true, withFileTypes: true }))
+            .filter((f) => f.isFile())
+            .map(async (f) => {
+              const file = join(f.parentPath, f.name);
+              return {
+                path: file.slice(destination.length + 1),
+                body: (await readFile(file)).toString("base64"),
+              };
+            }),
+        );
+        const operation = await runtime.channel.begin(
+          0,
+          admission.attempt,
+          files,
+        );
+        revoke();
+        await assert.rejects(
+          runtime.channel.resume(operation),
+          /release checks failed/,
+        );
+        assert.equal((await runtime.channel.status()).current, null);
+        approve();
+        const token = await runtime.channel.resume(operation);
+        const pointer = await verifyPointer(
+          token,
+          runtime.releaseKey,
+          "test",
+          1,
+        );
+        assert.equal(pointer.tip, head);
+        assert.equal(pointer.snapshot, preview.snapshot);
+        assert.equal(pointer.files.length, files.length);
         t.diagnostic(
           "Landed " + head + " and staged RPM sha256:" + admission.snapshot,
         );
@@ -192,6 +248,7 @@ for (const withdraw of [false, true]) {
     assert.equal(main(), head);
     if (withdraw) {
       assert.equal(outcome, "frozen");
+      assert.equal((await runtime.channel.status()).generation, 0);
       const status = await writer.status();
       assert.equal(status.base, parent);
       assert.ok(status.frozen);

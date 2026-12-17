@@ -1,0 +1,19 @@
+{
+  "name": "eternal-pipeline-publisher-dev",
+  "main": "src/publisher.ts",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "CHANNELS", "class_name": "ReleaseChannel" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ReleaseChannel"] }],
+  "services": [
+    { "binding": "GATE", "service": "eternal-pipeline-writer-dev", "entrypoint": "ReleaseGate" }
+  ],
+  "secrets": { "required": ["RELEASE_KEY", "RELEASE_PUBLIC_KEY", "CHANNEL"] },
+  "r2_buckets": [
+    { "binding": "PRIMARY", "bucket_name": "eternal-pipeline-releases-dev" },
+    { "binding": "MIRROR", "bucket_name": "eternal-pipeline-releases-mirror-dev" }
+  ]
+}
