@@ -236,9 +236,10 @@ on the same host can reuse an exact match. It rechecks the PR on each
 side of the lookup. A miss starts a build. Corruption or a conflicting
 write stops the run. Investigate the entry before removing it.
 
-The staged build now uses rpmx's default build test settings. Removing
-`--no-tests` changed the input digest. Regenerate older previews with the
-current runner before verification.
+The staged build uses rpmx's default build test settings and applies
+the recipe's `0644` license mode independently of the runner's umask.
+The input digest includes that mode. Regenerate older previews under a
+new policy digest so their immutable records remain available for audit.
 
 The local admission rehearsal uses the stored RPM only for an exact
 single-change candidate. It recomputes the input digest, checks the RPM
@@ -277,7 +278,9 @@ under `previews/release-v2/<build-key-hash>.json` in each bucket. Readers
 ignore the old unsigned v1 objects. Replicate again to sign a preview. The
 2 MiB limit includes the encoded bytes and manifest. The runner uses
 [conditional writes](https://developers.cloudflare.com/r2/api/s3/api/)
-and compares each stored copy byte for byte, primary first. Only then can
+and compares each stored copy byte for byte, primary first. Reads request
+uncompressed bytes so the verifier can check the length before reading
+the body. Only then can
 it report `replicated: true` and request queue acknowledgement. A failure
 leaves the local build available. Redelivery can complete a partial upload
 with the same bytes. Investigate conflicts before changing stored objects.
