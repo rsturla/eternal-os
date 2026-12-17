@@ -30,36 +30,30 @@ sources:
     digest: sha512:0bc72c9b70e7c92e15508578d0d1ac152bfc051d445c31cc20391b5cbe63fdddf56294f6d5f3e66875de2568f9b7c3ae1631877fec3a6960ce39bc0ee736bed0
     locators:
       - kind: git
+        url: https://https.git.savannah.gnu.org/git/make.git
+        commit: d66a65ad5a0e31b287f53930b0f09e31801f1613
+      - kind: git
         url: https://git.savannah.gnu.org/git/make.git
         commit: d66a65ad5a0e31b287f53930b0f09e31801f1613
     extract:
       format: tar.gz
       strip-components: 1
-  # Pin stable-202301 from bootstrap.conf.
-  - name: gnulib
-    kind: git
-    digest: sha512:29e5e71349bd0c236d89fd3ba2dbceef927891d44e02bf588df219c0c3de9bf33c00c6d69323cd38943dabb49e709c36f3cfc1637ef61271d5aab82323712455
-    locators:
-      - kind: git
-        url: https://git.savannah.gnu.org/git/gnulib.git
-        commit: 20932856a6a07f056918d58acd09cea4ba150a52
-    extract:
-      format: tar.gz
-      strip-components: 1
-      destination: gnulib
 
 build:
   root:
     profile: ../../../profiles/bootstrap.profile.yaml
-  packages: [gcc, make, bash, coreutils, autoconf, automake, pkgconf-devel, perl, python3, gettext, texinfo, xz, tar]
+  packages: [gnulib, gcc, make, bash, coreutils, autoconf, automake, pkgconf-devel, perl, python3, gettext, texinfo, xz, tar]
   pipeline:
     - runs: |
-        echo "${package.version}" > .tarball-version
         # The Git tree lists translations but omits the catalogs.
         : > po/LINGUAS
         # Match the release build without maintainer-only warning flags.
         rm maintMakefile
-        ./bootstrap --no-git --skip-po --no-bootstrap-sync --gnulib-srcdir="$PWD/gnulib"
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: 20932856a6a07f056918d58acd09cea4ba150a52
+        tarball-version: ${package.version}
+        bootstrap-args: [--no-git, --skip-po, --no-bootstrap-sync]
     - uses: autotools/configure
       with:
         args: [--disable-nls]
