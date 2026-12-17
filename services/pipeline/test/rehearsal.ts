@@ -219,6 +219,7 @@ test(
       },
     });
     assert.equal(await intake.deliver(pr), 202);
+    assert.equal((await intake.settled()).state, "ready");
     const receipt = await completed.promise;
     assert.ok(receipt);
     assert.match(receipt.snapshot, /^[a-f0-9]{64}$/);

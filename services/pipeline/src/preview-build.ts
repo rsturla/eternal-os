@@ -29,23 +29,16 @@ const buildOutput = z.object({
 
 const maxSuccessfulDigests = 64;
 
-async function requestDigest({ version, change }: BuildRequest) {
-  const canonical = JSON.stringify([
+// One runner serves one repository and branch. Use the same identity for
+// freshness checks, concurrent deliveries and completed work.
+function requestKey({ version, change }: BuildRequest) {
+  return JSON.stringify([
     version,
     change.pr,
     change.head,
     change.parent,
     change.policy,
   ]);
-  const bytes = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(canonical),
-  );
-  return digest.parse(
-    Array.from(new Uint8Array(bytes), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join(""),
-  );
 }
 
 export function previewBuilder(services: {
@@ -65,6 +58,8 @@ export function previewBuilder(services: {
     const cached = successful.get(key);
     if (cached) return cached;
 
+    // Let the queue control redelivery. A failed read after a build should
+    // never start a second build inside the same delivery.
     const output = Object.freeze(
       buildOutput.parse(await services.build({ ...change })),
     );
@@ -79,7 +74,7 @@ export function previewBuilder(services: {
 
   return async function receive(message: unknown) {
     const request = buildRequest.parse(message);
-    const key = await requestDigest(request);
+    const key = requestKey(request);
     const inFlight = building.get(key);
     if (inFlight) return inFlight;
     const work = run(request, key).finally(() => building.delete(key));

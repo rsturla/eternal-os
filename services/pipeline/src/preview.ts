@@ -69,7 +69,18 @@ export class Preview extends DurableObject<PreviewEnv> {
     const state = await this.ctx.storage.get<State>("state");
     if (!state) return;
     if (state.result) {
-      await this.#dispatch(state);
+      try {
+        await this.#dispatch(state);
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            event: "preview-dispatch-error",
+            pr: state.pr,
+            version: state.version,
+          }),
+        );
+        throw error; // Keep the platform's alarm retry for storage errors.
+      }
       return;
     }
     if (Date.now() >= state.deadline) return;
