@@ -56,7 +56,7 @@ export async function installationToken(
           statuses: "read",
         },
       }),
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     },
   );

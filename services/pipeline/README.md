@@ -164,15 +164,29 @@ Keep both Workers private and give only the writer access.
 Set the same `GIT_SECRET` on both Workers. Configure the Git Worker with
 `GITHUB_REPOSITORY` (owner/name), `GITHUB_BRANCH`, the opaque GraphQL
 `GITHUB_REPOSITORY_NODE_ID` and `REQUIRED_CHECKS` as described below.
-Supply `GITHUB_INSTALLATION_TOKEN` and `GITHUB_INSTALLATION_TOKEN_EXPIRES_AT`
-as Worker secrets. Scope the token to one repository and use Unix
-milliseconds for expiry. Grant contents write and read access to pull
-requests, checks and statuses. Never put token values in Wrangler
-configuration. The prototype does not renew tokens. Pause new admissions
-and replace the token and expiry together before each rehearsal. Reconcile
-pending pushes before resuming. The node ID pins both the approval query
-and update target. Recheck it after a repository transfer or restore.
-The Node adapter uses the repository name and a token scoped by numeric ID.
+Set `GITHUB_APP_CLIENT_ID`, `GITHUB_INSTALLATION_ID` and
+`GITHUB_REPOSITORY_ID` on the Git Worker. The last two IDs are numeric.
+The numeric repository ID scopes the installation token. The GraphQL node
+ID pins the approval query and the update target. Verify both IDs against
+the same repository before enabling admission.
+
+Store the GitHub App PEM as the Git Worker secret `GITHUB_APP_PRIVATE_KEY`.
+Keep it out of source control, the writer and the validator. Limit the App
+installation to the sandbox and grant contents write plus read access to
+pull requests, checks and statuses. The private key can mint tokens for
+other installations of the same App, so use a dedicated staging App.
+
+Once a minute the Git Worker checks whether the installation token has
+five minutes or less remaining. Its private Durable Object holds the
+current token across restarts. A failed renewal leaves that token in place.
+Alert on scheduled failures. With 30 seconds or less remaining the adapter
+stops using the token. New pushes return `unavailable` and pending landings
+stay locked until the writer can read and verify them again. Requests
+never mint credentials or retry a mutation.
+
+Wait for the first successful scheduled run and check the branch through
+the writer before admitting work. Repeat this check after changing the
+App, installation or repository. A new target starts without a token.
 
 In the private sandbox, use a disposable branch and existing commits
 A → B → C. Advance A to B. Try A to C again while the branch points to B.
@@ -187,7 +201,7 @@ as the only branch updater. Follow [uncertain push handling](#if-a-push-fails).
 A delayed write may still arrive. Signed recovery only applies to a frozen
 landing after a failed recheck. It cannot clear an uncertain push.
 
-Before rollout, prove safe recovery, App permissions, token renewal,
+Before rollout, prove safe recovery, App permissions, live token renewal,
 API quota and dispatch latency under load. Keep the Node path available until then.
 
 ## GitHub adapter

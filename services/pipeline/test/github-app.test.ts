@@ -41,7 +41,7 @@ function capturedRequest(token: string, expiry = expires_at) {
       "https://api.github.com/app/installations/42/access_tokens",
     );
     assert.equal(init.method, "POST");
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     assert.ok(init.signal, "abort signal is missing");
     const headers = init.headers as Record<string, string>;
     const [scheme, jwt] = (headers.Authorization ?? "").split(" ");
@@ -110,6 +110,20 @@ test("rejects a non-2xx status without leaking secrets", async () => {
     installationToken(config(), request),
     /failed with status 401/,
   );
+});
+
+test("a redirect never forwards the App JWT or issues a second request", async () => {
+  let calls = 0;
+  const request: typeof fetch = async (_, init) => {
+    calls++;
+    assert.equal(init?.redirect, "manual");
+    return Response.redirect("https://example.invalid/", 307);
+  };
+  await assert.rejects(
+    installationToken(config(), request),
+    /failed with status 307/,
+  );
+  assert.equal(calls, 1);
 });
 
 test("rejects a response without a token", async () => {
