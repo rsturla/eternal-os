@@ -11,7 +11,7 @@ import {
   type Admission,
 } from "./evidence.ts";
 import type Validator from "./validator.ts";
-import { gitOrigin, result, type Send } from "./git-contract.ts";
+import { result, type Send } from "./git-contract.ts";
 import { verifyRecovery, type Recovery } from "./recovery.ts";
 
 // A timed-out push response leaves the intent locked for reconciliation.
@@ -51,8 +51,34 @@ export type Audit = {
 type Env = Trust & {
   VALIDATOR: Service<Validator>;
   GIT: Pick<Fetcher, "fetch">;
+  GIT_SECRET: string;
   RECOVERY_KEY?: string;
 };
+
+const gitHttpOrigin = "http://git.internal";
+const gitSecretPattern = /^[0-9a-f]{64}$/;
+
+function gitSecret(env: Pick<Env, "GIT_SECRET">) {
+  requireState(
+    typeof env.GIT_SECRET === "string" && gitSecretPattern.test(env.GIT_SECRET),
+    "invalid GIT_SECRET",
+  );
+  return env.GIT_SECRET;
+}
+
+function gitFetch(
+  env: Pick<Env, "GIT" | "GIT_SECRET">,
+  path: "/read" | "/push" | "/verify",
+  init: RequestInit = {},
+) {
+  return env.GIT.fetch(gitHttpOrigin + path, {
+    ...init,
+    headers: { Authorization: `Bearer ${gitSecret(env)}` },
+    // Return redirects as non-OK replies. Never forward the bearer credential.
+    redirect: "manual",
+    signal: AbortSignal.timeout(replyTimeoutMs),
+  });
+}
 
 // A timed-out read can still finish. Only race read-only operations.
 async function before<T>(deadline: number, read: Promise<T>) {
@@ -73,11 +99,8 @@ async function before<T>(deadline: number, read: Promise<T>) {
 }
 
 // The base comes from a trusted read. The caller gives no tip.
-async function readTip(git: Env["GIT"]) {
-  const reply = await git.fetch(gitOrigin + "/read", {
-    method: "POST",
-    signal: AbortSignal.timeout(replyTimeoutMs),
-  });
+async function readTip(git: Pick<Env, "GIT" | "GIT_SECRET">) {
+  const reply = await gitFetch(git, "/read", { method: "POST" });
   requireState(reply.ok, "read failed");
   const parsed = sha.safeParse(await reply.json());
   requireState(parsed.success, "cannot read branch: invalid object ID");
@@ -224,6 +247,7 @@ export class MergeQueue extends DurableObject<Env> {
   }
   async #authorize(id: number, data: Admission, sendBefore: number) {
     // Check the candidate before touching the single branch alarm.
+    gitSecret(this.env);
     const state = this.#state();
     requireState(!state.intent && this.#head()?.id === id, "stale or pending");
     const frozen = this.#proposal(id);
@@ -293,9 +317,8 @@ export class MergeQueue extends DurableObject<Env> {
     return this.#checking;
   }
   async #verify(heads: Candidate["heads"]) {
-    const reply = await this.env.GIT.fetch(gitOrigin + "/verify", {
+    const reply = await gitFetch(this.env, "/verify", {
       method: "POST",
-      signal: AbortSignal.timeout(replyTimeoutMs),
       body: JSON.stringify({ heads }),
     });
     requireState(reply.ok, "verify unavailable");
@@ -334,7 +357,7 @@ export class MergeQueue extends DurableObject<Env> {
     if (!state.intent) return "idle";
     const head = this.#head();
     requireState(head?.id === state.intent, "missing pending attempt");
-    const observed = await readTip(this.env.GIT);
+    const observed = await readTip(this.env);
     if (observed !== head.tip) return "locked";
     return this.confirm(state.intent, observed);
   }
@@ -371,7 +394,7 @@ export class MergeQueue extends DurableObject<Env> {
     this.#requireFrozen(request);
     requireState(check === "approved", "not approved");
     // The trusted read must show the exact frozen tip.
-    const observed = await readTip(this.env.GIT);
+    const observed = await readTip(this.env);
     requireState(observed === request.tip, "divergent git");
     return this.ctx.storage.transactionSync((): Outcome => {
       this.#requireFrozen(request);
@@ -453,9 +476,8 @@ export default class Writer extends WorkerEntrypoint<
   // A non-OK or invalid reply can hide a sent push. Throw, and let the
   // stored intent keep the branch locked.
   async #send(intent: Send) {
-    const reply = await this.env.GIT.fetch(gitOrigin + "/push", {
+    const reply = await gitFetch(this.env, "/push", {
       method: "POST",
-      signal: AbortSignal.timeout(replyTimeoutMs),
       body: JSON.stringify(intent),
     });
     requireState(reply.ok, "git unavailable");
@@ -464,7 +486,7 @@ export default class Writer extends WorkerEntrypoint<
     return parsed.data;
   }
   async initialize() {
-    return this.#queue.initialize(await readTip(this.env.GIT));
+    return this.#queue.initialize(await readTip(this.env));
   }
   // Resolve a pending push by trusted read only. Never sends again. A frozen
   // branch never reconciles, even when approval comes back.
@@ -488,7 +510,7 @@ export default class Writer extends WorkerEntrypoint<
     return this.#observe(intent.attempt, intent.tip);
   }
   async #observe(id: number, tip: string): Promise<Outcome> {
-    const observed = await readTip(this.env.GIT);
+    const observed = await readTip(this.env);
     if (observed !== tip) return "locked";
     return this.#queue.confirm(id, observed);
   }

@@ -17,7 +17,7 @@ type Check = (
   phase: Phase,
 ) => Promise<Approvals>;
 
-// Bind only to the trusted writer. Never expose this handler as an HTTP server.
+// Only expose this handler through the authenticated loopback server.
 export function gitService(git: Git, check: Check) {
   return async (request: Request): Promise<Response> => {
     if (request.method !== "POST") return new Response(null, { status: 405 });

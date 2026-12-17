@@ -72,7 +72,7 @@ function git(
 }
 
 // Accept a conservative subset of Git branch names.
-function safeBranch(branch: string) {
+export function safeBranch(branch: string) {
   return branch
     .split("/")
     .every(
@@ -86,7 +86,7 @@ function safeBranch(branch: string) {
 
 // Accept exactly one trusted owner/name pair. The fixed URL below cannot
 // redirect to another host, carry user info, or change the path.
-function safeRepository(repository: string) {
+export function safeRepository(repository: string) {
   const parts = repository.split("/");
   return (
     parts.length === 2 &&

@@ -3,9 +3,10 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
+    "adapter": "node src/adapter.ts",
     "check": "tsc --noEmit && prettier --check src test",
     "test": "node --test test/*.test.ts",
     "bundle": "wrangler deploy --dry-run --no-autoconfig -c validator.jsonc && wrangler deploy --dry-run --no-autoconfig -c wrangler.jsonc"
