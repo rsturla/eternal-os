@@ -4,19 +4,21 @@ schema: 2
 package:
   name: gnulib
   version: "20261214"
-  release: 1
+  release: 2
   summary: GNU portability modules and import tool
   license: GPL-3.0-or-later AND LGPL-2.1-or-later
   upstream: https://www.gnu.org/software/gnulib/
 
 sources:
-  # Upstream Git snapshot.
   - name: gnulib
     kind: git
-    digest: sha512:d15af9078bcd093e6727a91c5832b99b1bb546839f1ff712bb39aa2e59c024c201ba512c073011b49e52c1b7f9a053b038645854a429d0b260af43fe5916f7f3
+    history: full
+    # GNU Make pins a commit outside the main gnulib ancestry.
+    extra-commits: [20932856a6a07f056918d58acd09cea4ba150a52]
+    digest: sha512:77cbfe20002b2d5c360a7ad07c99ce341d7fd29e27ed79c9cd0c4e70a14370ebf36f16820a478e57e77b1869d2e8ededd31697da70ef87481029f9215d0f40e7
     locators:
       - kind: git
-        url: https://git.savannah.gnu.org/git/gnulib.git
+        url: https://github.com/coreutils/gnulib.git
         commit: 97f07f576bd18ea9f0d84617f184146d0fc3e835
     extract:
       format: tar.gz
@@ -26,12 +28,20 @@ sources:
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [bash, coreutils]
+  # During bootstrap the RHEL seed provides Git.
+  packages: [bash, coreutils, git]
   pipeline:
     - runs: |
-        install -d "$STAGE/usr/share/gnulib" "$STAGE/usr/bin"
-        cp -a gnulib/. "$STAGE/usr/share/gnulib/"
-        ln -s ../share/gnulib/gnulib-tool "$STAGE/usr/bin/gnulib-tool"
+        set -eu
+        test "$(git -C gnulib rev-parse HEAD)" = "${sources.gnulib.commit}"
+        share="$STAGE/usr/share/gnulib"
+        install -d "$share" "$STAGE/usr/bin"
+        cp -a gnulib "$share/repo"
+        ln -s ../share/gnulib/repo/gnulib-tool "$STAGE/usr/bin/gnulib-tool"
+        # Existing consumers pass /usr/share/gnulib to --gnulib-srcdir.
+        for entry in "$share"/repo/*; do
+          ln -s "repo/$(basename "$entry")" "$share/"
+        done
     - uses: license/copy
       with:
         files: [gnulib/COPYING]
@@ -46,6 +56,18 @@ outputs:
     dependencies:
       run: [bash, coreutils, python3, sed, grep]
     tests:
+      - name: repository
+        packages: [git]
+        script: |
+          set -eu
+          export GIT_ALLOW_PROTOCOL=file
+          repo=/usr/share/gnulib/repo
+          git clone -q "file://$repo" checkout
+          test "$(git -C checkout rev-parse HEAD)" = "${sources.gnulib.commit}"
+          test -x checkout/gnulib-tool
+          test "$(git -C checkout rev-parse --is-shallow-repository)" = false
+          git -C checkout checkout -q --detach HEAD^
+          test -x checkout/gnulib-tool
       - name: modules
         script: |
           gnulib-tool --extract-filelist getopt-posix | grep -Fx lib/getopt.c
