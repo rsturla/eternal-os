@@ -57,6 +57,25 @@ Only the local rehearsal passes a preview to the coordinator. Before live
 admission, prepare and validate the exact commit chain, check for missed
 events and recheck approvals. No webhook route is deployed by this test.
 
+### Verify a staging delivery
+
+Use a dedicated sandbox Worker and a separate deployment configuration.
+Expose only its signed webhook handler. Keep the preview reader private.
+Subscribe the sandbox repository to pull request events with JSON delivery,
+TLS verification and the same webhook secret. Never reuse a production secret.
+
+1. Confirm an unsigned POST with a valid delivery UUID receives HTTP 401.
+2. Open or reopen a single-commit test PR in the sandbox. Check for HTTP 202
+   in GitHub deliveries and a matching `pr-preview` event with state `ready`
+   in the Worker tail. A successful delivery alone only confirms receipt.
+3. Close the PR. Verify a later version of the same PR reports `ignored`
+   and the target branch has not moved.
+
+The Worker logs only the event name, PR number, local version and result
+after saving the result. Use the private reader for authoritative status
+if the log is missing. A deadline that expires without a completed write
+can yield a failed status without a log entry.
+
 ## Rehearse one RPM change
 
 Pipeline CI runs the unit tests and bundle checks. Run this separate rehearsal
