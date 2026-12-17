@@ -31,6 +31,9 @@ sources:
     digest: sha512:e8664e22e56910c22b241d873a2e6e7953bf8c6a45f448934484fe660910f3ffa1f990ffecc6e7e977067e6c23a2b6811161fea47fb6a87a7b3e873ad4291067
     locators:
       - kind: git
+        url: https://https.git.savannah.gnu.org/git/readline.git
+        commit: 447b8290b3e2e2d117dc8e9cdb83b0dc6448a638
+      - kind: git
         url: https://git.savannah.gnu.org/git/readline.git
         commit: 447b8290b3e2e2d117dc8e9cdb83b0dc6448a638
     extract:
