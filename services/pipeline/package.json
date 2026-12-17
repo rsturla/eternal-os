@@ -13,7 +13,7 @@
     "verify-preview": "bash test/rehearse.sh verify-preview",
     "check": "tsc --noEmit && prettier --check src test",
     "test": "node --test test/*.test.ts",
-    "bundle": "wrangler deploy --dry-run --no-autoconfig -c validator.jsonc && wrangler deploy --dry-run --no-autoconfig -c wrangler.jsonc && wrangler deploy --dry-run --no-autoconfig -c git-worker.jsonc && wrangler deploy --dry-run --no-autoconfig -c intake.jsonc"
+    "bundle": "wrangler deploy --dry-run --no-autoconfig -c validator.jsonc && wrangler deploy --dry-run --no-autoconfig -c wrangler.jsonc && wrangler deploy --dry-run --no-autoconfig -c git-worker.jsonc && wrangler deploy --dry-run --no-autoconfig -c intake.jsonc && wrangler deploy --dry-run --no-autoconfig -c publisher.jsonc"
   },
   "dependencies": {
     "aws4fetch": "1.0.20",

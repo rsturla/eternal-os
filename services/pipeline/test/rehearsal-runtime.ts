@@ -15,6 +15,7 @@ import {
 } from "../src/evidence.ts";
 import { buildReplicas, type ArtifactBucket } from "../src/build-replicas.ts";
 import type { WriterService } from "../src/one-change.ts";
+import { channelWorker, channelClient } from "./channel-runtime.ts";
 import type Validator from "../src/validator.ts";
 
 const scope = "test/eternal/main";
@@ -54,6 +55,7 @@ export async function rehearsalRuntime(
     bundle("src/git-entry.ts", ["cloudflare:workers", "node:crypto"]),
   ]);
 
+  const channel = await channelWorker();
   const review = await generateKeyPair("ES256");
   const verifier = await generateKeyPair("ES256");
   const trust: Trust = {
@@ -77,12 +79,18 @@ export async function rehearsalRuntime(
         r2Buckets: ["BUILDS", "BACKUP"],
         modules: true,
         compatibilityDate: "2026-06-01",
-        serviceBindings: { WRITER: "writer", VALIDATOR: "validator" },
+        serviceBindings: {
+          WRITER: "writer",
+          VALIDATOR: "validator",
+          PUBLISHER: "publisher",
+        },
         script: `export default {async fetch(req,env){
         const [method,...args]=await req.json();
+        if(method.startsWith("channel.")){try{return Response.json((await env.PUBLISHER[method.slice(8)](...args))??null)}catch(e){return new Response(e.message,{status:409})}}
         return Response.json((await (["stage","ready"].includes(method)?env.VALIDATOR:env.WRITER)[method](...args))??null);
       }}`,
       },
+      channel.worker,
       {
         name: "writer",
         modules: true,
@@ -213,6 +221,8 @@ export async function rehearsalRuntime(
     let disposed = false;
     return {
       replicas,
+      channel: channelClient(call),
+      releaseKey: channel.publicKey,
       writer,
       validator,
       policy,

@@ -1,4 +1,4 @@
-# Pipeline validation and admission
+# Pipeline validation, admission and release
 
 This is a partial implementation of the handoff in the
 [replacement pipeline](../../docs/pipeline/README.md). Production is unchanged.
@@ -298,7 +298,9 @@ RPM before the coordinator signs the attempt with two temporary keys. The valida
 GitHub token issuance and approvals. A conditional Git ref update moves only
 the temporary branch. The test compares the two local R2 landing records,
 rejects a mismatched RPM digest and creates a local RPM repository from the
-confirmed artifact. It prints the landed commit and RPM digest, then removes
+confirmed artifact. A withdrawal during upload blocks the channel switch.
+The test restores approval and explicitly resumes the same operation.
+It prints the landed commit and RPM digest, then removes
 the temporary files. A second run withdraws approval just after the ref
 update. The test verifies that the queue freezes at the previous base, both
 R2 copies of the signed evidence remain and no RPM repository is created.
@@ -318,12 +320,72 @@ and leave the test branch unchanged.
 
 This exercises one prepared, single-commit change. The staged build skips
 build-root provisioning and installed-system tests. The local signers share a
-test process. Production still needs independent signers, isolated native
-build scheduling and a publisher that can resume after a crash. The final
-queue read permits a waiting successor because it has not changed the
-confirmed tip. It cannot prevent a later change during publication. A production
-publisher must verify the confirmed landing and conditionally advance the
-channel from the expected version.
+test process. Production still needs independent signers and isolated native
+build scheduling.
+
+## Publish the staged repository
+
+The private [publisher](publisher.jsonc) is a staging implementation for one
+basesystem RPM plus rpm-md files. It accepts up to 24 files and 256 KiB of
+JSON including base64 data. The trusted native indexer supplies the complete
+file list. It checks the RPM digest and creates the repository with rpmx.
+The publisher checks the RPM against the writer's confirmed admission.
+It trusts the indexer to supply complete and correct metadata.
+
+Use a separate SQLite Durable Object per `CHANNEL`, two distinct private
+release buckets, and a dedicated ES256 PKCS#8 signing key (`RELEASE_KEY`)
+with its matching SPKI public key (`RELEASE_PUBLIC_KEY`). Only the trusted
+release controller may bind the default publisher entrypoint. That binding
+can publish, cancel and roll back. The publisher binds the writer's
+read-only `ReleaseGate` entrypoint. It has no Git write or admission RPC.
+The checked-in configuration has no public endpoint.
+
+1. Read `status()`. A new channel has generation 0 and no current pointer.
+   Call `begin(expectedGeneration, attempt, files)` with the generation
+   observed by the controller. Each file has a relative `path` and a base64
+   `body`. The writer checks the latest confirmed attempt, installed policy,
+   approvals, required checks and exact Git tip. Pending or frozen pushes
+   block publication. The channel saves the selected release, operation ID
+   and bytes before any upload.
+2. Call `resume(operation)`. The publisher writes each file under
+   `releases/sha256/<digest>` with a create-only condition and reads both
+   copies back. It signs and verifies a channel pointer and checks landing
+   eligibility again. One transaction checks the operation and generation,
+   advances the pointer, records history and clears the pending operation.
+   Git and the channel use separate transactions. The branch or reviews
+   can still change after the last check.
+3. After interruption, read `status()` and resume `pending.operation`.
+   The old pointer stays visible until commit. Retrying the latest completed
+   operation returns its original signed pointer. If a newer generation
+   already won, inspect its pointer before deciding what to do. If checks
+   fail, investigate before resuming. Use `cancel(operation)` to discard a
+   superseded pending release. Cancellation leaves uploaded objects intact.
+   A controller must retry explicitly. No timer discovers missed landings.
+
+Give consumers only the `ReleaseReader` binding and read access to the
+release objects. Pass `current()` to `pinRelease` with the pinned public
+key, channel name, minimum accepted generation and an object reader.
+Remember the highest verified generation across restarts and use the same
+pinned reader for every file in one transaction. It rejects unlisted paths
+and verifies downloaded bytes. Keep historical objects while readers use
+them. The helper does not enforce a maximum age for a signed pointer.
+
+### Roll back a channel
+
+After an operator selects a known-good generation, call
+`rollback(expectedGeneration, targetGeneration)`, then `resume(operation)`.
+The publisher checks the historical signature and reads every retained
+object from both buckets. Missing or corrupt copies block the switch.
+Rolling back generation 2 to generation 1 creates generation 3 with the
+files from generation 1. It leaves Git and installed systems unchanged.
+This explicit recovery path uses signed history and bypasses the current
+landing check. Operators must check for revocations before selecting the
+target and plan a forward repair for upgraded clients.
+
+The rehearsal uses local R2 and temporary signing keys. The channel
+signature covers the pointer and file hashes. RPM signing, install and
+upgrade tests, revocation enforcement, key rotation, retention and
+production deployment remain open.
 
 ## Follow one attempt
 
@@ -670,4 +732,4 @@ Git update or detect a change after the recheck. On `frozen`, halt writes
 and publication, preserve the evidence and investigate the observed tip.
 The frozen queue rejects proposals and cancellations. Restoring the
 approval alone must not resume writes. Continuous monitoring, planning,
-native builds and publication remain outside this slice.
+general native builds and production publication remain outside this slice.

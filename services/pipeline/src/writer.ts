@@ -280,7 +280,10 @@ export class MergeQueue extends DurableObject<Env> {
     );
     current.intent = id;
     current.pending = { intent: id, since, retries: 0, nextRetryAt };
-    this.#save(current);
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.kv.put("authorized", data);
+      this.#save(current);
+    });
     return {
       attempt: id,
       parent: data.parent,
@@ -297,6 +300,7 @@ export class MergeQueue extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       delete state.intent;
       delete state.pending;
+      this.ctx.storage.kv.delete("authorized");
       if (reason !== "unavailable") {
         this.ctx.storage.sql.exec("DELETE FROM chain WHERE id>=?", id);
       }
@@ -346,6 +350,7 @@ export class MergeQueue extends DurableObject<Env> {
     if (check !== "approved") return "locked";
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec("DELETE FROM chain WHERE id=?", id);
+      this.#land(id);
       state.base = observed;
       delete state.intent;
       delete state.pending;
@@ -353,6 +358,45 @@ export class MergeQueue extends DurableObject<Env> {
     });
     return "landed";
   }
+  // This runs in the same transaction as the confirmed base change. Older
+  // pending attempts can settle, but cannot supply missing publication data.
+  #land(id: number) {
+    const kv = this.ctx.storage.kv;
+    const data = kv.get<Admission>("authorized");
+    if (data?.attempt === id) kv.put("landed", data);
+    else kv.delete("landed");
+    kv.delete("authorized");
+  }
+
+  async eligible(attempt: number) {
+    const data = this.ctx.storage.kv.get<Admission>("landed");
+    requireState(
+      data?.attempt === attempt && data.policy === this.env.POLICY,
+      "unconfirmed release",
+    );
+    const guard = () => {
+      const state = this.#state();
+      requireState(
+        !state.frozen &&
+          !state.intent &&
+          state.base === tip(data) &&
+          this.ctx.storage.kv.get<Admission>("landed")?.attempt === attempt,
+        "landing no longer current",
+      );
+    };
+    guard();
+    requireState(
+      (await this.#verify(data.heads)) === "approved",
+      "release checks failed",
+    );
+    requireState(
+      (await readTip(this.env)) === tip(data),
+      "release tip changed",
+    );
+    guard();
+    return data;
+  }
+
   // Read-only reconciliation shared by the public method and the alarm.
   async reconcile() {
     const state = this.#state();
@@ -422,6 +466,7 @@ export class MergeQueue extends DurableObject<Env> {
         JSON.stringify(record),
       );
       const state = this.#state();
+      this.#land(request.attempt);
       state.base = request.tip;
       delete state.intent;
       delete state.frozen;
@@ -529,5 +574,15 @@ export default class Writer extends WorkerEntrypoint<
   // Read-only audit access for one recovered attempt.
   recoveryRecord(id: number) {
     return this.#queue.recoveryRecord(id);
+  }
+}
+
+// The publisher receives only this read-only entrypoint.
+export class ReleaseGate extends WorkerEntrypoint<{
+  QUEUE: DurableObjectNamespace<MergeQueue>;
+  SCOPE: string;
+}> {
+  async eligible(attempt: number): Promise<Admission> {
+    return this.env.QUEUE.getByName(this.env.SCOPE).eligible(attempt);
   }
 }
