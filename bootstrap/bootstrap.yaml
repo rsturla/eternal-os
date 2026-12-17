@@ -12,9 +12,15 @@ seed:
   releasever: "10"
   generation: "1"
 stages:
-  - name: make-seed
+  - name: gnulib
     profile: profiles/rhel.profile.yaml
     seed: true
+    recipes: [../packages/gnulib/package.yaml]
+    output: .work/rhel-out/gnulib
+
+  - name: make-seed
+    profile: profiles/rhel.profile.yaml
+    inputs: [gnulib]
     packages: [make]
     output: .work/rhel-out/make-seed
 
@@ -22,6 +28,7 @@ stages:
     # The configure check for perror uses cmp.
     extra-tools: [diffutils]
     profile: profiles/rhel.profile.yaml
+    inputs: [gnulib, make-seed]
     packages: [coreutils]
     replaces:
       make: make
@@ -29,7 +36,7 @@ stages:
 
   - name: patch
     profile: profiles/rhel.profile.yaml
-    inputs: [make-seed, utilities]
+    inputs: [gnulib, make-seed, utilities]
     recipes: [../packages/patch/package.yaml]
     replaces:
       make: make
@@ -62,7 +69,6 @@ stages:
     inputs: [make-seed, utilities]
     recipes:
       - ../packages/gengen/package.yaml
-      - ../packages/gnulib/package.yaml
       - ../packages/help2man/package.yaml
     replaces:
       make: make
@@ -80,7 +86,7 @@ stages:
 
   - name: gengetopt
     profile: profiles/rhel.profile.yaml
-    inputs: [make-seed, utilities, gengetopt-tools, gengetopt-seed]
+    inputs: [gnulib, make-seed, utilities, gengetopt-tools, gengetopt-seed]
     extra-tools: [python3]
     recipes: [../packages/gengetopt/package.yaml]
     replaces:
