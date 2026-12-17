@@ -6,7 +6,7 @@ Publish separately so a slow registry cannot hold up the next batch.
 
 ## Who owns the queue?
 
-Build a small queue inside the coordinator. GitHub hosts PRs, reviews and
+Build a small queue for each target branch. GitHub hosts PRs, reviews and
 checks. The coordinator groups ready PRs, validates each combined tree once
 and records its snapshot. One restricted Git writer lands the exact tested
 commits. Disable GitHub's merge queue for this branch so there is one writer.
@@ -23,10 +23,15 @@ Use three Cloudflare Workers. Give each the permissions its job needs.
 | Git writer | Verify the first ready batch and advance main. Only this Worker can update main. | Builds can finish. Merges wait. |
 | Publisher | Verify landed snapshots, request signing and switch the release channel. | Merges continue while storage permits. Clients keep the last release. |
 
-Keep the queue and reconciler together because both schedule work from the
-same dependency graph. Run builds and tests on isolated native machines.
-The Workers exchange snapshot IDs and job status. Large artifacts move
-directly between the build machines, storage and registries.
+Use SQLite-backed Durable Objects to remember queue order, build progress,
+pending updates and release state. The coordinator proposes batches. The
+Git writer owns the branch queue so it can check and record the next landing
+in one place. The publisher owns a separate object per release channel.
+
+Cloudflare Queues delivers work to consumers that dispatch native builds.
+For a 10,000-image rebuild, split progress tracking across objects. Only the
+batch verdict and evidence reference reach the branch queue. Keep large
+artifacts and dependency graph partitions in R2.
 
 ## From PR to release
 
