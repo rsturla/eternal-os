@@ -43,8 +43,11 @@ older body after eviction can trigger a fresh read. Each accepted delivery
 advances a local version so an earlier read cannot replace newer state.
 
 Network failures, HTTP 408 and server errors retry after 1, 5 and 30 seconds.
-Other errors, including denied access, or exhausted retries produce
-`failed`. Check the token, API quota and repository settings. A new distinct
+Denied access, other permanent errors and exhausted retries produce
+`failed`. Cloudflare [retries uncaught alarm failures](https://developers.cloudflare.com/durable-objects/api/alarms/)
+up to six times. If an alarm still cannot save a result, the reader reports
+`failed` five minutes after receipt. A late read cannot restore that preview.
+Check the token, API quota and repository settings. A new distinct
 delivery starts another read. Replaying a recent identical body has no effect.
 
 A ready preview describes an open, non-draft, single-commit PR from the
