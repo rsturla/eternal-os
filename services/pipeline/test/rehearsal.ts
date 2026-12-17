@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { intakeRuntime, pullRequest } from "./intake-runtime.ts";
 import { rehearsalRuntime } from "./rehearsal-runtime.ts";
+import { buildReleasePreview } from "./pr-rpm.ts";
 import { buildRpm, stageRpm } from "./local-rpm.ts";
 import { runChange } from "../src/one-change.ts";
 import { previewBuilder } from "../src/preview-build.ts";
@@ -42,6 +43,7 @@ async function sandbox(repo: string, withdraw: boolean) {
   );
   git("commit", "-qam", "bump basesystem release");
   const head = git("rev-parse", "HEAD");
+  git("update-ref", "refs/pull/1/head", head);
   const main = () => git("rev-parse", "refs/heads/main");
   let pushes = 0;
   const github = async (request: Request) => {
@@ -234,7 +236,7 @@ test(
   },
 );
 
-test("the sandbox acknowledges only after packaging and rechecking the PR", async (t) => {
+test("the sandbox fetches the exact PR release bump and rechecks it before acknowledgement", async (t) => {
   const repo = await mkdtemp(join(tmpdir(), "pipeline-smoke-"));
   t.after(() => rm(repo, { recursive: true, force: true }));
   const { head, parent, main } = await sandbox(repo, false);
@@ -242,10 +244,17 @@ test("the sandbox acknowledges only after packaging and rechecking the PR", asyn
   await mkdir(work);
   const expected = {
     pr: 1,
-    parent: "1".repeat(40),
-    head: "2".repeat(40),
+    parent,
+    head,
     policy: "a".repeat(64),
   };
+  // Both builds use the same trusted inputs. Only the recipe commit changes.
+  const baseline = join(repo, "baseline");
+  await mkdir(baseline);
+  const original = await buildRpm(repo, parent, baseline, {
+    repo,
+    commit: parent,
+  });
   const steps: string[] = [];
   const run = sandboxPreview(
     expected,
@@ -256,7 +265,35 @@ test("the sandbox acknowledges only after packaging and rechecking the PR", asyn
     },
     async () => {
       steps.push("build");
-      return buildRpm(repo, head, work);
+      const built = await buildReleasePreview(work, { local: repo }, expected, {
+        repo,
+        commit: parent,
+      });
+      assert.notEqual(
+        built.root,
+        original.root,
+        "input root must bind the PR recipe commit",
+      );
+      assert.notEqual(
+        built.snapshot,
+        original.snapshot,
+        "release bump must change the RPM",
+      );
+      const release = execFileSync(
+        "rpm",
+        ["-qp", "--qf", "%{RELEASE}", built.rpm],
+        { encoding: "utf8" },
+      );
+      const recipe = await readFile(
+        join(repo, "packages/basesystem/package.yaml"),
+        "utf8",
+      );
+      assert.equal(
+        release,
+        recipe.match(/^  release: (\d+)$/m)?.[1] + ".eternal",
+      );
+      t.diagnostic("Built basesystem release " + release + " from " + head);
+      return built;
     },
   );
   const body = Buffer.from(

@@ -7,6 +7,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   writeFile,
@@ -14,14 +15,16 @@ import {
 import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
+assert.ok(process.env.RPMX, "use npm run rehearse to check the pinned rpmx");
 const rpmx = process.env.RPMX;
-assert.ok(rpmx, "use npm run rehearse to check the pinned rpmx");
 // rpmx forbids --offline with --stage. Isolate both packaging and indexing.
 const isolated = ["--user", "--map-root-user", "--net", "--", rpmx];
 const recipePath = "packages/basesystem/package.yaml";
 const profilePath = "profiles/native.profile.yaml";
 const licensePath = "packages/basesystem/files/LICENSE";
 const payloadPath = "usr/share/licenses/basesystem/LICENSE";
+const buildTimeoutMs = 15000;
+const buildEnv = { PATH: "/usr/bin" };
 
 function commands(cwd: string) {
   const env = {
@@ -35,24 +38,111 @@ function commands(cwd: string) {
     execFileSync(cmd, args, { cwd, env, input, stdio: "pipe" });
 }
 
+function runIsolatedRpmx(scratch: string, rpmxBinary: string, args: string[]) {
+  execFileSync(
+    "bwrap",
+    [
+      "--unshare-all",
+      "--uid",
+      "0",
+      "--gid",
+      "0",
+      "--new-session",
+      "--die-with-parent",
+      "--ro-bind",
+      "/usr",
+      "/usr",
+      "--ro-bind",
+      "/lib",
+      "/lib",
+      "--ro-bind",
+      "/lib64",
+      "/lib64",
+      "--ro-bind",
+      rpmxBinary,
+      "/rpmx",
+      "--bind",
+      scratch,
+      "/work",
+      "--proc",
+      "/proc",
+      "--dev",
+      "/dev",
+      "--tmpfs",
+      "/tmp",
+      "--tmpfs",
+      "/var/tmp",
+      "--tmpfs",
+      "/run",
+      "--clearenv",
+      "--setenv",
+      "PATH",
+      "/usr/bin",
+      "--setenv",
+      "HOME",
+      "/tmp",
+      "--setenv",
+      "TMPDIR",
+      "/tmp",
+      "--chdir",
+      "/work",
+      "/rpmx",
+      ...args,
+    ],
+    {
+      cwd: scratch,
+      env: buildEnv,
+      timeout: buildTimeoutMs,
+      stdio: "pipe",
+    },
+  );
+}
+
 function digest(bytes: Buffer) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-export async function buildRpm(repo: string, commit: string, work: string) {
+export async function buildRpm(
+  repo: string,
+  commit: string,
+  work: string,
+  trusted?: { repo: string; commit: string },
+) {
   assert.match(commit, /^[0-9a-f]{40}$/);
-  const run = commands(work);
-  const inputs = [recipePath, profilePath, licensePath];
-  const paths = [recipePath, profilePath, "stage/" + payloadPath];
-  for (const [index, path] of inputs.entries()) {
-    const file = join(work, paths[index]!);
+  if (trusted) assert.match(trusted.commit, /^[0-9a-f]{40}$/);
+  const trustedRepo = trusted?.repo ?? repo;
+  const trustedCommit = trusted?.commit ?? commit;
+  const scratch = await realpath(work);
+  const run = commands(scratch);
+  const sources = [
+    { path: recipePath, destination: recipePath, repo, commit },
+    {
+      path: profilePath,
+      destination: profilePath,
+      repo: trustedRepo,
+      commit: trustedCommit,
+    },
+    {
+      path: licensePath,
+      destination: "stage/" + payloadPath,
+      repo: trustedRepo,
+      commit: trustedCommit,
+    },
+  ];
+  for (const {
+    path,
+    destination,
+    repo: sourceRepo,
+    commit: sourceCommit,
+  } of sources) {
+    const file = join(scratch, destination);
     await mkdir(dirname(file), { recursive: true });
     await writeFile(
       file,
-      run("git", ["-C", repo, "show", commit + ":" + path]),
+      run("git", ["-C", sourceRepo, "show", sourceCommit + ":" + path]),
     );
   }
-  const recipe = await readFile(join(work, recipePath), "utf8");
+  const recipe = await readFile(join(scratch, recipePath), "utf8");
   const release = recipe.match(/^  release: (\d+)$/m)?.[1];
   const version = recipe.match(/^  version: "([^"]+)"$/m)?.[1];
   assert.ok(release && version);
@@ -68,12 +158,12 @@ export async function buildRpm(repo: string, commit: string, work: string) {
     "--no-tests",
     "--no-index",
   ];
-  run("unshare", [...isolated, ...args]);
+  runIsolatedRpmx(scratch, await realpath(rpmx), args);
   const files = (
-    await readdir(join(work, "output"), { recursive: true })
+    await readdir(join(scratch, "output"), { recursive: true })
   ).filter((path) => path.endsWith(".rpm"));
   assert.equal(files.length, 1);
-  const rpm = join(work, "output", files[0]!);
+  const rpm = join(scratch, "output", files[0]!);
   const identity = run("rpm", [
     "-qp",
     "--qf",
@@ -84,7 +174,7 @@ export async function buildRpm(repo: string, commit: string, work: string) {
     identity.toString(),
     `basesystem|${version}|${release}.eternal|noarch`,
   );
-  const license = await readFile(join(work, "stage", payloadPath));
+  const license = await readFile(join(scratch, "stage", payloadPath));
   assert.ok(license.length);
   assert.deepEqual(
     run(
@@ -94,7 +184,16 @@ export async function buildRpm(repo: string, commit: string, work: string) {
     ),
     license,
   );
-  const root = digest(Buffer.from(JSON.stringify({ commit, inputs, args })));
+  const root = digest(
+    Buffer.from(
+      JSON.stringify({
+        commit,
+        trustedCommit,
+        inputs: [recipePath, profilePath, licensePath],
+        args,
+      }),
+    ),
+  );
   return { root, snapshot: digest(await readFile(rpm)), rpm };
 }
 

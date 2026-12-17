@@ -145,8 +145,9 @@ On a trusted host, configure the following environment for `npm run sandbox`.
 Start the command, then reopen the pinned PR. The runner polls for up to
 two minutes. It checks the PR directly with GitHub before and after the
 build. It cannot verify the intake object's local version, so an older
-message with identical inputs can trigger the same smoke build. The PR
-only triggers the test. No PR checkout or recipe enters the build.
+message with identical inputs can trigger the same smoke build. The default
+`SANDBOX_MODE=fixture` uses the PR as a trigger and packages the pinned
+local recipe. To build the PR recipe, use the release mode below.
 Packaging runs without network access or inherited API credentials.
 The runner removes the temporary RPM, prints the fixture commit and
 digests, then requests acknowledgement. Cloudflare can omit the
@@ -161,12 +162,29 @@ durable result store, signing, merge or publication.
 Close the PR and confirm the target branch stayed unchanged. Remove the
 producer from the sandbox deployment before deleting the temporary queue.
 
+### Build a basesystem release bump from a PR
+
+Use the same dedicated sandbox queue and pins. Set `SANDBOX_MODE=release`
+and grant the runner's local GitHub token read access to repository contents
+as well as pull requests. The runner fetches `refs/pull/<number>/head`
+into a temporary bare repository. The head must match the pin and have
+the expected base as its only parent. The only allowed edit is incrementing
+the release by one in `packages/basesystem/package.yaml`. The base recipe
+must match the trusted fixture byte for byte.
+
+The candidate supplies just the verified recipe. The pinned local commit
+supplies the profile and license. The runner stages the license itself
+and never runs PR scripts. Bubblewrap isolates rpmx from the network,
+checkout, host home and credentials. The runner verifies the RPM identity
+and license and deletes the scratch directory. This is a staged package
+test. It does not run a full source build or an installation test.
+
 ## Rehearse one RPM change
 
 Pipeline CI runs the unit tests and bundle checks. Run this separate rehearsal
 manually after changes to packaging, admission or publication.
 
-Use Linux with Git, rpm, rpm2cpio, cpio, util-linux and unprivileged user
+Use Linux with Git, rpm, rpm2cpio, cpio, Bubblewrap, util-linux and unprivileged user
 namespaces enabled. From the repository root, install the pinned rpmx with
 Cargo and record the binary and revision as the CI setup action does.
 Skip this installation if the CI cache is already available.
@@ -196,6 +214,12 @@ confirmed artifact. It prints the landed commit and RPM digest, then removes
 the temporary files. A second run withdraws approval just after the ref
 update. The test verifies that the queue freezes at the previous base, both
 R2 copies of the signed evidence remain and no RPM repository is created.
+
+The two build-only tests exercise automatic dispatch and the release
+runner separately. The latter fetches a disposable PR ref and checks
+that the release bump changes both the input digest and the RPM digest.
+It checks the packaged release number and the order of GitHub reads,
+packaging and acknowledgement. Neither test needs a live queue.
 
 This exercises one prepared, single-commit change. The staged build skips
 build-root provisioning and installed-system tests. The local signers share a
