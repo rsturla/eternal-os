@@ -116,3 +116,19 @@ test("an inaccessible PR fails closed until a new delivery", async (t) => {
   assert.equal(await runtime.deliver(updated), 202);
   assert.equal((await runtime.settled()).change?.head, next);
 });
+
+test("a stranded preview fails closed after its deadline", async (t) => {
+  let reads = 0;
+  const runtime = await intakeRuntime(
+    async () => {
+      reads++;
+      return Response.json(pullRequest(parent, first));
+    },
+    undefined,
+    true,
+  );
+  t.after(() => runtime.dispose());
+  assert.equal(await runtime.deliver(pullRequest(parent, first)), 202);
+  assert.deepEqual(await runtime.settled(), { state: "failed", change: null });
+  assert.equal(reads, 0);
+});

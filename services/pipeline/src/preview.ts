@@ -8,6 +8,7 @@ import {
 import type { Delivery } from "./webhook.ts";
 
 const HISTORY_LIMIT = 100;
+const pendingLimitMs = 5 * 60_000;
 const retryDelays = [1000, 5000, 30000];
 
 type Result =
@@ -19,6 +20,7 @@ interface State {
   history: string[];
   version: number;
   retries: number;
+  deadline: number;
   result: Result | null;
 }
 
@@ -38,6 +40,7 @@ export class Preview extends DurableObject<PullRequestEnv> {
         history: [delivery.digest, ...history].slice(0, HISTORY_LIMIT),
         version: (state?.version ?? 0) + 1,
         retries: 0,
+        deadline: Date.now() + pendingLimitMs,
         result: null,
       };
       await txn.put("state", current);
@@ -48,12 +51,17 @@ export class Preview extends DurableObject<PullRequestEnv> {
   async status() {
     const state = await this.ctx.storage.get<State>("state");
     if (!state) return null;
-    return state.result ?? { state: "pending" as const, change: null };
+    if (state.result) return state.result;
+    // Storage failures can exhaust platform retries before an alarm saves a result.
+    return {
+      state: Date.now() < state.deadline ? "pending" : "failed",
+      change: null,
+    };
   }
 
   async alarm() {
     const state = await this.ctx.storage.get<State>("state");
-    if (!state || state.result) return;
+    if (!state || state.result || Date.now() >= state.deadline) return;
 
     let result: Result;
     let delay: number | undefined;
@@ -76,7 +84,9 @@ export class Preview extends DurableObject<PullRequestEnv> {
         current.retries !== state.retries
       )
         return;
-      if (delay !== undefined) {
+      if (Date.now() >= current.deadline) {
+        current.result = { state: "failed", change: null };
+      } else if (delay !== undefined) {
         current.retries++;
         await txn.setAlarm(Date.now() + delay);
       } else {

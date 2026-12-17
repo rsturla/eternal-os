@@ -20,9 +20,25 @@ export function pullRequest(parent: string, head: string) {
 export async function intakeRuntime(
   read: () => Promise<Response>,
   storage?: string,
+  expirePending = false,
 ) {
   const bundle = await build({
-    entryPoints: ["src/intake.ts"],
+    ...(expirePending
+      ? {
+          stdin: {
+            resolveDir: process.cwd(),
+            contents: `export { default, PreviewReader } from "./src/intake.ts";
+        import { Preview as Base } from "./src/preview.ts";
+        export class Preview extends Base {
+          async alarm() {
+            const state = await this.ctx.storage.get("state");
+            await this.ctx.storage.put("state", { ...state, deadline: Date.now() - 1 });
+            await super.alarm();
+          }
+        }`,
+          },
+        }
+      : { entryPoints: ["src/intake.ts"] }),
     bundle: true,
     write: false,
     platform: "browser",
