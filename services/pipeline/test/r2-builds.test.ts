@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { rpmDigest, type BuildKey } from "../src/build-store.ts";
+import { buildStore, rpmDigest, type BuildKey } from "../src/build-store.ts";
 import { r2Builds } from "../src/r2-builds.ts";
 
+const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const env = {
   CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
   PREVIEW_R2_PRIMARY: "first",
@@ -51,7 +53,7 @@ async function setup(t: TestContext) {
     );
     assert.match(
       url.pathname,
-      /^\/(first|second)\/previews\/release-v1\/[a-f0-9]{64}\.json$/,
+      /^\/(first|second)\/previews\/release-v2\/[a-f0-9]{64}\.json$/,
     );
     const bucket = url.pathname.split("/")[1]!;
     const prior = objects.get(bucket);
@@ -75,19 +77,22 @@ async function setup(t: TestContext) {
   };
   const replicas = r2Builds(env, request);
   const restore = () =>
-    r2Builds(env, request).restore(key, result, join(dir, "empty"));
-  return { state, objects, replicas, restore, result, bytes };
+    r2Builds(env, request).restore(key, result, publicKey, join(dir, "empty"));
+  return { state, objects, replicas, restore, result, bytes, dir };
 }
 
 test("a partial upload cannot restore and identical redelivery completes it", async (t) => {
   const { state, objects, replicas, restore, result, bytes } = await setup(t);
   state.failMirror = true;
-  await assert.rejects(replicas.replicate(key, result), /write failed/);
+  await assert.rejects(
+    replicas.replicate(key, result, privateKey),
+    /write failed/,
+  );
   assert.equal(objects.size, 1);
   await assert.rejects(restore(), /missing build replica/);
   state.failMirror = false;
-  await replicas.replicate(key, result);
-  await replicas.replicate(key, result);
+  await replicas.replicate(key, result, privateKey);
+  await replicas.replicate(key, result, privateKey);
   await rm(result.rpm);
   const saved = await restore();
   assert.deepEqual(await readFile(saved.rpm), bytes);
@@ -97,11 +102,11 @@ test("a partial upload cannot restore and identical redelivery completes it", as
 
 test("an existing primary prevents a conflicting mirror or overwrite", async (t) => {
   const { objects, replicas, result } = await setup(t);
-  await replicas.replicate(key, result);
+  await replicas.replicate(key, result, privateKey);
   const original = objects.get("first");
   objects.delete("second");
   await assert.rejects(
-    replicas.replicate(key, { ...result, root: "9".repeat(64) }),
+    replicas.replicate(key, { ...result, root: "9".repeat(64) }, privateKey),
     /conflict/,
   );
   assert.equal(objects.get("first"), original);
@@ -110,7 +115,7 @@ test("an existing primary prevents a conflicting mirror or overwrite", async (t)
 
 test("even matching copies must match the pinned build and original receipt", async (t) => {
   const { objects, replicas, restore, result } = await setup(t);
-  await replicas.replicate(key, result);
+  await replicas.replicate(key, result, privateKey);
   const original = JSON.parse(objects.get("first")!);
   objects.set("second", "bad");
   await assert.rejects(restore(), /disagree/);
@@ -118,6 +123,9 @@ test("even matching copies must match the pinned build and original receipt", as
     { key: { ...key, branch: "other" } },
     { root: "9".repeat(64) },
     { rpm: "../bad.rpm" },
+    { rpm: "basesystem-12-3.eternal.noarch.rpm" },
+    { signature: undefined },
+    { signature: Buffer.alloc(64).toString("base64") },
     { bytes: "YWJj" },
     { bytes: "YWJj", snapshot: rpmDigest(Buffer.from("abc")) },
   ]) {
@@ -134,7 +142,11 @@ test("misconfiguration, bad local bytes and redirects fail closed", async (t) =>
   assert.throws(() => r2Builds({ ...env, CLOUDFLARE_ACCOUNT_ID: "invalid" }));
   assert.throws(() => r2Builds({ ...env, PREVIEW_R2_PRIMARY: "../other" }));
   await assert.rejects(
-    replicas.replicate(key, { ...result, snapshot: "0".repeat(64) }),
+    replicas.replicate(
+      key,
+      { ...result, snapshot: "0".repeat(64) },
+      privateKey,
+    ),
     /digest mismatch/,
   );
   assert.equal(state.calls, 0);
@@ -143,6 +155,18 @@ test("misconfiguration, bad local bytes and redirects fail closed", async (t) =>
     calls++;
     return Response.redirect("https://example.com/");
   });
-  await assert.rejects(remote.replicate(key, result), /write failed/);
+  await assert.rejects(
+    remote.replicate(key, result, privateKey),
+    /write failed/,
+  );
   assert.equal(calls, 1);
+});
+
+test("a local entry with the same bytes cannot substitute a different filename", async (t) => {
+  const { dir, result, replicas, restore, bytes } = await setup(t);
+  await replicas.replicate(key, result, privateKey);
+  const rpm = join(dir, "basesystem-12-9.eternal.noarch.rpm");
+  await writeFile(rpm, bytes);
+  await buildStore(join(dir, "empty")).save(key, { ...result, rpm });
+  await assert.rejects(restore(), /conflict/);
 });

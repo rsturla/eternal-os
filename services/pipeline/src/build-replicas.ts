@@ -1,4 +1,6 @@
 // Node release runner only. Keep the manifest and small RPM in one atomic object.
+import type { KeyObject } from "node:crypto";
+import { signReceipt, verifyReceipt } from "./build-receipt.ts";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -19,24 +21,35 @@ export interface ArtifactBucket {
 }
 
 export const maxObjectBytes = 2 * 1024 * 1024;
-const envelope = manifestSchema.extend({ bytes: z.base64().min(1) });
+const envelope = manifestSchema.extend({
+  signature: z.base64().length(88),
+  bytes: z.base64().min(1),
+});
 
 function pathFor(key: BuildKey) {
-  return "previews/release-v1/" + keyHash(key) + ".json";
+  return "previews/release-v2/" + keyHash(key) + ".json";
 }
 
 export function buildReplicas(primary: ArtifactBucket, mirror: ArtifactBucket) {
   requireState(primary !== mirror, "distinct build buckets required");
-  async function replicate(key: BuildKey, result: BuildResult) {
+  async function replicate(
+    key: BuildKey,
+    result: BuildResult,
+    signingKey: KeyObject,
+  ) {
     const bytes = await readFile(result.rpm);
     requireState(rpmDigest(bytes) === result.snapshot, "RPM digest mismatch");
+    const manifest = manifestSchema.parse({
+      version: "release-v1",
+      key,
+      root: result.root,
+      snapshot: result.snapshot,
+      rpm: basename(result.rpm),
+    });
     const body = JSON.stringify(
       envelope.parse({
-        version: "release-v1",
-        key,
-        root: result.root,
-        snapshot: result.snapshot,
-        rpm: basename(result.rpm),
+        ...manifest,
+        signature: signReceipt(manifest, signingKey),
         bytes: bytes.toString("base64"),
       }),
     );
@@ -57,7 +70,8 @@ export function buildReplicas(primary: ArtifactBucket, mirror: ArtifactBucket) {
 
   async function restore(
     key: BuildKey,
-    expected: Pick<BuildResult, "snapshot" | "root">,
+    expected: { root: string; snapshot?: string },
+    publicKey: KeyObject,
     dir: string,
   ) {
     const path = pathFor(key);
@@ -72,14 +86,16 @@ export function buildReplicas(primary: ArtifactBucket, mirror: ArtifactBucket) {
       "preview too large",
     );
     const record = envelope.parse(JSON.parse(first));
+    verifyReceipt(record, record.signature, publicKey);
     requireState(
       pathFor(record.key) === path &&
         record.root === expected.root &&
-        record.snapshot === expected.snapshot,
+        (expected.snapshot === undefined ||
+          record.snapshot === expected.snapshot),
       "unexpected build replica",
     );
     const bytes = Buffer.from(record.bytes, "base64");
-    requireState(rpmDigest(bytes) === expected.snapshot, "RPM digest mismatch");
+    requireState(rpmDigest(bytes) === record.snapshot, "RPM digest mismatch");
     const scratch = await mkdtemp(join(tmpdir(), "restore-preview-"));
     try {
       const rpm = join(scratch, record.rpm);
