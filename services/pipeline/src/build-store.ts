@@ -159,7 +159,11 @@ async function readEntry(entry: string, key: BuildKey) {
 }
 
 function sameOutput(left: BuildResult, right: BuildResult) {
-  return left.root === right.root && left.snapshot === right.snapshot;
+  return (
+    left.root === right.root &&
+    left.snapshot === right.snapshot &&
+    basename(left.rpm) === basename(right.rpm)
+  );
 }
 
 export function buildStore(dir: string) {

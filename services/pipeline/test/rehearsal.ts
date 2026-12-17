@@ -1,6 +1,7 @@
 // Stand in for GitHub only. The Git Worker still handles the App token,
 // approval queries, conditional mutation and post-landing read-back.
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,7 +10,7 @@ import { test } from "node:test";
 import { intakeRuntime, pullRequest } from "./intake-runtime.ts";
 import { rehearsalRuntime } from "./rehearsal-runtime.ts";
 import { buildReleasePreview } from "./pr-rpm.ts";
-import { buildRpm, stageRpm } from "./local-rpm.ts";
+import { buildRpm, rpmRoot, stageRpm } from "./local-rpm.ts";
 import { runChange } from "../src/one-change.ts";
 import { previewBuilder } from "../src/preview-build.ts";
 import { pullPreview } from "../src/pull-preview.ts";
@@ -145,7 +146,11 @@ for (const withdraw of [false, true]) {
       fixture: parent,
       change,
     };
-    const preview = await releaseStore(dir, inputs, runtime.replicas).preview(
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const preview = await releaseStore(dir, inputs, {
+      replicas: runtime.replicas,
+      receiptKey: privateKey,
+    }).preview(
       { change, version: 1 },
       async () => change,
       (work) =>
@@ -157,16 +162,16 @@ for (const withdraw of [false, true]) {
     assert.equal(preview.reused, false);
     // Lose the entire first runner's cache. Admission has only the pins and receipt.
     await rm(dir, { recursive: true });
-    const restarted = releaseStore(
-      join(repo, "admission"),
-      inputs,
-      runtime.replicas,
-    );
+    const restarted = releaseStore(join(repo, "admission"), inputs, {
+      replicas: runtime.replicas,
+      receiptKey: publicKey,
+    });
     const outcome = await runChange(change, {
       writer,
       validator,
       sign,
-      build: (candidate) => restarted.forCandidate(candidate, preview.snapshot),
+      build: (candidate) =>
+        restarted.forCandidate(candidate, { local: repo }, repo),
       publish: async (admission, rpm) => {
         assert.equal(admission.snapshot, preview.snapshot);
         assert.equal(main(), head);
@@ -383,10 +388,11 @@ test("the sandbox fetches the exact PR release bump and rechecks it before ackno
     heads: [{ pr: 1, head }],
   };
   await assert.rejects(
-    store.forCandidate({ ...candidate, parent: head }),
+    store.forCandidate({ ...candidate, parent: head }, { local: repo }, repo),
     /does not match/,
   );
-  const saved = await store.forCandidate(candidate);
+  const saved = await store.load();
+  assert.ok(saved);
   assert.equal(saved.snapshot, cached);
   const other = releaseStore(join(repo, "withdrawn"), inputs);
   let reads = 0;
@@ -398,9 +404,9 @@ test("the sandbox fetches the exact PR release bump and rechecks it before ackno
     ),
     /stale/,
   );
-  await assert.rejects(other.forCandidate(candidate), /missing verified build/);
+  assert.equal(await other.load(), null);
   await writeFile(saved.rpm, "corrupt");
-  await assert.rejects(store.forCandidate(candidate));
+  await assert.rejects(store.load());
   await assert.rejects(
     store.preview(
       { change: expected, version: 3 },
@@ -410,4 +416,50 @@ test("the sandbox fetches the exact PR release bump and rechecks it before ackno
     /stale/,
   );
   assert.equal(main(), parent);
+});
+
+test("a forged receipt or a valid signature on the wrong RPM stops admission", async (t) => {
+  const repo = await mkdtemp(join(tmpdir(), "receipt-rehearsal-"));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const { github, main, parent, head } = await sandbox(repo, false);
+  const runtime = await rehearsalRuntime(github);
+  t.after(() => runtime.dispose());
+  await runtime.writer.initialize();
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const change = { pr: 1, parent, head, policy: runtime.policy };
+  const inputs = { repositoryId: "1", branch: "main", fixture: parent, change };
+
+  // Simulate a compromised builder signing the prior release as the candidate.
+  const work = join(repo, "old-release");
+  await mkdir(work);
+  const old = await buildRpm(repo, parent, work);
+  await runtime.replicas.replicate(
+    { ...inputs, tool: process.env.RPMX_SHA256! },
+    { ...old, root: rpmRoot(head, parent) },
+    privateKey,
+  );
+  for (const [receiptKey, reason] of [
+    [generateKeyPairSync("ed25519").publicKey, /invalid build receipt/],
+    [publicKey, /independent RPM rebuild mismatch/],
+  ] as const) {
+    const reader = releaseStore(join(repo, "reader"), inputs, {
+      replicas: runtime.replicas,
+      receiptKey,
+    });
+    await assert.rejects(
+      runChange(change, {
+        writer: runtime.writer,
+        validator: runtime.validator,
+        build: (candidate) =>
+          reader.forCandidate(candidate, { local: repo }, repo),
+        sign: async () => assert.fail("unexpected admission signing"),
+        publish: async () => assert.fail("unexpected publication"),
+      }),
+      reason,
+    );
+    const status = await runtime.writer.status();
+    assert.equal(status.head, undefined);
+    assert.equal(status.intent, undefined);
+    assert.equal(main(), parent);
+  }
 });

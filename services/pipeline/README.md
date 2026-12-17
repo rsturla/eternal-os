@@ -216,8 +216,19 @@ storage only. For a release preview, set all four variables together.
   as runner secrets. Scope the R2 S3 credentials to read and write objects
   in those two buckets only.
 
-The runner puts one JSON object containing the manifest and base64 RPM
-under `previews/release-v1/<build-key-hash>.json` in each bucket. The
+For replication, give the builder a dedicated Ed25519 key. Set
+`PREVIEW_SIGNING_KEY_FILE` to the absolute path of an unencrypted PKCS#8
+PEM file with mode 0600 outside the checkout. Provision the corresponding
+SPKI public key independently on the reader. Keep the private key on the
+builder. The signed receipt binds the build key, input digest, RPM digest
+and filename. It records immutable content and has no expiry. It grants
+no approval. Redelivery with the same key and inputs reproduces the same
+signature. Use fresh buckets or a new policy digest when rotating keys to
+avoid conflicts with existing receipts.
+
+The runner puts the manifest, signature and base64 RPM in one JSON object
+under `previews/release-v2/<build-key-hash>.json` in each bucket. Readers
+ignore the old unsigned v1 objects. Replicate again to sign a preview. The
 2 MiB limit includes the encoded bytes and manifest. The runner uses
 [conditional writes](https://developers.cloudflare.com/r2/api/s3/api/)
 and compares each stored copy byte for byte, primary first. Only then can
@@ -231,15 +242,26 @@ On a second trusted host, use the same pinned rpmx binary and set
 `GITHUB_REPOSITORY_ID`, `GITHUB_BRANCH`, `POLICY`, `SANDBOX_PR`,
 `SANDBOX_PARENT`, `SANDBOX_HEAD` and `FIXTURE_COMMIT` to the original
 values. Use the same account and buckets with **read-only** R2 credentials.
-Set `PREVIEW_STORE` to a private absolute directory and `PREVIEW_SNAPSHOT`
-to the SHA-256 digest from the trusted builder's receipt. Obtain it
-independently of the buckets. Run `npm run restore-preview` to verify
-both copies and save the RPM locally. The command prints its path and
-digests. It has no queue, signing or GitHub operations.
+Set `PREVIEW_STORE` to a private absolute directory and
+`PREVIEW_PUBLIC_KEY_FILE` to the absolute path of the pinned public key.
+Optionally set `PREVIEW_SNAPSHOT` to require a specific SHA-256 digest as
+an extra check.
 
-Both copies must agree with each other, the build inputs and the receipt.
-Restoring verifies the bytes only. Production still needs an authenticated
-receipt handoff, independent build verification and a retention policy.
+- `npm run restore-preview` verifies both copies, the signature, the input
+  pins and the RPM bytes. It saves the RPM locally and prints its path
+  and digests. This command needs no GitHub or queue access.
+- `npm run verify-preview` also fetches the pinned PR into a fresh bare
+  repository. Supply `GITHUB_REPOSITORY` and a `GITHUB_READ_TOKEN` with
+  read access to contents. The verifier checks the release change against
+  the trusted fixture in its own checkout, rebuilds in fresh Bubblewrap
+  scratch space and compares the filename, both digests and every byte.
+  Only a match produces `preview-verified`. A failed rebuild can leave a
+  restored local file. Its presence alone cannot authorize admission.
+
+The admission rehearsal runs the same verification for every attempt
+before signing. Both runners use the same pinned tool and recipe. This
+checks reproducibility and still relies on the trusted toolchain. Production
+needs separate hosts, independent admission signers and a retention policy.
 
 ## Rehearse one RPM change
 
@@ -271,8 +293,8 @@ The rehearsal bumps the release in a temporary Git repository, submits
 a signed PR event and packages the trusted license with the verified
 candidate recipe. It stores the RPM before entering the merge queue.
 The test deletes the original cache and restores from two local Miniflare
-R2 buckets into an empty directory. The coordinator signs a new attempt with two temporary
-keys. The validator, writer and Git Worker run in workerd. The test simulates
+R2 buckets into an empty directory. A fresh rebuild must match the signed
+RPM before the coordinator signs the attempt with two temporary keys. The validator, writer and Git Worker run in workerd. The test simulates
 GitHub token issuance and approvals. A conditional Git ref update moves only
 the temporary branch. The test compares the two local R2 landing records,
 rejects a mismatched RPM digest and creates a local RPM repository from the
@@ -289,6 +311,10 @@ packaging and acknowledgement. A second Node process repeats the preview
 with the build callback disabled. It must return the same digest. The
 test also checks that corrupted RPMs and stale PRs cannot be reused.
 Neither test needs a live queue.
+
+A fifth test presents an untrusted signature, then a valid builder signature
+over the previous release. Both attempts must stop before admission signing
+and leave the test branch unchanged.
 
 This exercises one prepared, single-commit change. The staged build skips
 build-root provisioning and installed-system tests. The local signers share a

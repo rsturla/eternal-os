@@ -8,6 +8,7 @@ import { previewPins, required } from "./preview-pins.ts";
 import { readChange, validateTarget } from "../src/pull-request.ts";
 import { pullPreview } from "../src/pull-preview.ts";
 import { sandboxPreview } from "../src/sandbox-preview.ts";
+import { receiptKey } from "../src/build-receipt.ts";
 import { r2Builds } from "../src/r2-builds.ts";
 import { releaseStore } from "./release-store.ts";
 import { buildReleasePreview } from "./pr-rpm.ts";
@@ -39,9 +40,18 @@ const replicas = Object.keys(process.env).some((name) =>
   ? r2Builds(process.env)
   : undefined;
 assert.ok(!replicas || mode === "release", "R2 requires release mode");
+const remote = replicas
+  ? {
+      replicas,
+      receiptKey: await receiptKey(
+        required("PREVIEW_SIGNING_KEY_FILE"),
+        "private",
+      ),
+    }
+  : undefined;
 const releases =
   mode === "release"
-    ? releaseStore(required("PREVIEW_STORE"), pins, replicas)
+    ? releaseStore(required("PREVIEW_STORE"), pins, remote)
     : null;
 const fixtureRun = sandboxPreview(expected, read, async () => {
   const work = await mkdtemp(join(tmpdir(), "sandbox-rpm-"));

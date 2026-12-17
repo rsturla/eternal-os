@@ -1,18 +1,21 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import type { KeyObject } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { BuildReplicas } from "../src/build-replicas.ts";
 import { buildStore, type BuildKey } from "../src/build-store.ts";
 import { digest, requireState, type Candidate } from "../src/evidence.ts";
 import type { BuildResult, Change } from "../src/one-change.ts";
 import { sandboxPreview } from "../src/sandbox-preview.ts";
+import { buildReleasePreview } from "./pr-rpm.ts";
+import type { Source } from "./fetch-preview.ts";
 import { rpmRoot } from "./local-rpm.ts";
 
 // Only the trusted release runner writes this store. It holds no approvals.
 export function releaseStore(
   dir: string,
   inputs: Omit<BuildKey, "tool">,
-  replicas?: BuildReplicas,
+  remote?: { replicas: BuildReplicas; receiptKey: KeyObject },
 ) {
   const store = buildStore(dir);
   requireState(process.env.RPMX_SHA256, "missing pinned rpmx digest");
@@ -45,14 +48,14 @@ export function releaseStore(
       const receipt = await run(message);
       // Only commit new results after the second authoritative PR read.
       if (pending) await store.save(key, pending);
-      if (replicas) {
+      if (remote) {
         // Retry replication on redelivery even when the local build survived.
         const saved = await load();
         requireState(
           saved && saved.snapshot === receipt.snapshot,
           "missing verified build",
         );
-        await replicas.replicate(key, saved);
+        await remote.replicas.replicate(key, saved, remote.receiptKey);
       }
       return { ...receipt, reused: !pending };
     } finally {
@@ -60,18 +63,50 @@ export function releaseStore(
     }
   }
 
-  async function restore(snapshot: string) {
-    requireState(replicas, "missing build replicas");
-    return replicas.restore(
+  async function restore(snapshot?: string) {
+    requireState(remote, "missing build replicas");
+    return remote.replicas.restore(
       key,
-      { root: expectedRoot, snapshot: digest.parse(snapshot) },
+      {
+        root: expectedRoot,
+        ...(snapshot === undefined ? {} : { snapshot: digest.parse(snapshot) }),
+      },
+      remote.receiptKey,
       dir,
     );
   }
 
-  // This replaces only the build callback. Each admission still signs and
-  // verifies the current attempt, even after a runner restart.
-  async function forCandidate(candidate: Candidate, snapshot?: string) {
+  // Never use a local cache hit as the independent build.
+  async function rebuild(
+    source: Source,
+    trustedRepo: string,
+    snapshot?: string,
+  ) {
+    const saved = await restore(snapshot);
+    const scratch = await mkdtemp(join(tmpdir(), "verify-preview-"));
+    try {
+      const fresh = await buildReleasePreview(scratch, source, change, {
+        repo: trustedRepo,
+        commit: fixture,
+      });
+      requireState(
+        fresh.root === saved.root &&
+          fresh.snapshot === saved.snapshot &&
+          basename(fresh.rpm) === basename(saved.rpm) &&
+          (await readFile(fresh.rpm)).equals(await readFile(saved.rpm)),
+        "independent RPM rebuild mismatch",
+      );
+      return saved;
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+
+  async function forCandidate(
+    candidate: Candidate,
+    source: Source,
+    trustedRepo: string,
+  ) {
     requireState(
       candidate.policy === change.policy &&
         candidate.parent === change.parent &&
@@ -82,16 +117,7 @@ export function releaseStore(
         candidate.heads[0]?.head === change.head,
       "candidate does not match preview",
     );
-    if (replicas) {
-      requireState(snapshot, "missing preview digest");
-      return restore(snapshot);
-    }
-    const result = await load();
-    requireState(
-      result && (!snapshot || result.snapshot === snapshot),
-      "missing verified build",
-    );
-    return result;
+    return rebuild(source, trustedRepo);
   }
-  return { preview, forCandidate, restore };
+  return { preview, forCandidate, restore, rebuild, load };
 }
