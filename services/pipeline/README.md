@@ -61,10 +61,24 @@ A definite rejection takes precedence over a pending check elsewhere in
 the batch, regardless of PR order. The check reads the latest approval or change request from up to 100 reviewers per PR. If more exist, the writer
 rejects the batch for manual investigation. It never approves a partial list.
 
-If a send throws or returns `locked`, call `reconcile()`. It reads Git and
-never repeats the update. If the branch stays locked, the operator must stop
-dispatch, fence the writer and verify the ref history against the signed
-landing records. Preserve the queue and Git logs. If the exact tip appears,
+The queue arms a [Durable Object alarm](https://developers.cloudflare.com/durable-objects/api/alarms/)
+before recording the push intent. If the writer stops or loses the reply,
+the queue reads Git and rechecks approvals without the coordinator. It never
+repeats the push. Retries start at one second and back off to one minute.
+Confirmation or a freeze stops retries. A leftover alarm wakes once and
+exits without contacting Git. An uncertain push stays locked and
+retries indefinitely because a delayed push can still arrive. Alert the
+operator after five minutes pending or immediately on a freeze. Configure
+these alerts before deployment.
+
+Inspect `writer.status().pending` for the attempt ID, age in milliseconds,
+retry count and next retry time in Unix milliseconds. Call `reconcile()`
+to run the same check immediately. A crash before dispatch can leave the
+tip at the parent indefinitely. If the branch stays locked, pause dispatch
+and publication and block Git writes. Alarms continue to check the tip.
+To suspend automatic confirmation too, block the queue's access to the Git
+adapter and let in-flight checks finish. Verify the ref history against
+the signed landing records. Preserve the queue and Git logs. If the exact tip appears,
 reconcile before resuming. Otherwise keep writes stopped. This slice has no
 operator override for a divergent branch or an unresolved send.
 
@@ -178,10 +192,32 @@ reply. Keep force pushes and deletion blocked even for the writer App.
 
 ## Before deployment
 
+### Production blockers in order
+
+Start with a private staging rehearsal. Keep production writes disabled
+until the complete path passes the [launch tests](../../docs/pipeline/implementation.md#launch-criteria).
+
+| Blocker | Evidence needed to proceed |
+| --- | --- |
+| Writer cannot reach Git outside the test harness | Run the Node adapter with a trusted bare repository behind a writer-only connection. Prove an unrelated service cannot invoke the writer or reach Git through the adapter. Rotate the installation token during a pending push and confirm recovery without another push. |
+| Branch rules and live approval | In the private sandbox, land an independently approved PR. Reject a stale head, a withdrawn review and a direct update by another identity. Measure dispatch against the two-second deadline. |
+| No production source of signed candidates | Feed a real PR through planning, isolated builds and independent verification. Restore the exact inputs, outputs and signed evidence after losing either store. |
+| No release or operational proof | Publish only a confirmed tip. Rehearse rollback, alert on a stalled or frozen branch and pass the mixed-load tests with both architectures. |
+
+The local `GIT` binding calls a Node function inside Miniflare. The writer
+configuration has no deployed `GIT` binding. A [Worker service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/)
+alone cannot run the adapter's Git subprocess. Keep the adapter private.
+
+### Deployment checks
+
 The Worker tests use a local binding. The two local buckets simulate replicas.
 Use independent storage in production.
 Each Worker needs the same trusted SCOPE, POLICY and two public keys.
 The scope identifies the environment, repository and branch.
+
+Drain any pending pushes from older writers before enabling alarms. Older
+intents have no retry schedule. Resolve them with the existing writer and
+verify that `status().intent` is absent before switching versions.
 
 Before enabling a deployment, verify all of the following.
 
