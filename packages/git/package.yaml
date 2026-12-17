@@ -1,0 +1,188 @@
+schema: 2
+
+package:
+  name: git
+  version: "2.56.1"
+  release: 1
+  summary: Distributed version control system
+  license: GPL-2.0-only
+  upstream: https://git-scm.com/
+
+sources:
+  - name: git
+    kind: git
+    digest: sha512:a2727546a9af29c0a77b5a2eb1ccd32db1730f3a171f30409690d50bf9073c7ac9d986b5da3c6ad80fe4f350521269d5e3cc86e2baa493e3253eafef6e4923ae
+    locators:
+      - kind: git
+        url: https://github.com/git/git.git
+        commit: 03b41523c576f26ad34085378717a0c1b287470f
+    extract:
+      format: tar.gz
+      strip-components: 1
+
+  # Use upstream manuals until the distribution provides AsciiDoc and xmlto.
+  - name: git-manpages-2.56.1.tar.xz
+    kind: archive
+    digest: sha512:d286f82f4ef58bbd576cd656647f02ff815117b1cc6a43e846c6fcd177a4590d004ec2ae3dd011b0c0c3ffe553984d6b180b622c8487202dfe47cec852c3cfd7
+    locators:
+      - kind: https
+        url: https://www.kernel.org/pub/software/scm/git/git-manpages-2.56.1.tar.xz
+    extract:
+      format: tar.xz
+      strip-components: 0
+      destination: manual
+
+build:
+  root:
+    profile: ../../profiles/native.profile.yaml
+  packages: [gcc, make, bash, coreutils, sed, grep, gawk, findutils, tar, pkgconf]
+  sysroot: [zlib-devel, curl-devel, expat-devel, openssl4-devel, pcre2-devel]
+  pipeline:
+    - runs: |
+        set -eu
+        # The source archive omits .git. Supply the upstream revision and author date.
+        export GIT_BUILT_FROM_COMMIT=${sources.git.commit}
+        export GIT_DATE=2026-10-17
+        # Use the C implementation and upstream stubs for Perl commands.
+        cat >config.mak <<'EOF'
+        NO_RUST=1
+        NO_PERL=1
+        NO_GETTEXT=YesPlease
+        NO_SVN_TESTS=YesPlease
+        NO_REGEX=YesPlease
+        NO_SYS_POLL_H=1
+        ICONV_OMITS_BOM=Yes
+        INSTALL_SYMLINKS=1
+        USE_LIBPCRE2=YesPlease
+        NO_TCLTK=YesPlease
+        NO_GITWEB=YesPlease
+        PYTHON_PATH=/usr/bin/python3
+        CURL_LDFLAGS=-lcurl
+        EOF
+        make -j${jobs} prefix=/usr DESTDIR="$STAGE" install
+        make -C contrib/subtree prefix=/usr DESTDIR="$STAGE" git-subtree install
+
+        # Keep the base client independent of Perl.
+        rm "$STAGE/usr/share/git-core/templates/hooks/fsmonitor-watchman.sample"
+        install -d "$STAGE/usr/share/man"
+        cp -R manual/man[157] "$STAGE/usr/share/man/"
+        install -Dm644 contrib/completion/git-completion.zsh "$STAGE/usr/share/zsh/site-functions/_git"
+        install -Dm644 -t "$STAGE/usr/share/git/completion" contrib/completion/git-completion.tcsh contrib/completion/git-prompt.sh
+    - uses: license/copy
+      with:
+        files: [COPYING]
+        outputs: [git, git-daemon, git-email, git-p4, git-completion, git-doc]
+    - uses: strip
+
+outputs:
+  - name: git
+    files:
+      license: [/usr/share/licenses/git/**]
+    dependencies:
+      run: [bash-binsh, coreutils, sed, grep, gawk, findutils, zlib, glibc-2.44-iconv, ca-certificates-bundle]
+    tests:
+      - name: client
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          set -eu
+          git version --build-options > features
+          grep -F 'git version ${package.version}' features
+          grep -Fx 'built from commit: ${sources.git.commit}' features
+          grep -F 'libcurl:' features
+          grep -F 'OpenSSL:' features
+          test -x "$(git --exec-path)/git-remote-https"
+          test -x "$(git --exec-path)/git-subtree"
+          echo abc123 > sample
+          git grep --no-index -P 'abc\d+' -- sample
+      - name: local-clone
+        packages: [bash-binsh, coreutils, grep]
+        script: |
+          set -eu
+          export GIT_ALLOW_PROTOCOL=file
+          git init -q source
+          git -C source -c user.name=test -c user.email=test@example.org commit -qm initial --allow-empty
+          git clone -q "file://$PWD/source" copy
+          test "$(git -C source rev-parse HEAD)" = "$(git -C copy rev-parse HEAD)"
+          git -C copy submodule add -q "file://$PWD/source" gnulib
+          git -C copy submodule status -- gnulib | grep -F " gnulib"
+
+  - name: git-daemon
+    summary: Git server, HTTP backend and restricted shell
+    files:
+      include:
+        - /usr/bin/git-shell
+        - /usr/libexec/git-core/git-shell
+        - /usr/libexec/git-core/git-daemon
+        - /usr/libexec/git-core/git-http-backend
+        - /usr/share/licenses/git-daemon/**
+      license: [/usr/share/licenses/git-daemon/**]
+    dependencies:
+      run: ["git = ${package.version}-${package.release}", glibc-2.44-iconv]
+    tests:
+      - name: server
+        packages: [bash-binsh, coreutils]
+        script: |
+          set -eu
+          test -x /usr/bin/git-shell
+          git init -q --bare server.git
+          printf 0000 | git-shell -c "git-upload-pack 'server.git'" > advertisement
+          test -s advertisement
+          test -x /usr/libexec/git-core/git-daemon
+          test -x /usr/libexec/git-core/git-http-backend
+
+  - name: git-email
+    summary: Git IMAP client and diagnostic stub for send-email
+    files:
+      include: [/usr/libexec/git-core/git-imap-send, /usr/libexec/git-core/git-send-email, /usr/share/licenses/git-email/**]
+      license: [/usr/share/licenses/git-email/**]
+    dependencies:
+      run: ["git = ${package.version}-${package.release}"]
+    tests:
+      - name: email
+        packages: [bash-binsh, coreutils]
+        script: |
+          set -eu
+          test -x "$(git --exec-path)/git-imap-send"
+          status=0
+          git send-email --version 2>/dev/null || status=$?
+          test "$status" = 128
+
+  - name: git-p4
+    summary: Git integration with Perforce
+    files:
+      include: [/usr/libexec/git-core/git-p4, /usr/libexec/git-core/mergetools/p4merge, /usr/share/licenses/git-p4/**]
+      license: [/usr/share/licenses/git-p4/**]
+    dependencies:
+      run: ["git = ${package.version}-${package.release}", python3]
+    tests:
+      - name: perforce
+        packages: [bash-binsh, coreutils]
+        script: |
+          set -eu
+          test -x "$(git --exec-path)/git-p4"
+
+  - name: git-completion
+    summary: Shell completion and prompt helpers for Git
+    arch: noarch
+    files:
+      include: [/usr/share/bash-completion/**, /usr/share/zsh/**, /usr/share/git/completion/**, /usr/share/licenses/git-completion/**]
+      license: [/usr/share/licenses/git-completion/**]
+    tests:
+      - name: bash
+        packages: [bash-binsh, coreutils]
+        script: |
+          set -eu
+          test -s /usr/share/bash-completion/completions/git
+
+  - name: git-doc
+    summary: Git manual pages
+    arch: noarch
+    files:
+      include: ['@man', /usr/share/licenses/git-doc/**]
+      license: [/usr/share/licenses/git-doc/**]
+    tests:
+      - name: manual
+        packages: [bash-binsh, coreutils]
+        script: |
+          set -eu
+          test -s /usr/share/man/man1/git.1*
