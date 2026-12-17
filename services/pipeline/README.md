@@ -1,6 +1,6 @@
 # Pipeline validation and admission
 
-This is a local implementation of the handoff in the
+This is a partial implementation of the handoff in the
 [replacement pipeline](../../docs/pipeline/README.md). Production is unchanged.
 
 ## Try it
@@ -16,8 +16,7 @@ npm run bundle
 
 The tests run both Workers in workerd with local SQLite and R2. They generate
 two temporary key pairs. Git transport tests use disposable local repositories.
-Only the test bundle exposes internal methods over
-HTTP. The bundle command does a dry run.
+Only the test bundle exposes internal methods over HTTP. The bundle command does a dry run.
 
 ## Follow one attempt
 
@@ -43,7 +42,7 @@ HTTP. The bundle command does a dry run.
 | Observation | Writer action |
 | --- | --- |
 | Deadline passed before dispatch, the tip diverged, or Git refused the update | Remove the attempt and its dependent suffix. Replan with new IDs and commit tips. |
-| Git could not check ancestry (`unavailable`) | Clear only the intent. Restore Git access and retry admission with fresh checks. |
+| Git could not check ancestry or obtain credentials (`unavailable`) | Clear only the intent. Restore Git access and retry admission with fresh checks. |
 | Lost reply, interrupted writer or failed read | Keep the intent. Read the branch again without sending another push. |
 | Branch points to the tested tip | Confirm the landing and let the next attempt proceed. |
 | Outcome uncertain and branch still points to the parent or another commit | Keep the branch locked for investigation. A delayed push could still arrive. |
@@ -55,14 +54,47 @@ landing records. Preserve the queue and Git logs. If the exact tip appears,
 reconcile before resuming. Otherwise keep writes stopped. This slice has no
 operator override for a divergent branch or an unresolved send.
 
+## GitHub adapter
+
+The Node adapter runs separately from the Workers. Give it a trusted bare
+repository with the tested commits already present. Run as the repository
+owner with an operator-controlled Git executable, configuration, environment
+and clock. Give the adapter a dedicated OS account and restrict its PATH
+to trusted directories. Keep environment dumps out of logs. Never use a
+checkout or Git configuration supplied by a PR. Allow URL rewrites only
+in offline fixtures.
+
+Set the target once from trusted configuration. Without `github`, the
+adapter operates on the local branch. For GitHub, prepare a short-lived
+installation token before admission. Keep the App key in the trusted
+process and refresh the token outside the two-second dispatch window.
+
+```ts
+const credential = await installationToken({
+  clientId, installationId, repositoryId, privateKey,
+});
+const git = new GitCli({
+  gitDir,
+  branch: "main",
+  github: { repository: "owner/repo", ...credential },
+});
+```
+
+Create a new adapter with a fresh credential before `expiresAt` falls
+within the Git command timeout. If renewal fails, pause dispatch. Use the
+renewed adapter to reconcile pending writes before sending new ones.
+The App requests only contents write access for one repository. Exclude
+workflow changes from admission until a separate policy covers them.
+
+The adapter checks ancestry locally. GitHub must still match the exact
+expected parent when it updates the ref. A lost response requires a fresh
+remote read. The dispatch deadline does not bound the time GitHub takes to
+reply. Keep force pushes and deletion blocked even for the writer App.
+
 ## Before deployment
 
-The Worker tests use a Git double. The Node Git adapter runs separately in
-a trusted bare repository with the candidate commits already present.
-Run as the repository owner with an operator-controlled Git executable,
-environment and clock. Configure an absolute repository path and an existing
-branch. The adapter updates only that local branch. It does not push to
-GitHub. The two local buckets simulate replicas. Use independent storage in production.
+The Worker tests use a Git double. The two local buckets simulate replicas.
+Use independent storage in production.
 Each Worker needs the same trusted SCOPE, POLICY and two public keys.
 The scope identifies the environment, repository and branch.
 

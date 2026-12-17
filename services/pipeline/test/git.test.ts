@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitCli, type Intent } from "../src/git.ts";
@@ -48,6 +48,11 @@ function move(gitDir: string, branch: string, oid: string) {
   return sh(["--git-dir", gitDir, "update-ref", `refs/heads/${branch}`, oid]);
 }
 
+// Seed the remote branch by a real push, so the remote holds the objects.
+function moveRemote(gitDir: string, origin: string, oid: string) {
+  return sh(["--git-dir", gitDir, "push", origin, `${oid}:refs/heads/main`]);
+}
+
 async function repo(t: TestContext, branch = "main", timeoutMs?: number) {
   const dir = await mkdtemp(join(tmpdir(), "git-cli-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -59,6 +64,63 @@ async function repo(t: TestContext, branch = "main", timeoutMs?: number) {
       ? { gitDir, branch }
       : { gitDir, branch, commandTimeoutMs: timeoutMs };
   return { dir, gitDir, cli: new GitCli(remote) };
+}
+
+// A second bare repo plays the GitHub remote. The insteadOf rewrite sends
+// the fixture https URL to that local path, so no test can reach a network
+// and the token stays a dummy.
+const FIXTURE_URL = "https://github.com/fixture/repo.git";
+
+async function github(
+  t: TestContext,
+  token = "dummy-token",
+  expiresAt = Date.now() + 3600000,
+) {
+  const dir = await mkdtemp(join(tmpdir(), "git-remote-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const gitDir = join(dir, "local.git");
+  const origin = join(dir, "origin.git");
+  assert.equal((await sh(["init", "--bare", gitDir])).status, 0);
+  assert.equal((await sh(["init", "--bare", origin])).status, 0);
+  assert.equal(
+    (
+      await sh([
+        "--git-dir",
+        gitDir,
+        "config",
+        `url.${origin}.insteadOf`,
+        FIXTURE_URL,
+      ])
+    ).status,
+    0,
+  );
+  const remote = {
+    gitDir,
+    branch: "main",
+    github: { repository: "fixture/repo", token, expiresAt },
+  };
+  return {
+    dir,
+    gitDir,
+    origin,
+    cli: new GitCli(remote),
+    missing: new GitCli({
+      ...remote,
+      github: { repository: "fixture/missing", token, expiresAt },
+    }),
+  };
+}
+
+// Point the missing-repository URL at a local path that does not exist, so
+// the invalid repository fails without any network access.
+function mapMissing(dir: string) {
+  return sh([
+    "--git-dir",
+    join(dir, "local.git"),
+    "config",
+    `url.${join(dir, "missing.git")}.insteadOf`,
+    "https://github.com/fixture/missing.git",
+  ]);
 }
 
 function intent(
@@ -134,6 +196,100 @@ test("a tip missing from the repository prevents dispatch", async (t) => {
 });
 
 // These serial tests temporarily change PATH in this test file’s process.
+
+test("read returns the remote branch tip over the GitHub transport", async (t) => {
+  const { gitDir, origin, cli } = await github(t);
+  const c1 = await commit(gitDir, "one");
+  const c2 = await commit(gitDir, "two", c1);
+  assert.equal((await moveRemote(gitDir, origin, c1)).status, 0);
+  assert.equal(await cli.read(), c1);
+  assert.equal((await moveRemote(gitDir, origin, c2)).status, 0);
+  assert.equal(await cli.read(), c2);
+});
+
+test("push lands a fast-forward on the expected parent only", async (t) => {
+  const { gitDir, origin, cli } = await github(t);
+  const c1 = await commit(gitDir, "one");
+  const c2 = await commit(gitDir, "two", c1);
+  const c3 = await commit(gitDir, "three", c2);
+  const side = await commit(gitDir, "side", c1);
+  assert.equal((await moveRemote(gitDir, origin, c1)).status, 0);
+  assert.equal(await cli.push(intent(c1, c2)), "accepted");
+  assert.equal(await cli.read(), c2);
+  // The remote moved. A replay on the stale parent and a longer chain
+  // both reject without changing the remote.
+  assert.equal(await cli.push(intent(c1, c3)), "rejected");
+  // The parent matches the remote, but the tip diverges.
+  assert.equal(await cli.push(intent(c2, side)), "rejected");
+  assert.equal(await cli.read(), c2);
+});
+
+test("a server refusal rejects the attempt without changing the branch", async (t) => {
+  const { gitDir, origin, cli } = await github(t);
+  const parent = await commit(gitDir, "one");
+  const tip = await commit(gitDir, "two", parent);
+  assert.equal((await moveRemote(gitDir, origin, parent)).status, 0);
+  await writeFile(join(origin, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", {
+    mode: 0o755,
+  });
+  assert.equal(await cli.push(intent(parent, tip)), "rejected");
+  assert.equal(await cli.read(), parent);
+});
+
+test("credentials must cover the Git command timeout", async (t) => {
+  const { gitDir, origin, cli } = await github(t, "fixture", Date.now() + 5000);
+  const c1 = await commit(gitDir, "one");
+  const c2 = await commit(gitDir, "two", c1);
+  assert.equal((await moveRemote(gitDir, origin, c1)).status, 0);
+  assert.equal(await cli.push(intent(c1, c2)), "unavailable");
+  await assert.rejects(
+    cli.read(),
+    /cannot read branch: refresh installation token/,
+  );
+  assert.equal(await new GitCli({ gitDir: origin, branch: "main" }).read(), c1);
+});
+
+test("a lost remote connection during push leaves the outcome unknown", async (t) => {
+  const { dir, gitDir, missing } = await github(t);
+  assert.equal((await mapMissing(dir)).status, 0);
+  const c1 = await commit(gitDir, "one");
+  const c2 = await commit(gitDir, "two", c1);
+  await assert.rejects(missing.read(), /cannot read branch/);
+  assert.equal(await missing.push(intent(c1, c2)), "unknown");
+});
+
+test("the token never reaches a git command line", async (t) => {
+  const { dir, gitDir, origin, cli } = await github(t, "secret-token");
+  const c1 = await commit(gitDir, "one");
+  const c2 = await commit(gitDir, "two", c1);
+  assert.equal((await moveRemote(gitDir, origin, c1)).status, 0);
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  const log = join(bin, "argv.log");
+  // Let ancestry pass, then lose the response to the actual push.
+  await writeFile(
+    join(bin, "git"),
+    `#!/bin/sh\nprintf '%s\n' "$@" >> "${log}"\ncase " $* " in *" merge-base "*) exit 0;; esac\nexit 128\n`,
+    { mode: 0o755 },
+  );
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    assert.equal(await cli.push(intent(c1, c2)), "unknown");
+  } finally {
+    process.env.PATH = path;
+  }
+  assert.equal(await cli.read(), c1);
+  const argv = await readFile(log, "utf8");
+  assert.match(argv, /^push$/m);
+  assert.ok(
+    !argv.includes(
+      Buffer.from("x-access-token:secret-token").toString("base64"),
+    ),
+  );
+  assert.ok(!argv.includes("secret-token"), "token leaked to git arguments");
+});
+
 test("a missing git binary prevents dispatch and changes nothing", async (t) => {
   const { gitDir, cli } = await repo(t);
   const c1 = await commit(gitDir, "one");
