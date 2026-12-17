@@ -182,6 +182,27 @@ test("build, sign, and stage failures invalidate the unsent attempt", async () =
   }
 });
 
+test("a refused cleanup preserves the original preparation error", async () => {
+  const f = fixture();
+  const original = new Error("stage failed");
+  const cleanup = new Error("resolve push first");
+  f.failStage(original);
+  f.services.writer.invalidate = async () => {
+    throw cleanup;
+  };
+  await assert.rejects(
+    runChange({ pr: 1, head, parent, policy }, f.services),
+    (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause, original);
+      assert.deepEqual(error.errors, [original, cleanup]);
+      return true;
+    },
+  );
+  assert.equal(f.calls.includes("admit"), false);
+  assert.equal(f.calls.includes("publish"), false);
+});
+
 test("an uncertain admit is never invalidated or published", async () => {
   const f = fixture();
   f.failAdmit();

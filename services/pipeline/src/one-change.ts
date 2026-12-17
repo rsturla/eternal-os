@@ -69,7 +69,15 @@ export async function runChange(
     await services.validator.stage(candidate.attempt, proof);
   } catch (error) {
     // The writer atomically refuses to invalidate a pending or frozen push.
-    await services.writer.invalidate(candidate.attempt);
+    try {
+      await services.writer.invalidate(candidate.attempt);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "Candidate preparation and queue cleanup both failed",
+        { cause: error },
+      );
+    }
     throw error;
   }
 
