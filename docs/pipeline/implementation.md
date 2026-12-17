@@ -4,7 +4,7 @@ Pause merges during installation. Keep the last public release available.
 
 ## Cloudflare services
 
-Deploy three Workers with separate credentials and deployment permissions.
+Deploy four Workers with separate credentials and deployment permissions.
 Each Worker owns its [SQLite-backed Durable Objects](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/).
 Use one local transaction for each decision. Exchange IDs and immutable
 evidence references between objects.
@@ -13,12 +13,15 @@ evidence references between objects.
    persist work and report checks. Run reconciliation here. Its bot can
    propose updates but branch rules deny it writes to main. It cannot sign
    admissions or releases.
-2. **Git writer.** Expose only a private [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/)
+2. **Validator.** Monitor affected PRs using the dependency index. Invalidate
+   evidence when consumed inputs change. Prepare the cumulative snapshot
+   and replicate its signed landing record before reporting readiness.
+3. **Git writer.** Expose only a private [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/)
    to the coordinator. Accept batch proposals and evidence references.
    For landing, load signed evidence by attempt ID and check GitHub
    independently. Never accept a caller-supplied ref or command.
    Only the writer can record a confirmed landing.
-3. **Publisher.** Read confirmed landings and verify Git history independently.
+4. **Publisher.** Read confirmed landings and verify Git history independently.
    Only the publisher can request release signatures and switch the channel.
    Keep signing keys in the signing service. Run package signing, transfers
    and install tests as separate trusted jobs outside Workers.
@@ -32,7 +35,8 @@ Scope every object name to the repository and environment.
 | Coordinator | `BuildTransaction` per attempt, with child objects per platform and shard | Expected work, completed results and evidence roots |
 | Coordinator | `BuildJob` per trust pool and action digest | Current lease, subscribers and verified result |
 | Coordinator | `Reconciler` per update group | Desired version, open PR, deadline and retry time |
-| Git writer | `MergeQueue` per branch | Ordered attempts, validation slots, cancellations and one pending push |
+| Validator | `Validation` per attempt | Combined checks, snapshot references and staged proof |
+| Git writer | `MergeQueue` per branch | Indexed proposals, confirmed tip and one pending push |
 | Publisher | `ReleaseChannel` per channel | Selected snapshot, pending publication and confirmed generation |
 
 ### Delivery and recovery
@@ -95,7 +99,7 @@ Require the current lease token on completion. Reject expired attempts.
 Partition large plans by platform and action hash. Each child compares
 signed results with its expected action list and emits one digest of the
 complete set. The parent checks all expected shard digests. Send only the
-verified batch verdict and evidence root to `MergeQueue`. Missing results
+verified batch verdict and evidence root to the validator. Missing results
 block completion even if duplicate messages inflate a delivery count.
 
 Run builds in disposable VMs without credentials or network access. A trusted
@@ -120,11 +124,21 @@ Limit concurrent bulk jobs on each architecture. Reserve slots for people
 and urgent fixes, and guarantee bulk work a share. Build large changes in
 the background. Once ready, prioritize them by original enqueue time.
 
-Start with two validation slots. In `MergeQueue`, record each attempt's ID,
+### Background work
+
+Issue one signed change manifest per PR head. Bind it to declared inputs,
+outputs, platform and test results. Recheck consumers of changed inputs
+using both dependency indexes. When the validator cannot prove independence,
+require the full combined checks. No unresolved work enters admission.
+
+In `MergeQueue`, index each proposed attempt by ID,
 predecessor, expected parent SHA, ordered PR heads, exact proposed tip,
 tree and policy version. Append the oldest ready group to the last proposed
 tip, or to main if the queue is empty. Rebase once and preserve those commits
-through landing. Return conflicts to the author.
+through landing. Return conflicts to the author. This index reserves order.
+It contains no platform results or validation slots. If a slow change blocks
+the predicted order, remove its suffix and prepare an independent group on
+the actual parent. Never skip a required dependency.
 
 Plan and test each cumulative tree independently against its declared inputs.
 Start successor work as soon as the commits exist. Share identical jobs and
@@ -147,17 +161,32 @@ required reviews and checks on the frozen heads and reject other writers,
 deletions and history rewrites. Report the landed commit range on each PR
 and close it after confirming the push.
 
+### Admission deadline
+
+Call the writer only when both replicas are complete and the proposed
+parent is the confirmed tip. Start the clock at writer ingress, before the
+branch object receives the request. Budget 500 ms at p95 and 1 s at p99
+through dispatch of the conditional Git update. The absolute send deadline
+is the earlier of two seconds from ingress and evidence expiry. Pass the
+same deadline through every read and check it immediately before sending.
+Never restart the clock for an internal retry.
+
+On timeout before an intent, discard the unsent suffix and replan with
+backoff. A late response must have no side effects. If an intent exists,
+resolve it first. Never expire a possibly successful push by timer.
+
 Only the Git writer can advance main. Serialize the final decision for the
 first active attempt. Recheck signatures, expiry, current owner approvals,
 heads and policy. Fast-forward to the exact tested tip only if the parent
-still matches. Confirm Git before retiring the attempt and filling its slot.
+still matches. Confirm Git before retiring the attempt.
 
 If a batch fails, changes or leaves the queue, invalidate its attempt and
 all successors in one local `MergeQueue` transaction. Reject late completions by attempt ID.
 Cancel unshared jobs and replan the surviving PRs on the last valid tip.
-Never publish a speculative snapshot. If repeated invalidations waste more
-than 10% of worker time over 15 minutes, temporarily admit only one batch.
-Restore parallel validation after a healthy interval.
+Never publish a speculative snapshot. Bound background concurrency by
+available workers and an operator ceiling. Increase it as backlog grows.
+Halve the window, down to one, if invalidations waste over 10% of worker
+time in 15 minutes. Let existing work drain when reducing the window.
 
 Persist one push intent in `MergeQueue` before sending it. Serialize cancellation
 with authorization and resolve uncertain pushes before issuing another.
@@ -218,11 +247,12 @@ in a sample of 1,000 commits had 234 commits. Use 161,000 RPM targets and
 Commits are a proxy. Also replay 1,000 times the measured queue arrivals.
 
 Measure **landed edits per second** over wall time, including retries and
-waiting. Count PRs and platform jobs separately. With two slots, 30 edits per
-batch and ten seconds per occupied slot, the ideal ceiling is six edits/s.
-A slow writer, shared dependencies or invalidated batches can lower it.
-Compare one and two slots on the same trace. Record validation time by batch
-size, writer time, preparation latency and discarded worker time.
+waiting. Count PRs and platform jobs separately. Estimate concurrent
+validations as arrival rate times mean validation duration divided by
+mean batch size. At 12 edits/s, 30 edits per batch and a minute of work,
+24 concurrent validations just cover arrivals before retries. Replay at
+multiple window sizes. Record wasted work and writer occupancy through Git
+confirmation. Slow confirmation can still limit throughput.
 
 ### Launch criteria
 
@@ -238,7 +268,11 @@ cold caches. Require all five checks before opening the queue.
    Prove overlap by delaying A until B passes. B must wait, then land without
    retesting if A lands unchanged. Repeat with A failing, an approval withdrawn
    and a writer crash. Require zero stale landings or publications. Verify
-   recovery on the actual Git tip and exercise the one-slot fallback.
+   recovery on the actual Git tip. Verify the admission percentiles above.
+   Count timeouts and rejected admissions alongside successful timings.
+   Delay a read past two seconds. Require no late write and successful
+   revalidation. Delay Git confirmation separately and forbid a second push.
+   Report PR preparation, wait for predecessors and time to confirmed landing.
 2. **Fan-out.** Verify all 20,000 platform results and any additional
    consumers against the clean plan. Inject one ARM
    failure. Neither main nor the channel may accept a partial update.
@@ -289,7 +323,7 @@ These are proposed tests. No throughput result has been measured.
 - Group subscribers by shard. Request a shared job once per shard. Use random
   leases bound to the worker, with ten-minute expiry and renewal. Verify input
   partitions by digest. Limit a shard to 500 entries. On timeout reject the
-  attempt and release its slots. Keep a failed shared pin out of the ready
+  attempt and reschedule its dependants. Keep a failed shared pin out of the ready
   queue while unrelated changes proceed. Require a reviewed repair before the
   coupled set lands. Never silently exclude a broken image.
 - Test notification loss, stale heads, branch rewrites, signing outages, missing

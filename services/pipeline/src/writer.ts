@@ -3,159 +3,184 @@ import {
   proposal,
   sha,
   verify,
-  proof,
   requireState,
   tip,
-  recordKey,
-  type Candidate,
   type Trust,
-  type Proof,
+  type Candidate,
+  type Admission,
 } from "./evidence.ts";
+import type Validator from "./validator.ts";
 
-type Slot = Candidate & { proof?: Proof };
-type Queue = {
-  version: number;
-  last: number;
-  base: string;
-  slots: Slot[];
-  intent?: number;
-};
+export const admissionMs = 2000;
+type State = { version: number; last: number; base: string; intent?: number };
+type Entry = { id: number; tip: string };
+type Env = Trust & { VALIDATOR: Service<Validator> };
 
-export class MergeQueue extends DurableObject<Trust> {
-  #state() {
-    const q = this.ctx.storage.kv.get<Queue>("queue");
-    requireState(q, "uninitialized");
-    return q;
-  }
-  #save(q: Queue) {
-    q.version++;
-    this.ctx.storage.kv.put("queue", q);
-  }
-  status() {
-    const { version, base, slots, intent } = this.#state();
-    return {
-      version,
-      base,
-      intent,
-      slots: slots.map((s) => ({
-        attempt: s.attempt,
-        tip: tip(s),
-        ready: !!s.proof,
-      })),
-    };
-  }
-  initialize(base: string) {
-    requireState(!this.ctx.storage.kv.get("queue"), "already initialized");
-    this.#save({ version: 0, last: 0, base: sha.parse(base), slots: [] });
-  }
-  propose(version: number, input: unknown) {
-    const q = this.#state(),
-      c = proposal.parse(input);
-    const previous = q.slots.at(-1);
-    requireState(
-      q.version === version && q.slots.length < 2,
-      "queue changed or full",
-    );
-    requireState(
-      c.parent === (previous ? tip(previous) : q.base) &&
-        c.policy === this.env.POLICY,
-      "wrong base or policy",
-    );
-    const prs = [...q.slots.flatMap((s) => s.heads), ...c.heads].map(
-      (h) => h.pr,
-    );
-    requireState(new Set(prs).size === prs.length, "duplicate PR");
-    const commits = [
-      q.base,
-      ...q.slots.flatMap((s) => s.commits),
-      ...c.commits,
-    ];
-    requireState(new Set(commits).size === commits.length, "repeated commit");
-    const slot = { ...c, attempt: ++q.last };
-    q.slots.push(slot);
-    this.#save(q);
-    return slot;
-  }
-  invalidate(id: number) {
-    const q = this.#state(),
-      index = q.slots.findIndex((s) => s.attempt === id);
-    if (index < 0) return [];
-    requireState(id !== q.intent, "resolve push first");
-    const removed = q.slots.splice(index);
-    this.#save(q);
-    return removed.map((s) => s.attempt);
-  }
-  async accept(input: unknown) {
-    const tokens = proof.parse(input);
-    const { data } = await verify(this.env, tokens);
-    const q = this.#state(),
-      slot = q.slots.find((s) => s.attempt === data.attempt);
-    requireState(slot, "superseded");
-    if (slot.proof) {
-      requireState(
-        slot.proof.review === tokens.review &&
-          slot.proof.verification === tokens.verification,
-        "already sealed",
-      );
-      return;
-    }
-    requireState(
-      JSON.stringify({ ...slot, snapshot: data.snapshot, root: data.root }) ===
-        JSON.stringify(data),
-      "wrong proposal",
-    );
-    slot.proof = tokens;
-    this.#save(q);
-  }
-  // Stage both copies before returning an intent. No external Git writes here.
-  async prepare(id: number) {
-    const first = this.#state().slots[0];
-    requireState(first?.attempt === id && first.proof, "head not ready");
-    const { data, expires } = await verify(this.env, first.proof);
-    const key = recordKey(this.env, tip(data)),
-      body = JSON.stringify(first.proof);
-    await Promise.all(
-      [this.env.PRIMARY, this.env.MIRROR].map(async (bucket) => {
-        const stored = await bucket.put(key, body, {
-          onlyIf: { etagDoesNotMatch: "*" },
-        });
-        if (!stored)
-          requireState(
-            (await (await bucket.get(key))?.text()) === body,
-            "conflicting landing record",
-          );
+// A timed-out read can still finish. Only race read-only operations.
+async function before<T>(deadline: number, read: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("admission deadline")),
+          Math.max(0, deadline - Date.now()),
+        );
       }),
-    );
-    const q = this.#state();
-    requireState(
-      !q.intent && q.slots[0]?.attempt === id && expires > Date.now(),
-      "stale or pending",
-    );
-    q.intent = id;
-    this.#save(q);
-    return { attempt: id, parent: data.parent, tip: tip(data), expires };
-  }
-  // Called only by the writer after reading Git. An ambiguous push stays locked.
-  confirm(id: number, observed: string) {
-    const q = this.#state(),
-      first = q.slots[0];
-    requireState(
-      q.intent === id &&
-        first &&
-        first.attempt === id &&
-        tip(first) === observed,
-      "unconfirmed push",
-    );
-    q.base = observed;
-    q.slots.shift();
-    delete q.intent;
-    this.#save(q);
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
 }
-// Only proposal and evidence operations cross the service binding.
-// Initializing the branch and confirming Git remain private to the writer.
+
+export class MergeQueue extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS chain (id INTEGER PRIMARY KEY, tip TEXT UNIQUE, proposal TEXT NOT NULL)",
+    );
+    ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS members (member TEXT PRIMARY KEY, id INTEGER NOT NULL REFERENCES chain(id) ON DELETE CASCADE)",
+    );
+    ctx.storage.sql.exec(
+      "CREATE INDEX IF NOT EXISTS by_attempt ON members(id)",
+    );
+  }
+  #state() {
+    const state = this.ctx.storage.kv.get<State>("branch");
+    requireState(state, "uninitialized");
+    return state;
+  }
+  #save(state: State) {
+    state.version++;
+    this.ctx.storage.kv.put("branch", state);
+  }
+  #head() {
+    return this.ctx.storage.sql
+      .exec<Entry>("SELECT id,tip FROM chain ORDER BY id LIMIT 1")
+      .toArray()[0];
+  }
+  status() {
+    const state = this.#state();
+    const tail = this.ctx.storage.sql
+      .exec<Entry>("SELECT id,tip FROM chain ORDER BY id DESC LIMIT 1")
+      .toArray()[0];
+    return { ...state, head: this.#head(), parent: tail?.tip ?? state.base };
+  }
+  initialize(base: string) {
+    requireState(!this.ctx.storage.kv.get("branch"), "already initialized");
+    this.#save({ version: 0, last: 0, base: sha.parse(base) });
+  }
+  // Reserve an order only. No validation work or proofs live in this object.
+  propose(version: number, input: unknown) {
+    const c = proposal.parse(input);
+    const state = this.#state();
+    requireState(version === state.version, "queue changed");
+    requireState(
+      c.parent === this.status().parent && c.policy === this.env.POLICY,
+      "wrong base or policy",
+    );
+    requireState(!c.commits.includes(state.base), "repeated commit");
+    const candidate = { ...c, attempt: ++state.last };
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO chain VALUES (?,?,?)",
+        candidate.attempt,
+        tip(candidate),
+        JSON.stringify(candidate),
+      );
+      const members = [...c.heads.map((h) => "pr:" + h.pr), ...c.commits];
+      for (const member of members) {
+        const result = this.ctx.storage.sql.exec(
+          "INSERT OR IGNORE INTO members VALUES (?,?)",
+          member,
+          candidate.attempt,
+        );
+        requireState(result.rowsWritten > 0, "duplicate PR or commit");
+      }
+      this.#save(state);
+    });
+    return candidate;
+  }
+  invalidate(id: number) {
+    const state = this.#state();
+    requireState(id !== state.intent, "resolve push first");
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      if (!sql.exec("SELECT id FROM chain WHERE id=?", id).toArray().length)
+        return 0;
+      const removed = sql
+        .exec("DELETE FROM chain WHERE id>=? RETURNING id", id)
+        .toArray().length;
+      this.#save(state);
+      return removed;
+    });
+  }
+  async prepare(id: number, startedAt: number) {
+    requireState(
+      Number.isSafeInteger(startedAt) && startedAt <= Date.now(),
+      "invalid start time",
+    );
+    requireState(this.#head()?.id === id, "not first");
+    requireState(!this.#state().intent, "push pending");
+    const deadline = startedAt + admissionMs;
+    try {
+      requireState(Date.now() < deadline, "admission deadline");
+      const evidence = this.env.VALIDATOR.ready(id).then((tokens) =>
+        verify(this.env, tokens),
+      );
+      const { data, expires } = await before(deadline, evidence);
+      const sendBefore = Math.min(deadline, expires);
+      requireState(Date.now() < sendBefore, "admission deadline");
+      return this.#authorize(id, data, sendBefore);
+    } catch (error) {
+      // A concurrent call may have acquired the push while this read waited.
+      // Only discard an unsent chain. A push with unknown outcome stays locked.
+      if (this.#head()?.id === id && !this.#state().intent) this.invalidate(id);
+      throw error;
+    }
+  }
+  #authorize(id: number, data: Admission, sendBefore: number) {
+    // Re-read after RPC and crypto. No await between the final guard and the intent.
+    const state = this.#state();
+    requireState(!state.intent && this.#head()?.id === id, "stale or pending");
+    const row = this.ctx.storage.sql
+      .exec<{ proposal: string }>("SELECT proposal FROM chain WHERE id=?", id)
+      .one();
+    const frozen: Candidate = JSON.parse(row.proposal);
+    requireState(
+      data.parent === state.base &&
+        JSON.stringify({
+          ...frozen,
+          snapshot: data.snapshot,
+          root: data.root,
+        }) === JSON.stringify(data),
+      "wrong proposal",
+    );
+
+    requireState(Date.now() < sendBefore, "admission deadline");
+    state.intent = id;
+    this.#save(state);
+    return { attempt: id, parent: data.parent, tip: tip(data), sendBefore };
+  }
+  confirm(id: number, observed: string) {
+    const state = this.#state();
+    requireState(
+      state.intent === id && this.#head()?.tip === observed,
+      "unconfirmed push",
+    );
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec("DELETE FROM chain WHERE id=?", id);
+      state.base = observed;
+      delete state.intent;
+      this.#save(state);
+    });
+  }
+}
+
 export default class Writer extends WorkerEntrypoint<
-  Trust & { QUEUE: DurableObjectNamespace<MergeQueue> }
+  Env & { QUEUE: DurableObjectNamespace<MergeQueue> }
 > {
   get #queue() {
     return this.env.QUEUE.getByName(this.env.SCOPE);
@@ -166,7 +191,8 @@ export default class Writer extends WorkerEntrypoint<
   propose(version: number, input: unknown) {
     return this.#queue.propose(version, input);
   }
-  accept(input: unknown) {
-    return this.#queue.accept(input);
+  // Stamp at ingress so waiting for the branch object consumes the same budget.
+  admit(attempt: number) {
+    return this.#queue.prepare(attempt, Date.now());
   }
 }

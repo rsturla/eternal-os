@@ -7,20 +7,21 @@ Publish separately so a slow registry cannot hold up the next batch.
 ## Who owns the queue?
 
 Build a small queue for each target branch. GitHub hosts PRs, reviews and
-checks. The coordinator groups ready PRs, validates each combined tree once
-and records its snapshot. One restricted Git writer lands the exact tested
+checks. The coordinator groups ready PRs. The validator tests each combined
+tree and records its snapshot. One restricted Git writer lands the exact tested
 commits. Disable GitHub's merge queue for this branch so there is one writer.
 The [trade-off](evidence.md#queue-ownership) is responsibility for enforcing
 reviews and recovering interrupted writes.
 
 ## Where does it run?
 
-Use three Cloudflare Workers. Give each the permissions its job needs.
+Use four Cloudflare Workers. Give each the permissions its job needs.
 
 | Worker | Responsibility | If it stops |
 | --- | --- | --- |
 | Coordinator | Receive GitHub events, schedule builds, group PRs and reconcile updates. | New work waits. Already landed releases can still publish. |
-| Git writer | Verify the first ready batch and advance main. Only this Worker can update main. | Builds can finish. Merges wait. |
+| Validator | Check interactions, prepare snapshots and stage signed evidence per batch. | Builds continue. New batches wait for evidence. |
+| Git writer | Admit the first ready batch and advance main. Only this Worker can update main. | Builds can finish. Merges wait. |
 | Publisher | Verify landed snapshots, request signing and switch the release channel. | Merges continue while storage permits. Clients keep the last release. |
 
 Use SQLite-backed Durable Objects to remember queue order, build progress,
@@ -40,16 +41,19 @@ artifacts and dependency graph partitions in R2.
 When a PR opens or changes, the coordinator finds the affected RPMs, images
 and services. Isolated workers reuse verified results for identical inputs
 and build and test the rest. They store the artifacts privately with a
-record of what produced them. The PR gets one check showing what ran and why.
+signed change manifest. It lists changed targets, consumed input digests,
+output digests, test results and policy. The PR gets one check showing what
+ran and why.
 
 A documentation change may need only lint. A library update can trigger
 builds across all three kinds of target. A failed check keeps the PR out of
 the ready queue. Nothing reaches the public release.
 
-### 2. Merge queue — validate in parallel and land in order
+### 2. Background validation — prepare batches in parallel
 
-Start with two batches in flight. The coordinator prepares the exact commits
-for batch A on main, then prepares B on the proposed tip of A. Workers test
+Give each candidate its own validator object. Scale concurrency with demand,
+available workers and the cost of discarded work. For example, prepare commits
+for batch A on main, then prepare B on the proposed tip of A. Workers test
 **main + A** and **main + A + B** at the same time.
 
 - If B passes first, it waits. Once A lands exactly as tested, B can land
@@ -58,10 +62,10 @@ for batch A on main, then prepares B on the proposed tip of A. Workers test
   new parent, reusing only results whose inputs still match.
 
 The coordinator freezes the approved PR heads in each batch.
-It resolves dependencies again for the combined tree. For example, suppose
+The validator checks dependencies for the combined tree. For example, suppose
 four PRs passed separately.
 
-| PR | What the queue does |
+| PR | What the validator does |
 | --- | --- |
 | Update OpenSSL | Reuse its verified RPMs if the build inputs still match. |
 | Update curl | If curl now builds against different OpenSSL bytes, send it back to the workers to rebuild and retest. |
@@ -73,11 +77,22 @@ the curl change to keep the repository usable, keep them together.
 Test each final combination for installability and compatibility on both
 architectures. If it fails, split the batch and retest before moving main.
 
-Save the exact inputs, artifacts and results as a snapshot in two locations.
-Recheck approvals and evidence, then advance main to the tested commit only
-if the parent still matches. If main moved, replan against the new parent.
+The validator stores the snapshot and signed evidence in two locations.
+Only a ready batch whose parent is now main enters admission.
 
-### 3. Main — publish the tested snapshot
+### 3. Merge queue — admit a ready batch
+
+The Git writer checks the signatures, expiry, current approvals, policy
+and exact parent. It advances main to the tested tip. Builds, dependency
+resolution, tests and artifact transfers all finish before admission.
+
+Aim to start the Git update within **500 ms for 95% of batches** and
+**one second for 99%**. After two seconds, abandon an unsent attempt and
+return it for preparation. If a push may have started, reconcile Git before
+trying another. Track time from PR readiness to confirmed landing separately
+so a short admission time cannot hide a long wait.
+
+### 4. Main — publish the tested snapshot
 
 The next batch can use the new snapshot immediately. In parallel, the
 publisher verifies the landed artifacts, signs RPMs, generates repository
@@ -89,7 +104,7 @@ destinations serve the required files before switching one signed channel
 pointer. If publication fails, clients keep using the previous version while
 the publisher retries from the same snapshot.
 
-### 4. Main — reconcile routine updates
+### 5. Main — reconcile routine updates
 
 Suppose an image passes with base v1. While it waits, v2 becomes available.
 If the reviewed lock still selects v1 and policy permits it, merge and ship
@@ -110,7 +125,7 @@ It lists the exact image manifest for each platform.
 1. **PR.** Resolve the image lock and shared base pin for x86_64 and aarch64.
    Reuse verified layers where inputs match. Build and start each affected
    platform image and test any derived images.
-2. **Queue.** Recheck the base and installed RPM digests against the batch.
+2. **Background validation.** Recheck the base and installed RPM digests against the batch.
    A newer RPM in the repository alone does not invalidate a permitted,
    still-available pin. If only the ARM inputs changed, rebuild that variant
    and reuse the verified x86_64 result. Seal the index only when both pass.
@@ -128,7 +143,7 @@ The release switches once, after all required images pass.
 
 | Bottleneck | From day one |
 | --- | --- |
-| Merge queue | Validate two successive batches concurrently. Only the first can advance main. |
+| Merge queue | Validate candidates independently. Serialize only the decision and Git update. |
 | Shared dependencies | Run large rebuilds outside the ready queue. Reserve workers for unrelated changes on each platform. |
 | GitHub | Group bot updates before opening PRs. Report one summary per PR and keep task details in the coordinator. |
 | Storage and transfers | Share layers by digest. Fetch only missing bytes and protect active snapshots from deletion. |

@@ -41,7 +41,7 @@ therefore still require thirty cumulative checks.
 Choose a custom queue to freeze several independent PRs into one
 validation unit and bind the resulting snapshot to exact rebased commits.
 The coordinator schedules builds. The private Git writer owns the ordered
-branch queue and its two validation slots. Keep review, discussion and
+branch queue. A separate validator prepares each candidate. Keep review, discussion and
 check reporting on GitHub. Avoid a tree of speculative alternatives.
 
 This trades hosted merge enforcement for fewer combined checks and control
@@ -98,7 +98,7 @@ The models did not certify the revised protocols or run the proposed tests.
 
 | Reviewer | Main objection | Resolution |
 | --- | --- | --- |
-| GLM 5.3 | Deep speculation collapses under churn. The writer and planner can silently limit throughput or coverage. | Limit parallel validation to two batches initially. Track wasted work and fall back to one under churn. |
+| GLM 5.3 | Deep speculation collapses under churn. The writer and planner can silently limit throughput or coverage. | Scale background validation with capacity. Reduce concurrency when discarded work rises. Measure admission separately. |
 | Inkling 2 Small | A checksum cannot recover an unavailable upstream. Stale admissions, partial mirrors and skipped releases can break clients. | Replicate inputs, expire approvals, retain pinned releases and test the actual upgrade. |
 | Muse Spark Open | A hostile manifest, poisoned cache or overpowered coordinator can turn PR promotion into a release compromise. | Isolate parsing and caches, bind owner reviews to heads, require two independent signatures and isolate the writer. |
 

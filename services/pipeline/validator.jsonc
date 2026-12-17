@@ -1,0 +1,15 @@
+{
+  "name": "eternal-pipeline-validator-dev",
+  "main": "src/validator.ts",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "VALIDATIONS", "class_name": "Validation" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Validation"] }],
+  "r2_buckets": [
+    { "binding": "PRIMARY", "bucket_name": "eternal-pipeline-records-dev" },
+    { "binding": "MIRROR", "bucket_name": "eternal-pipeline-mirror-dev" },
+  ],
+}

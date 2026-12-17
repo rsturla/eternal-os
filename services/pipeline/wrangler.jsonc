@@ -8,8 +8,7 @@
     "bindings": [{ "name": "QUEUE", "class_name": "MergeQueue" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MergeQueue"] }],
-  "r2_buckets": [
-    { "binding": "PRIMARY", "bucket_name": "eternal-pipeline-records-dev" },
-    { "binding": "MIRROR", "bucket_name": "eternal-pipeline-mirror-dev" },
+  "services": [
+    { "binding": "VALIDATOR", "service": "eternal-pipeline-validator-dev" },
   ],
 }
