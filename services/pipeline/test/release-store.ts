@@ -9,7 +9,7 @@ import type { BuildResult, Change } from "../src/one-change.ts";
 import { sandboxPreview } from "../src/sandbox-preview.ts";
 import { buildReleasePreview } from "./pr-rpm.ts";
 import type { Source } from "./fetch-preview.ts";
-import { rpmRoot } from "./local-rpm.ts";
+import { acceptRpm, rpmRoot } from "./local-rpm.ts";
 
 // Only the trusted release runner writes this store. It holds no approvals.
 export function releaseStore(
@@ -96,6 +96,7 @@ export function releaseStore(
           (await readFile(fresh.rpm)).equals(await readFile(saved.rpm)),
         "independent RPM rebuild mismatch",
       );
+      await acceptRpm(join(scratch, "package"), fresh.rpm);
       return saved;
     } finally {
       await rm(scratch, { recursive: true, force: true });

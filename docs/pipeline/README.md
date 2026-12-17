@@ -74,7 +74,7 @@ four PRs passed separately.
 
 Independent PRs can proceed while workers rebuild curl. If OpenSSL needs
 the curl change to keep the repository usable, keep them together.
-Test each final combination for installability and compatibility on both
+Run the required recipe tests against the final combination on both
 architectures. If it fails, split the batch and retest before moving main.
 
 The validator stores the snapshot and signed evidence in two locations.
@@ -95,11 +95,11 @@ so a short admission time cannot hide a long wait.
 ### 4. Main — publish the tested snapshot
 
 The next batch can use the new snapshot immediately. In parallel, the
-publisher verifies the landed artifacts, signs RPMs, generates repository
-metadata and copies images by digest. It never compiles packages or rebuilds
-images. Several batches can ship together if the upgrade path passes.
+publisher verifies the landed artifacts, copies the tested RPMs unchanged,
+generates repository metadata and copies images by digest. Several batches
+can ship together when their combined snapshot has passed the recipe tests.
 
-Test the signed release against the current public version. Verify that all
+Verify that all
 destinations serve the required files before switching one signed channel
 pointer. If publication fails, clients keep using the previous version while
 the publisher retries from the same snapshot.
@@ -130,8 +130,8 @@ It lists the exact image manifest for each platform.
    still-available pin. If only the ARM inputs changed, rebuild that variant
    and reuse the verified x86_64 result. Seal the index only when both pass.
 3. **Main.** Copy missing layers, manifests and the tested index to the
-   release registry. Verify their digests. RPM signing changes file bytes,
-   so verify the signed RPM against the tested payload. The OCI index digest
+   release registry. Verify their digests. Each RPM must match the digest
+   verified during recipe testing. The OCI index digest
    stays unchanged. Clients select it from the signed release by digest.
 
 ## What if 10,000 images share a base?

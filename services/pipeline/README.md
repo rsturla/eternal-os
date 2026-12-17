@@ -181,8 +181,8 @@ supplies the profile and license. The runner stages the license itself.
 The release check compares the complete recipe except for the increment.
 Git fetches and unpacks objects on the host before validation. The fetch
 has a 20-second timeout and no separate byte limit. Host RPM and cpio
-tools check the package identity and license before cleanup. This is a
-staged package test. It does not run a full source build or installation test.
+tools check the package identity and license before cleanup. The preview
+packages staged files. Recipe tests run during independent verification.
 
 ### Reuse a verified release build
 
@@ -193,6 +193,10 @@ and pinned rpmx binary digest to the input and RPM digests. A new process
 on the same host can reuse an exact match. It rechecks the PR on each
 side of the lookup. A miss starts a build. Corruption or a conflicting
 write stops the run. Investigate the entry before removing it.
+
+The staged build now uses rpmx's default build test settings. Removing
+`--no-tests` changed the input digest. Regenerate older previews with the
+current runner before verification.
 
 The local admission rehearsal uses the stored RPM only for an exact
 single-change candidate. It recomputes the input digest, checks the RPM
@@ -255,8 +259,11 @@ an extra check.
   read access to contents. The verifier checks the release change against
   the trusted fixture in its own checkout, rebuilds in fresh Bubblewrap
   scratch space and compares the filename, both digests and every byte.
-  Only a match produces `preview-verified`. A failed rebuild can leave a
-  restored local file. Its presence alone cannot authorize admission.
+  After an exact match, `scripts/accept-rpms.py` runs the required package
+  and output tests declared by the verified recipe against the rebuilt RPM.
+  Missing, failed or non-native results block `preview-verified` and
+  admission. A restored file can survive failed verification. Its presence
+  alone cannot authorize admission.
 
 The admission rehearsal runs the same verification for every attempt
 before signing. Both runners use the same pinned tool and recipe. This
@@ -268,7 +275,7 @@ needs separate hosts, independent admission signers and a retention policy.
 Pipeline CI runs the unit tests and bundle checks. Run this separate rehearsal
 manually after changes to packaging, admission or publication.
 
-Use Linux with Git, rpm, rpm2cpio, cpio, Bubblewrap and unprivileged user
+Use Linux with Git, Python 3, Podman, rpm, rpm2cpio, cpio, Bubblewrap and unprivileged user
 namespaces enabled. From the repository root, install the pinned rpmx with
 Cargo and record the binary and revision as the CI setup action does.
 Skip this installation if the CI cache is already available.
@@ -289,11 +296,19 @@ checkout, host home and credentials. Each command has a 15-second limit.
 This leaves time for Git and GitHub calls during the 60-second preview
 lease. Repository indexing runs only in the local publication rehearsal.
 
+Recipe tests run outside the preview lease. The verifier uses the pinned
+rpmx with the Bubblewrap runner and `profiles/eternal.profile.yaml` to
+resolve test dependencies. For a local rehearsal, set `RPMX_TEST_PROFILE`
+to the absolute path of a trusted profile pointing at a prepared local
+RPM repository. Unlike packaging, dependency resolution may need network
+access. The verifier discards temporary test reports with its scratch files.
+
 The rehearsal bumps the release in a temporary Git repository, submits
 a signed PR event and packages the trusted license with the verified
-candidate recipe. It deletes the original cache and restores the signed RPM
-from two local Miniflare R2 buckets. A fresh rebuild must match. The native
-indexer then prepares the repository, stages its files privately with the
+candidate recipe. It deletes the original cache and restores the RPM
+and signed receipt from two local Miniflare R2 buckets. A fresh rebuild
+must match and pass the recipe tests. The native indexer then prepares
+the repository, stages its files privately with the
 publisher and deletes its local output. The coordinator signs the attempt
 with two temporary keys. The validator, writer, Git Worker and publisher
 run in workerd. GitHub token issuance and reviews are simulated. The only
@@ -319,9 +334,11 @@ The final test presents an untrusted signature, then a valid builder signature
 over the previous release. Both attempts must stop before admission signing
 and leave the test branch unchanged.
 
+An empty license in a temporary fixture makes the recipe's `license` test
+fail even when both builds match. Admission stops before staging the release.
+
 This exercises one prepared, single-commit change. The staged build skips
-build-root provisioning and installed-system tests. The local signers share a
-test process. Production still needs independent signers and isolated native
+build-root provisioning. The local signers share a test process. Production still needs independent signers and isolated native
 build scheduling.
 
 ## Publish the staged repository
@@ -401,8 +418,8 @@ landing check. Operators must check for revocations before selecting the
 target and plan a forward repair for upgraded clients.
 
 The rehearsal uses local R2 and temporary signing keys. The channel
-signature covers the pointer and file hashes. RPM signing, install and
-upgrade tests, revocation enforcement, key rotation, retention and
+signature covers the pointer and file hashes. RPMs stay byte-for-byte
+unchanged. Revocation enforcement, key rotation, retention and
 production deployment remain open.
 
 ## Follow one attempt

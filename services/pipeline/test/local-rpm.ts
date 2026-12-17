@@ -1,5 +1,7 @@
 // Local fixture only. Package the committed license without executing recipe scripts.
-import { execFileSync } from "node:child_process";
+import { machine } from "node:os";
+import { promisify } from "node:util";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFile,
@@ -110,9 +112,38 @@ const args = [
   "stage",
   "--output",
   "output",
-  "--no-tests",
   "--no-index",
 ];
+
+// Run only on the independently rebuilt, byte-matched release candidate.
+export async function acceptRpm(work: string, rpm: string) {
+  const profile = process.env.RPMX_TEST_PROFILE;
+  await promisify(execFile)(
+    "python3",
+    [
+      join(import.meta.dirname, "../../../scripts/accept-rpms.py"),
+      join(work, recipePath),
+      "--install-dir",
+      dirname(rpm),
+      "--arch",
+      machine(),
+      "--runner",
+      "bwrap",
+      "--output",
+      join(work, "acceptance"),
+      ...(profile ? ["--test-profile", profile] : []),
+    ],
+    {
+      env: {
+        ...buildEnv,
+        RPMX: rpmx,
+        HOME: process.env.HOME,
+        USER: process.env.USER,
+        XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+      },
+    },
+  );
+}
 
 export function rpmRoot(commit: string, trustedCommit: string) {
   return digest(
@@ -188,7 +219,6 @@ export async function buildRpm(
     `basesystem|${version}|${release}.eternal|noarch`,
   );
   const license = await readFile(join(scratch, "stage", payloadPath));
-  assert.ok(license.length);
   assert.deepEqual(
     run(
       "cpio",

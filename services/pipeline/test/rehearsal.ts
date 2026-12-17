@@ -25,7 +25,7 @@ import { previewBuilder } from "../src/preview-build.ts";
 import { pullPreview } from "../src/pull-preview.ts";
 import { releaseStore } from "./release-store.ts";
 
-async function sandbox(repo: string, withdraw: boolean) {
+async function sandbox(repo: string, withdraw: boolean, emptyLicense = false) {
   const git = (...args: string[]) =>
     execFileSync("git", args, {
       cwd: repo,
@@ -38,6 +38,8 @@ async function sandbox(repo: string, withdraw: boolean) {
   for (const path of ["packages/basesystem", "profiles/native.profile.yaml"]) {
     await cp("../../" + path, join(repo, path), { recursive: true });
   }
+  if (emptyLicense)
+    await writeFile(join(repo, "packages/basesystem/files/LICENSE"), "");
   git("add", "packages", "profiles");
   git("commit", "-qm", "base");
   const parent = git("rev-parse", "HEAD");
@@ -480,6 +482,47 @@ test("the sandbox fetches the exact PR release bump and rechecks it before ackno
     ),
     /stale/,
   );
+  assert.equal(main(), parent);
+});
+
+test("the recipe license test blocks admission even for two identical builds", async (t) => {
+  const repo = await mkdtemp(join(tmpdir(), "acceptance-rehearsal-"));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const { github, main, parent, head } = await sandbox(repo, false, true);
+  const runtime = await rehearsalRuntime(github);
+  t.after(() => runtime.dispose());
+  await runtime.writer.initialize();
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const change = { pr: 1, parent, head, policy: runtime.policy };
+  const inputs = { repositoryId: "1", branch: "main", fixture: parent, change };
+  const source = { local: repo };
+  const work = join(repo, "first");
+  await mkdir(work);
+  const built = await buildReleasePreview(work, source, change, {
+    repo,
+    commit: parent,
+  });
+  await runtime.replicas.replicate(
+    { ...inputs, tool: process.env.RPMX_SHA256! },
+    built,
+    privateKey,
+  );
+  const reader = releaseStore(join(repo, "reader"), inputs, {
+    replicas: runtime.replicas,
+    receiptKey: publicKey,
+  });
+  await assert.rejects(
+    runChange(change, {
+      writer: runtime.writer,
+      validator: runtime.validator,
+      build: (candidate) => reader.forCandidate(candidate, source, repo),
+      sign: async () => assert.fail("unexpected admission signing"),
+      prepareRelease: async () => assert.fail("unexpected staging"),
+      reconcile: async () => assert.fail("unexpected publication"),
+    }),
+    /license: failed/,
+  );
+  assert.equal((await runtime.writer.status()).head, undefined);
   assert.equal(main(), parent);
 });
 

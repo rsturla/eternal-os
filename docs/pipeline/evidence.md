@@ -57,7 +57,7 @@ launch.
 | --- | --- |
 | [Fedora Rawhide gating](https://fedoraproject.org/wiki/Changes/GatingRawhidePackages) describes isolated multi-build updates. | Build an ABI transition and its repairs in one private candidate. Admit the set together. |
 | [Debian build infrastructure](https://www.debian.org/devel/buildd/) separates architecture work. [Testing migration](https://www.debian.org/devel/testing) considers installability across the archive. | Let native queues progress independently. Require both results and a solver verdict before exposing the set. |
-| [Tumbleweed](https://doc.opensuse.org/documentation/tumbleweed/updating_upgrading_reverting/) tests integrated snapshots with openQA. | Exercise the actual install and upgrade paths. A successful RPM build proves neither. |
+| [Tumbleweed](https://doc.opensuse.org/documentation/tumbleweed/updating_upgrading_reverting/) tests integrated snapshots with openQA. | Run the tests declared by each recipe against the built RPMs. |
 | [Nixpkgs contribution guidance](https://github.com/NixOS/nixpkgs/blob/master/CONTRIBUTING.md) separates large rebuilds. [NixOS channels](https://wiki.nixos.org/wiki/Channel_branches) distinguish source progress from channel progress. | Reserve rebuild capacity and release from selected good tips. Bound channel lag so a stuck publisher becomes visible. |
 
 The trade-off is deliberate. An ABI transition can take hours. It should pay
@@ -68,8 +68,8 @@ pay only for its own work and the shared admission decision.
 
 [Kubernetes image promotion](https://kubernetes.io/blog/2026/03/17/image-promoter-rewrite/)
 uses staged images, reviewed manifests, copying and signing. This is strong
-precedent for OCI promotion. RPM signatures change file bytes. Keep a signed
-mapping between the tested input and final file, then exercise the signed repo.
+precedent for OCI promotion. Keep RPM bytes unchanged through promotion.
+The signed channel pointer binds the release to the tested file digests.
 
 [GitHub's security guidance](https://docs.github.com/en/actions/reference/security/secure-use)
 explains the risks of privileged workflows processing untrusted inputs.

@@ -23,8 +23,8 @@ evidence references between objects.
    Only the writer can record a confirmed landing.
 4. **Publisher.** Read confirmed landings and verify Git history independently.
    Only the publisher can request release signatures and switch the channel.
-   Keep signing keys in the signing service. Run package signing, transfers
-   and install tests as separate trusted jobs outside Workers.
+   Keep signing keys in the signing service. Run transfers and recipe
+   tests outside Workers.
 
 ### State ownership
 
@@ -75,7 +75,7 @@ old and new graphs so a deleted file or a new provider cannot escape detection.
 | Change | Check |
 | --- | --- |
 | Image lock | Resolve pinned inputs per platform. Test the image and derived images. |
-| RPM | Resolve affected requirements, rebuild changed consumers and check ABI, installability and upgrades. |
+| RPM | Resolve affected requirements, rebuild changed consumers and run their required recipe tests. |
 | Service | Test its image, API and schema against existing clients. |
 | Unknown input or policy change | Require review and a full plan. Stop if inputs remain unknown. |
 
@@ -145,7 +145,7 @@ Start successor work as soon as the commits exist. Share identical jobs and
 wait only for required outputs. Give the first batch priority over speculative
 work. Never treat an unverified predecessor as a trusted snapshot.
 Reuse test results only for identical inputs, subjects and test harnesses.
-Always check combined installability and cross-target compatibility. If a
+Run required recipe tests on each target for the combined snapshot. If a
 rebase needs long builds, return that group to preparation and let other
 ready groups proceed. Keep coupled changes together when splitting failures.
 
@@ -201,8 +201,8 @@ merge. Test a stale approval and two PRs that pass alone but fail together.
 
 Record the landed snapshot and expected channel version in `ReleaseChannel`
 before publication. Verify provenance and revocations. Copy OCI images
-by digest. Sign RPMs and verify their payloads still match. Test installation
-and upgrade from the live release, including any required intermediate steps.
+by digest. Copy the RPMs unchanged and verify each file against the digest
+that passed the required recipe tests.
 
 Read back both RPM repositories, image indexes and service versions. Advance
 one signed, versioned channel pointer conditionally. Clients pin that version
