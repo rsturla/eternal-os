@@ -9,6 +9,8 @@ import {
 import { gitService, type Git } from "./git-handler.ts";
 import { GraphqlGit } from "./graphql-git.ts";
 import { checkApprovals, type RequiredCheck } from "./approvals.ts";
+import type { Credential } from "./credential.ts";
+import type { InstallationToken } from "./github-app.ts";
 
 const routes = new Set(
   ["/read", "/verify", "/push"].map((path) => gitHttpOrigin + path),
@@ -24,15 +26,35 @@ const environment = z.object({
   GITHUB_REPOSITORY: z.string().refine(safeRepository),
   GITHUB_BRANCH: z.string().refine(safeBranch),
   GITHUB_REPOSITORY_NODE_ID: z.string().trim().min(1),
-  GITHUB_INSTALLATION_TOKEN: z.string().trim().min(1),
-  GITHUB_INSTALLATION_TOKEN_EXPIRES_AT: z.coerce.number().int().positive(),
+  GITHUB_APP_CLIENT_ID: z.string().trim().min(1),
+  GITHUB_INSTALLATION_ID: positiveId(),
+  GITHUB_REPOSITORY_ID: positiveId(),
+  GITHUB_APP_PRIVATE_KEY: z.string().trim().min(1),
   REQUIRED_CHECKS: z.string(),
 });
 
-export type GitWorkerEnv = z.input<typeof environment>;
+function positiveId() {
+  return z
+    .string()
+    .regex(/^[0-9]+$/)
+    .refine((value) => {
+      const id = Number(value);
+      return Number.isSafeInteger(id) && id > 0;
+    });
+}
+
+export type GitWorkerEnv = z.input<typeof environment> & {
+  CREDENTIAL: DurableObjectNamespace<Credential>;
+};
 type ParsedGitWorkerEnv = z.output<typeof environment> & {
+  CREDENTIAL: DurableObjectNamespace<Credential>;
   requiredChecks: readonly RequiredCheck[];
 };
+
+export interface CredentialStub {
+  current(): Promise<InstallationToken | null>;
+  refresh(): Promise<void>;
+}
 
 function authorized(request: Request, expected: string) {
   const provided = request.headers.get("Authorization");
@@ -46,14 +68,31 @@ function authorized(request: Request, expected: string) {
   return difference === 0;
 }
 
+function unavailable(path: string) {
+  return Response.json("unavailable", {
+    status: path === "/push" ? 200 : 503,
+  });
+}
+
 export function parseGitWorkerConfig(env: GitWorkerEnv): ParsedGitWorkerEnv {
   const value = environment.parse(env);
   return {
     ...value,
+    CREDENTIAL: env.CREDENTIAL,
     requiredChecks: checks.parse(
       JSON.parse(value.REQUIRED_CHECKS),
     ) as readonly RequiredCheck[],
   };
+}
+
+export function credentialStub(env: ParsedGitWorkerEnv): CredentialStub {
+  const name = JSON.stringify([
+    env.GITHUB_APP_CLIENT_ID,
+    Number(env.GITHUB_INSTALLATION_ID),
+    Number(env.GITHUB_REPOSITORY_ID),
+    env.GITHUB_REPOSITORY_NODE_ID,
+  ]);
+  return env.CREDENTIAL.get(env.CREDENTIAL.idFromName(name));
 }
 
 export function gitWorker(
@@ -68,34 +107,11 @@ export function gitWorker(
     },
     request: typeof fetch,
   ) => Git = (credential, request) => new GraphqlGit(credential, request),
+  current: (env: ParsedGitWorkerEnv) => Promise<InstallationToken | null> = (
+    config,
+  ) => credentialStub(config).current(),
 ) {
   const config = parseGitWorkerConfig(env);
-  const git = makeGit(
-    {
-      repositoryId: config.GITHUB_REPOSITORY_NODE_ID,
-      branch: config.GITHUB_BRANCH,
-      token: config.GITHUB_INSTALLATION_TOKEN,
-      expiresAt: config.GITHUB_INSTALLATION_TOKEN_EXPIRES_AT,
-    },
-    request,
-  );
-  const handler = gitService(git, async (heads, sendBefore, phase) => {
-    if (!(config.GITHUB_INSTALLATION_TOKEN_EXPIRES_AT > sendBefore))
-      return "unavailable";
-    return checkApprovals(
-      {
-        repository: config.GITHUB_REPOSITORY,
-        repositoryId: config.GITHUB_REPOSITORY_NODE_ID,
-        branch: config.GITHUB_BRANCH,
-        token: config.GITHUB_INSTALLATION_TOKEN,
-        requiredChecks: config.requiredChecks,
-      },
-      heads,
-      sendBefore,
-      request,
-      phase,
-    );
-  });
 
   return async (incoming: Request): Promise<Response> => {
     if (!authorized(incoming, config.GIT_SECRET))
@@ -113,6 +129,41 @@ export function gitWorker(
         length += chunk.byteLength;
       }
     }
+    let credential: InstallationToken | null;
+    try {
+      credential = await current(config);
+    } catch {
+      return unavailable(path);
+    }
+    if (credential === null) return unavailable(path);
+    const activeCredential = credential;
+
+    const git = makeGit(
+      {
+        repositoryId: config.GITHUB_REPOSITORY_NODE_ID,
+        branch: config.GITHUB_BRANCH,
+        token: activeCredential.token,
+        expiresAt: activeCredential.expiresAt,
+      },
+      request,
+    );
+    const handler = gitService(git, async (heads, sendBefore, phase) => {
+      if (!(activeCredential.expiresAt > sendBefore)) return "unavailable";
+      return checkApprovals(
+        {
+          repository: config.GITHUB_REPOSITORY,
+          repositoryId: config.GITHUB_REPOSITORY_NODE_ID,
+          branch: config.GITHUB_BRANCH,
+          token: activeCredential.token,
+          requiredChecks: config.requiredChecks,
+        },
+        heads,
+        sendBefore,
+        request,
+        phase,
+      );
+    });
+
     return handler(
       new Request(gitOrigin + path, {
         method: "POST",
@@ -121,16 +172,3 @@ export function gitWorker(
     );
   };
 }
-
-// Scope cached handlers to the exact bindings, including the token expiry.
-const handlers = new WeakMap<GitWorkerEnv, ReturnType<typeof gitWorker>>();
-export default {
-  async fetch(request: Request, env: GitWorkerEnv): Promise<Response> {
-    let handle = handlers.get(env);
-    if (!handle) {
-      handle = gitWorker(env);
-      handlers.set(env, handle);
-    }
-    return handle(request);
-  },
-};
