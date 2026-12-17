@@ -150,7 +150,10 @@ only triggers the test. No PR checkout or recipe enters the build.
 Packaging runs without network access or inherited API credentials.
 The runner removes the temporary RPM, prints the fixture commit and
 digests, then acknowledges the message. Failures leave it unacknowledged.
-There is no durable result store, signing, merge or publication.
+The smoke build uses a 60-second lease. If the runner stops or the
+acknowledgement fails, redelivery can repeat a successful build. Check
+the queue and rerun the command after fixing the error. There is no
+durable result store, signing, merge or publication.
 
 Close the PR and confirm the target branch stayed unchanged. Remove the
 producer from the sandbox deployment before deleting the temporary queue.

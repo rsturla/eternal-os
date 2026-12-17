@@ -42,7 +42,11 @@ const run = sandboxPreview(
   async () => {
     const work = await mkdtemp(join(tmpdir(), "sandbox-rpm-"));
     try {
-      return await buildRpm("../..", fixture, work);
+      return await buildRpm(
+        join(import.meta.dirname, "../../.."),
+        fixture,
+        work,
+      );
     } finally {
       await rm(work, { recursive: true, force: true });
     }

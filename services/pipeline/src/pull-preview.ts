@@ -20,8 +20,8 @@ const batch = z.object({
       z.object({
         id: z.string().regex(ID),
         // The lease is an opaque value, not the queue or message ID.
-        lease_id: z.string().trim().min(1),
-        body: z.base64(),
+        lease_id: z.string().refine((value) => value.trim().length > 0),
+        body: z.string().min(1),
       }),
     )
     .max(1),
@@ -70,11 +70,22 @@ export async function pullPreview(
   if (!message) return false;
   let body: unknown;
   try {
-    body = JSON.parse(Buffer.from(message.body, "base64").toString("utf8"));
+    // The sandbox returned raw JSON. Older HTTP pull responses can be base64.
+    const raw = message.body.trimStart();
+    body = JSON.parse(
+      raw.startsWith("{")
+        ? raw
+        : Buffer.from(z.base64().parse(raw), "base64").toString("utf8"),
+    );
   } catch {
     throw new Error("invalid queue message body");
   }
   await consume(body);
-  await post("ack", { acks: [{ lease_id: message.lease_id }], retries: [] });
+  const ack = await post("ack", {
+    acks: [{ lease_id: message.lease_id }],
+    retries: [],
+  });
+  if (ack && typeof ack === "object" && "ackCount" in ack && ack.ackCount !== 1)
+    throw new Error("queue did not acknowledge the preview");
   return true;
 }
