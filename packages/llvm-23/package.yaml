@@ -117,6 +117,12 @@ build:
     - name: build-toolchain
       uses: cmake/build
       timeout: 4h
+    - name: free-llvm-objects
+      # The archives and shared libraries already embed the loose objects.
+      # Delete them before the install claims the disk. Compiler-rt keeps its
+      # objects; the install copies the CRT pieces into the resource dir.
+      runs: |
+        find build/lib build/tools -name '*.o' -type f -delete
     - uses: cmake/install
     - name: prune-static-archives
       # Wolfi ships no wholesale LLVM, Clang or MLIR static sets. The archives
