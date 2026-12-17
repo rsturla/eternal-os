@@ -73,4 +73,4 @@ while (true) {
     throw new Error("No preview received within two minutes");
   await delay(2000);
 }
-console.log("Acknowledged one sandbox preview");
+console.log("Cloudflare accepted the sandbox acknowledgement request");

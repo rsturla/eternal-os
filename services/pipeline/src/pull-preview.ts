@@ -14,6 +14,15 @@ const configSchema = z.object({
   queue: z.string().regex(ID),
   token: z.string().regex(/^\S+$/),
 });
+// Cloudflare makes the result and both counts optional. Any reported
+// counts must agree with our single acknowledgement and empty retry list.
+const acknowledgement = z
+  .object({
+    ackCount: z.literal(1).optional(),
+    retryCount: z.literal(0).optional(),
+  })
+  .optional();
+
 const batch = z.object({
   messages: z
     .array(
@@ -85,7 +94,7 @@ export async function pullPreview(
     acks: [{ lease_id: message.lease_id }],
     retries: [],
   });
-  if (ack && typeof ack === "object" && "ackCount" in ack && ack.ackCount !== 1)
+  if (!acknowledgement.safeParse(ack).success)
     throw new Error("queue did not acknowledge the preview");
   return true;
 }

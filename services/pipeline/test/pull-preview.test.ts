@@ -46,7 +46,7 @@ test("pulls, decodes, consumes, then acknowledges one preview", async () => {
   const consumeCalls: unknown[] = [];
   const { calls, request } = double([
     success({ messages: [message(body)] }),
-    success(null),
+    success({ ackCount: 1, retryCount: 0 }),
   ]);
 
   assert.equal(
@@ -234,4 +234,33 @@ test("accepts raw JSON from the sandbox and rejects an explicit zero acknowledge
     /did not acknowledge/,
   );
   assert.ok(consumed);
+});
+
+test("optional acknowledgement counts must match the requested operation", async () => {
+  for (const reply of [
+    { success: true },
+    success({}),
+    success({ ackCount: 1 }),
+    success({ retryCount: 0 }),
+  ]) {
+    const { request } = double([success({ messages: [message({})] }), reply]);
+    assert.equal(await pullPreview(config(), async () => {}, request), true);
+  }
+  for (const result of [
+    null,
+    [],
+    "ok",
+    { ackCount: "1" },
+    { ackCount: 2 },
+    { ackCount: 1, retryCount: 1 },
+  ]) {
+    const { request } = double([
+      success({ messages: [message({})] }),
+      success(result),
+    ]);
+    await assert.rejects(
+      pullPreview(config(), async () => {}, request),
+      /did not acknowledge/,
+    );
+  }
 });
