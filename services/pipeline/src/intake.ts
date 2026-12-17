@@ -25,6 +25,10 @@ function preview(env: Env, pr: number) {
 
 // Private service binding only. A preview is advisory and cannot authorize a build.
 export class PreviewReader extends WorkerEntrypoint<Env> {
+  buildRequest(pr: number) {
+    return preview(this.env, pr).buildRequest();
+  }
+
   status(pr: number) {
     return preview(this.env, pr).status();
   }

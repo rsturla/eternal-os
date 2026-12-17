@@ -1,8 +1,10 @@
+/// <reference lib="es2024.promise" />
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import type { BuildRequest } from "../src/preview-build.ts";
 import type { Change } from "../src/one-change.ts";
 
 export function pullRequest(parent: string, head: string) {
@@ -20,17 +22,35 @@ export function pullRequest(parent: string, head: string) {
 export async function intakeRuntime(
   read: () => Promise<Response>,
   storage?: string,
-  expirePending = false,
+  options: {
+    expirePending?: boolean;
+    failFirstSend?: boolean;
+    consume?: (body: unknown) => Promise<void>;
+  } = {},
 ) {
   const bundle = await build({
-    ...(expirePending
+    ...(options.expirePending || options.failFirstSend
       ? {
           stdin: {
             resolveDir: process.cwd(),
             contents: `export { default, PreviewReader } from "./src/intake.ts";
         import { Preview as Base } from "./src/preview.ts";
         export class Preview extends Base {
+          constructor(ctx, env) {
+            if (${!!options.failFirstSend}) {
+              const queue = env.PREVIEW_BUILDS;
+              env = {...env, PREVIEW_BUILDS: {async send(body) {
+                if (!ctx.storage.kv.get("failedOnce")) {
+                  ctx.storage.kv.put("failedOnce", true);
+                  throw new Error("queue temporarily unavailable");
+                }
+                return queue.send(body);
+              }}};
+            }
+            super(ctx, env);
+          }
           async alarm() {
+            if (!${!!options.expirePending}) return super.alarm();
             const state = await this.ctx.storage.get("state");
             await this.ctx.storage.put("state", { ...state, deadline: Date.now() - 1 });
             await super.alarm();
@@ -59,12 +79,16 @@ export async function intakeRuntime(
             READER: { name: "intake", entrypoint: "PreviewReader" },
           },
           script: `export default {async fetch(req,env){
+          if(new URL(req.url).pathname==="/test-build") return Response.json(await env.READER.buildRequest(1));
           if(new URL(req.url).pathname==="/test-status") return Response.json(await env.READER.status(1));
           return env.INTAKE.fetch(req);
         }}`,
         },
         {
           name: "intake",
+          ...(options.consume
+            ? { queueProducers: { PREVIEW_BUILDS: "preview-builds" } }
+            : {}),
           modules: true,
           compatibilityDate: "2026-06-01",
           script: bundle.outputFiles[0]!.text,
@@ -89,6 +113,32 @@ export async function intakeRuntime(
             return read();
           },
         },
+        ...(options.consume
+          ? [
+              {
+                name: "runner",
+                modules: true,
+                compatibilityDate: "2026-06-01",
+                queueConsumers: {
+                  "preview-builds": { maxBatchSize: 1, maxRetries: 0 },
+                },
+                serviceBindings: {
+                  NATIVE: async (req: Request) => {
+                    await options.consume!(await req.json());
+                    return new Response(null, { status: 204 });
+                  },
+                },
+                script: `export default {async queue(batch,env){
+            for (const message of batch.messages) {
+              const response = await env.NATIVE.fetch("https://runner.test/", {
+                method:"POST",body:JSON.stringify(message.body)
+              });
+              if(!response.ok) throw new Error("native build failed");
+            }
+          }}`,
+              },
+            ]
+          : []),
       ],
     }),
     ...(storage ? { resourcePersistencePath: storage } : {}),
@@ -137,5 +187,12 @@ export async function intakeRuntime(
     } while (Date.now() < deadline);
     assert.fail("preview did not settle");
   }
-  return { deliver, status, settled, dispose: () => mf.dispose() };
+  async function current(pr: number) {
+    assert.equal(pr, 1);
+    const res = await mf.dispatchFetch("https://local.test/test-build");
+    assert.equal(res.status, 200);
+    return (await res.json()) as BuildRequest | null;
+  }
+
+  return { deliver, current, status, settled, dispose: () => mf.dispose() };
 }

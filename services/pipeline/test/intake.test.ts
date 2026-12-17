@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { previewBuilder } from "../src/preview-build.ts";
 import { intakeRuntime, pullRequest } from "./intake-runtime.ts";
 
 const parent = "1".repeat(40),
@@ -125,10 +126,102 @@ test("a stranded preview fails closed after its deadline", async (t) => {
       return Response.json(pullRequest(parent, first));
     },
     undefined,
-    true,
+    { expirePending: true },
   );
   t.after(() => runtime.dispose());
   assert.equal(await runtime.deliver(pullRequest(parent, first)), 202);
   assert.deepEqual(await runtime.settled(), { state: "failed", change: null });
   assert.equal(reads, 0);
 });
+
+test(
+  "the queue receives only the current GitHub change and closing supersedes it",
+  { timeout: 15000 },
+  async (t) => {
+    const live = pullRequest(parent, next);
+    const delivered = Promise.withResolvers<unknown>();
+    const runtime = await intakeRuntime(
+      async () => Response.json(live),
+      undefined,
+      {
+        consume: async (body) => delivered.resolve(body),
+      },
+    );
+    t.after(() => runtime.dispose());
+    assert.equal(await runtime.deliver(pullRequest(parent, first)), 202);
+    const message = await delivered.promise;
+    assert.deepEqual(message, {
+      version: 1,
+      change: { pr: 1, parent, head: next, policy: "a".repeat(64) },
+    });
+    assert.deepEqual(await runtime.current(1), message);
+    live.state = "closed";
+    assert.equal(await runtime.deliver(live), 202);
+    assert.equal((await runtime.settled()).state, "ignored");
+    assert.equal(await runtime.current(1), null);
+  },
+);
+
+test(
+  "queue send retries without another webhook or GitHub read",
+  { timeout: 15000 },
+  async (t) => {
+    const live = pullRequest(parent, next);
+    const delivered = Promise.withResolvers<unknown>();
+    let reads = 0;
+    const runtime = await intakeRuntime(
+      async () => {
+        reads++;
+        return Response.json(live);
+      },
+      undefined,
+      {
+        failFirstSend: true,
+        consume: async (body) => delivered.resolve(body),
+      },
+    );
+    t.after(() => runtime.dispose());
+    assert.equal(await runtime.deliver(live), 202);
+    assert.deepEqual(await delivered.promise, await runtime.current(1));
+    assert.equal(reads, 1);
+  },
+);
+
+test(
+  "closing a PR during a queued build discards the result",
+  { timeout: 15000 },
+  async (t) => {
+    const live = pullRequest(parent, first);
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const completed = Promise.withResolvers<unknown>();
+    const runtime = await intakeRuntime(
+      async () => Response.json(live),
+      undefined,
+      {
+        consume: async (message) => {
+          await consume(message).then(completed.resolve, completed.reject);
+        },
+      },
+    );
+    t.after(() => runtime.dispose());
+    const consume = previewBuilder({
+      current: runtime.current,
+      build: async () => {
+        started.resolve();
+        await finish.promise;
+        return { root: "a".repeat(64), snapshot: "b".repeat(64) };
+      },
+    });
+    try {
+      assert.equal(await runtime.deliver(live), 202);
+      await started.promise;
+      live.state = "closed";
+      assert.equal(await runtime.deliver(live), 202);
+      assert.equal((await runtime.settled()).state, "ignored");
+    } finally {
+      finish.resolve();
+    }
+    assert.equal(await completed.promise, null);
+  },
+);
