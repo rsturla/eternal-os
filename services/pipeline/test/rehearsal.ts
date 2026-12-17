@@ -113,7 +113,7 @@ async function sandbox(repo: string, withdraw: boolean) {
 
 for (const withdraw of [false, true]) {
   const title = withdraw
-    ? "late withdrawal freezes the landing and prevents staging"
+    ? "late withdrawal retains evidence and blocks RPM publication"
     : "one basesystem change lands and stages the exact tested RPM";
   test(title, async (t) => {
     const repo = await mkdtemp(join(tmpdir(), "pipeline-rehearsal-"));
@@ -153,7 +153,14 @@ for (const withdraw of [false, true]) {
     assert.equal(main(), head);
     if (withdraw) {
       assert.equal(outcome, "frozen");
-      assert.equal((await writer.status()).base, parent);
+      const status = await writer.status();
+      assert.equal(status.base, parent);
+      assert.ok(status.frozen);
+      assert.equal(status.frozen.tip, head);
+      assert.deepEqual(
+        await runtime.record(head),
+        await validator.ready(status.frozen.id),
+      );
       await assert.rejects(readFile(destination), { code: "ENOENT" });
       return;
     }

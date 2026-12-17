@@ -14,7 +14,7 @@ export interface QueueStatus {
   parent: string;
   head: { id: number; tip: string } | undefined;
   intent?: number | undefined;
-  frozen?: unknown;
+  frozen?: { id: number; tip: string } | undefined;
 }
 
 export interface WriterService {
@@ -42,6 +42,8 @@ export interface ChangeServices {
   publish: (admission: Admission, rpm: string) => Promise<void>;
 }
 
+// Start with an idle queue. Return unconfirmed outcomes to the caller.
+// A changed base after landing stops publication without retrying the push.
 export async function runChange(
   change: Change,
   services: ChangeServices,
