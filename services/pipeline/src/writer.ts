@@ -12,6 +12,7 @@ import {
 } from "./evidence.ts";
 import type Validator from "./validator.ts";
 import { gitOrigin, result, type Send } from "./git-contract.ts";
+import { verifyRecovery, type Recovery } from "./recovery.ts";
 
 // A timed-out push response leaves the intent locked for reconciliation.
 const replyTimeoutMs = 15_000;
@@ -27,9 +28,21 @@ type State = {
   frozen?: { id: number; tip: string };
 };
 type Entry = { id: number; tip: string };
+// One durable recovery audit per landed attempt.
+export type Audit = {
+  proposal: Candidate;
+  id: number;
+  operator: string;
+  reason: string;
+  version: number;
+  tip: string;
+  time: number;
+  policy: string;
+};
 type Env = Trust & {
   VALIDATOR: Service<Validator>;
   GIT: Pick<Fetcher, "fetch">;
+  RECOVERY_KEY?: string;
 };
 
 // A timed-out read can still finish. Only race read-only operations.
@@ -50,6 +63,18 @@ async function before<T>(deadline: number, read: Promise<T>) {
   }
 }
 
+// The base comes from a trusted read. The caller gives no tip.
+async function readTip(git: Env["GIT"]) {
+  const reply = await git.fetch(gitOrigin + "/read", {
+    method: "POST",
+    signal: AbortSignal.timeout(replyTimeoutMs),
+  });
+  requireState(reply.ok, "read failed");
+  const parsed = sha.safeParse(await reply.json());
+  requireState(parsed.success, "cannot read branch: invalid object ID");
+  return parsed.data;
+}
+
 export class MergeQueue extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -61,6 +86,9 @@ export class MergeQueue extends DurableObject<Env> {
     );
     ctx.storage.sql.exec(
       "CREATE INDEX IF NOT EXISTS by_attempt ON members(id)",
+    );
+    ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS recovery (id INTEGER PRIMARY KEY, record TEXT NOT NULL)",
     );
   }
   #state() {
@@ -253,6 +281,76 @@ export class MergeQueue extends DurableObject<Env> {
     });
     return "landed";
   }
+  // A frozen branch releases only through a signed operator request. This
+  // path never pushes, resets, or bypasses evidence. It rechecks approval,
+  // reads Git, and confirms one exact landing in a single transaction.
+  async recover(token: string): Promise<Outcome> {
+    const request = await verifyRecovery(this.env, token);
+    const candidate = this.#requireFrozen(request);
+    // A fresh approval check on the stored heads. Only APPROVED proceeds.
+    const check = await this.#verify(candidate.heads);
+    this.#requireFrozen(request);
+    requireState(check === "approved", "not approved");
+    // The trusted read must show the exact frozen tip.
+    const observed = await readTip(this.env.GIT);
+    requireState(observed === request.tip, "divergent git");
+    return this.ctx.storage.transactionSync((): Outcome => {
+      this.#requireFrozen(request);
+      // Remove only the landed head. Successors and the id counter stay.
+      this.ctx.storage.sql.exec(
+        "DELETE FROM chain WHERE id=?",
+        request.attempt,
+      );
+      const record: Audit = {
+        id: request.attempt,
+        operator: request.operator,
+        reason: request.reason,
+        version: request.version,
+        tip: request.tip,
+        time: Date.now(),
+        policy: request.policy,
+        proposal: candidate,
+      };
+      this.ctx.storage.sql.exec(
+        "INSERT INTO recovery (id, record) VALUES (?, ?)",
+        record.id,
+        JSON.stringify(record),
+      );
+      const state = this.#state();
+      state.base = request.tip;
+      delete state.intent;
+      delete state.frozen;
+      this.#save(state);
+      return "landed";
+    });
+  }
+  // Every claim is rechecked against stored state. Any mismatch, including
+  // a state change that happened during an await, refuses the recovery.
+  #requireFrozen(request: Recovery): Candidate {
+    requireState(Date.now() < request.expires, "recovery expired");
+    const state = this.#state();
+    requireState(state.frozen, "not frozen");
+    requireState(state.frozen.id === request.attempt, "wrong frozen attempt");
+    requireState(state.frozen.tip === request.tip, "wrong frozen tip");
+    requireState(state.intent === request.attempt, "no pending push");
+    requireState(state.version === request.version, "stale version");
+    requireState(this.#head()?.id === request.attempt, "not first");
+    const candidate = this.#proposal(request.attempt);
+    requireState(
+      candidate.parent === state.base &&
+        candidate.attempt === request.attempt &&
+        tip(candidate) === request.tip &&
+        candidate.policy === request.policy,
+      "wrong proposal",
+    );
+    return candidate;
+  }
+  recoveryRecord(id: number): Audit | null {
+    const row = this.ctx.storage.sql
+      .exec<{ record: string }>("SELECT record FROM recovery WHERE id=?", id)
+      .toArray()[0];
+    return row ? JSON.parse(row.record) : null;
+  }
 }
 
 export type Outcome =
@@ -272,17 +370,6 @@ export default class Writer extends WorkerEntrypoint<
   propose(version: number, input: unknown) {
     return this.#queue.propose(version, input);
   }
-  // The base comes from a trusted read. The caller gives no tip.
-  async #read() {
-    const reply = await this.env.GIT.fetch(gitOrigin + "/read", {
-      method: "POST",
-      signal: AbortSignal.timeout(replyTimeoutMs),
-    });
-    requireState(reply.ok, "read failed");
-    const parsed = sha.safeParse(await reply.json());
-    requireState(parsed.success, "cannot read branch: invalid object ID");
-    return parsed.data;
-  }
   // A non-OK or invalid reply can hide a sent push. Throw, and let the
   // stored intent keep the branch locked.
   async #send(intent: Send) {
@@ -297,7 +384,7 @@ export default class Writer extends WorkerEntrypoint<
     return parsed.data;
   }
   async initialize() {
-    return this.#queue.initialize(await this.#read());
+    return this.#queue.initialize(await readTip(this.env.GIT));
   }
   // Resolve a pending push by trusted read only. Never sends again. A frozen
   // branch never reconciles, even when approval comes back.
@@ -325,8 +412,17 @@ export default class Writer extends WorkerEntrypoint<
     return this.#observe(intent.attempt, intent.tip);
   }
   async #observe(id: number, tip: string): Promise<Outcome> {
-    const observed = await this.#read();
+    const observed = await readTip(this.env.GIT);
     if (observed !== tip) return "locked";
     return this.#queue.confirm(id, observed);
+  }
+  // Private operator entry. Recovery rechecks a frozen landing against a
+  // signed request. No public route reaches this method.
+  recover(token: string): Promise<Outcome> {
+    return this.#queue.recover(token);
+  }
+  // Read-only audit access for one recovered attempt.
+  recoveryRecord(id: number) {
+    return this.#queue.recoveryRecord(id);
   }
 }

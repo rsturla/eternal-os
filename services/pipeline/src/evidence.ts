@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { importSPKI, jwtVerify, exportJWK, calculateJwkThumbprint } from "jose";
 
-const digest = z.string().regex(/^[0-9a-f]{64}$/);
+export const digest = z.string().regex(/^[0-9a-f]{64}$/);
 export const sha = z.string().regex(/^[0-9a-f]{40}$/);
-const positiveInteger = z.number().int().positive();
+export const positiveInteger = z.number().int().positive();
 export function requireState(ok: unknown, reason: string): asserts ok {
   if (!ok) throw new Error(reason);
 }

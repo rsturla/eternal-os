@@ -15,7 +15,7 @@ npm run bundle
 ```
 
 The tests run both Workers in workerd with local SQLite and R2. They generate
-two temporary key pairs. Git transport tests use disposable local repositories.
+temporary key pairs. Git transport tests use disposable local repositories.
 Only the test bundle exposes internal methods over HTTP. The bundle command does a dry run.
 
 ## Follow one attempt
@@ -54,7 +54,7 @@ Only the test bundle exposes internal methods over HTTP. The bundle command does
 | Lost reply, interrupted writer or failed read | Keep the intent. Read the branch again without sending another push. |
 | Tested tip observed and recheck passed | Confirm the landing and let the next attempt proceed. |
 | Recheck unavailable | Keep the intent locked. Retry verification through `reconcile()`. |
-| Recheck rejected | Freeze the branch. Preserve the attempt and observed tip for investigation. |
+| Recheck rejected | Freeze the branch. Preserve the attempt and observed tip for [operator recovery](#recover-a-frozen-landing). |
 | Outcome uncertain and branch still points to the parent or another commit | Keep the branch locked for investigation. A delayed push could still arrive. |
 
 A definite rejection takes precedence over a pending check elsewhere in
@@ -67,6 +67,60 @@ dispatch, fence the writer and verify the ref history against the signed
 landing records. Preserve the queue and Git logs. If the exact tip appears,
 reconcile before resuming. Otherwise keep writes stopped. This slice has no
 operator override for a divergent branch or an unresolved send.
+
+## Recover a frozen landing
+
+Use this procedure only when the tested commit already landed and the
+post-push check rejected it. For an uncertain push use `reconcile()`.
+Recovery never writes to Git.
+
+1. Pause dispatch and publication. Read `writer.status()`. Compare the
+   frozen attempt and tip with the signed landing records, the installed
+   policy and the branch on GitHub. Investigate the rejection and restore
+   the required approvals and checks on the original PR heads.
+2. On a trusted operator host, review the exact state before signing.
+   Configure the writer with the operator's ES256 public key in PEM
+   format as `RECOVERY_KEY`. Recovery requires three distinct public keys
+   for review, verification and recovery. Without them it is disabled. Keep the
+   private key separate from the writer, CI and both admission signers.
+3. Use the operator helper with an ES256 private CryptoKey and the reviewed
+   state. The scope and policy digest come from trusted configuration.
+   Send the token over the private writer binding. Do not log the token.
+
+```ts
+import { signRecovery } from "./src/sign-recovery.ts";
+
+const reviewedState = await writer.status();
+// Check the frozen attempt, tip and version against the incident record.
+const token = await signRecovery(
+  operatorKey, scope, policy, reviewedState, operator, incidentReason,
+);
+await writer.recover(token);
+const record = await writer.recoveryRecord(reviewedState.frozen.id);
+```
+
+Synchronize the operator clock with UTC. The writer rejects future issue
+times. The authorization expires in five minutes. It covers one attempt, tip,
+queue version and policy. The writer checks the original PR heads again
+and reads Git. Only an exact match allows the writer to confirm the
+landing, record the recovery and release the queue in one transaction.
+Git and the queue cannot commit together. Keep the writer as the only
+account allowed to update the branch so its tip cannot change between
+the final read and the queue transaction.
+The operator name is a claim by the key holder. Restrict access to the key
+and retain the signing system's identity logs. The queue keeps recovery
+records for its lifetime. Restrict the writer binding to trusted callers.
+
+Record the attempt ID before signing. Export the successful recovery record,
+including the original proposal, to the incident log before queue maintenance.
+The audit lives only in the branch object. Refusals leave the queue unchanged.
+Log refused requests in the operator system without storing the token.
+
+If the response is lost, inspect the audit record and queue status before
+taking further action. Resume dispatch only after confirming the recorded
+tip. Keep publication paused until release checks pass. If the tip diverged
+or the policy changed, leave the branch frozen for investigation. Never
+delete queue storage to bypass a freeze.
 
 ## GitHub adapter
 
@@ -144,6 +198,5 @@ The recheck can detect a withdrawal during the push. It cannot undo a
 Git update or detect a change after the recheck. On `frozen`, halt writes
 and publication, preserve the evidence and investigate the observed tip.
 The frozen queue rejects proposals and cancellations. Restoring the
-approval alone must not resume writes. Operator recovery,
-continuous monitoring, planning, native builds and publication remain
-outside this slice.
+approval alone must not resume writes. Continuous monitoring, planning,
+native builds and publication remain outside this slice.
