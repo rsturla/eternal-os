@@ -13,6 +13,21 @@ commits. Disable GitHub's merge queue for this branch so there is one writer.
 The [trade-off](evidence.md#queue-ownership) is responsibility for enforcing
 reviews and recovering interrupted writes.
 
+## Where does it run?
+
+Use three Cloudflare Workers. Give each the permissions its job needs.
+
+| Worker | Responsibility | If it stops |
+| --- | --- | --- |
+| Coordinator | Receive GitHub events, schedule builds, group PRs and reconcile updates. | New work waits. Already landed releases can still publish. |
+| Git writer | Verify the first ready batch and advance main. Only this Worker can update main. | Builds can finish. Merges wait. |
+| Publisher | Verify landed snapshots, request signing and switch the release channel. | Merges continue while storage permits. Clients keep the last release. |
+
+Keep the queue and reconciler together because both schedule work from the
+same dependency graph. Run builds and tests on isolated native machines.
+The Workers exchange snapshot IDs and job status. Large artifacts move
+directly between the build machines, storage and registries.
+
 ## From PR to release
 
 ### 1. PR — build and test in parallel

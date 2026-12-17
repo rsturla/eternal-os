@@ -1,8 +1,39 @@
 # Implementation and load tests
 
-Start with one coordinator, PostgreSQL for the queue, an object store for
-immutable files and native workers for x86_64 and aarch64. Give Git writes
-and release signing separate identities. Pause the repository for installation.
+Pause merges during installation. Keep the last public release available.
+
+## Cloudflare services
+
+Deploy three Workers with separate credentials and deployment permissions.
+Use PostgreSQL for durable queue state. Give each Worker a distinct database
+role through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/).
+Disable query caching for queue state and authorization decisions.
+
+1. **Coordinator.** Expose only the signed GitHub webhook. Deduplicate events,
+   persist work and report checks. Run reconciliation here. Its bot can
+   propose updates but branch rules deny it writes to main. It cannot sign
+   admissions or releases.
+2. **Git writer.** Expose only a private [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/)
+   to the coordinator. Accept an attempt ID, load the signed evidence and
+   check GitHub independently. Never accept a caller-supplied ref or command.
+   Only the writer can record a confirmed landing.
+3. **Publisher.** Read confirmed landings and verify Git history independently.
+   Only the publisher can request release signatures and switch the channel.
+   Keep signing keys in the signing service. Run package signing, transfers
+   and install tests as separate trusted jobs outside Workers.
+
+Record a durable work item before notifying another Worker. Use
+[scheduled triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+to recover missed notifications and reconcile Git, pending pushes and release
+state. Deduplicate retries by attempt ID or channel and generation. Each
+service must resume without waiting for the coordinator to restart.
+
+Use isolated native runners for x86_64 and aarch64. Keep artifacts in R2
+and an independent second store. Limit runners to scoped transfers through
+their supervisors. Test each Worker outage separately, replay notifications
+and verify that a compromised coordinator cannot authorize a push or publish
+an unverified snapshot. A shared database outage pauses all state changes.
+Clients must still be able to fetch the last signed release.
 
 ## 1. Find the work
 

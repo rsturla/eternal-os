@@ -40,8 +40,8 @@ therefore still require thirty cumulative checks.
 
 Choose a coordinator-owned queue to freeze several independent PRs into one
 validation unit and bind the resulting snapshot to exact rebased commits.
-Keep it inside the existing coordinator process. Keep review, discussion
-and check reporting on GitHub. Use one ordered sequence with two validation
+Keep scheduling in the coordinator Worker and isolate Git writes in a
+private Worker. Keep review, discussion and check reporting on GitHub. Use one ordered sequence with two validation
 slots and one writer. Avoid a tree of speculative alternatives.
 
 This trades hosted merge enforcement for fewer combined checks and control
