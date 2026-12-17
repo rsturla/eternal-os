@@ -27,12 +27,25 @@ has no public route. Configure a dedicated webhook secret
 read access (`GITHUB_READ_TOKEN`). Set `GITHUB_REPOSITORY` to `owner/name`,
 `GITHUB_REPOSITORY_ID` to its numeric ID as a string, `GITHUB_BRANCH` to the
 target branch and `POLICY` to the installed policy's SHA-256 digest.
+Supply these four non-secret values as Wrangler deployment variables.
+Invalid configuration prevents the preview from accepting work. A policy
+change starts a separate set of previews. Old objects are retained.
 
 The only HTTP endpoint is `POST /github`. Use JSON pull request events.
 A 202 acknowledges durable receipt. An alarm reads the latest PR from
 GitHub, so an old notification cannot supply an old commit for a build.
 The private `PreviewReader.status(pr)` binding returns the last preview
-for that PR. A pending or ignored preview supplies no change.
+for that PR. Only a ready preview supplies a change.
+
+GitHub signs the body. Delivery IDs and event headers carry no proof of
+freshness. Each PR keeps the last 100 distinct body digests. Replaying an
+older body after eviction can trigger a fresh read. Each accepted delivery
+advances a local version so an earlier read cannot replace newer state.
+
+Network failures, HTTP 408 and server errors retry after 1, 5 and 30 seconds.
+Other errors, including denied access, or exhausted retries produce
+`failed`. Check the token, API quota and repository settings. A new distinct
+delivery starts another read. Replaying a recent identical body has no effect.
 
 A ready preview describes an open, non-draft, single-commit PR from the
 same repository targeting the configured branch. It does not establish
