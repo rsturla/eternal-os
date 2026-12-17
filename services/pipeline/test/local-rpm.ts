@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmod,
   copyFile,
   mkdir,
   mkdtemp,
@@ -23,6 +24,7 @@ const recipePath = "packages/basesystem/package.yaml";
 const profilePath = "profiles/native.profile.yaml";
 const licensePath = "packages/basesystem/files/LICENSE";
 const payloadPath = "usr/share/licenses/basesystem/LICENSE";
+const licenseMode = 0o644;
 // Leave room in the 60-second smoke lease for Git fetch and PR rechecks.
 const buildTimeoutMs = 15_000;
 const buildEnv = { PATH: "/usr/bin:/bin" };
@@ -152,6 +154,7 @@ export function rpmRoot(commit: string, trustedCommit: string) {
         commit,
         trustedCommit,
         inputs: [recipePath, profilePath, licensePath],
+        licenseMode,
         args,
       }),
     ),
@@ -198,6 +201,8 @@ export async function buildRpm(
       run("git", ["-C", sourceRepo, "show", sourceCommit + ":" + path]),
     );
   }
+  // Match the trusted recipe even when the runner uses a private umask.
+  await chmod(join(scratch, "stage", payloadPath), licenseMode);
   const recipe = await readFile(join(scratch, recipePath), "utf8");
   const release = recipe.match(/^  release: (\d+)$/m)?.[1];
   const version = recipe.match(/^  version: "([^"]+)"$/m)?.[1];

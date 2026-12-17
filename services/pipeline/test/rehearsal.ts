@@ -386,6 +386,14 @@ test("the sandbox fetches the exact PR release bump and rechecks it before ackno
           original.snapshot,
           "release bump must change the RPM",
         );
+        assert.equal(
+          execFileSync(
+            "rpm",
+            ["-qp", "--qf", "[%{FILEMODES:perms}]", built.rpm],
+            { encoding: "utf8" },
+          ),
+          "-rw-r--r--",
+        );
         const release = execFileSync(
           "rpm",
           ["-qp", "--qf", "%{RELEASE}", built.rpm],

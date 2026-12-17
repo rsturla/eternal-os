@@ -43,7 +43,7 @@ export function r2Builds(
     async function send(path: string, body?: string) {
       const signed = await client.sign(origin + path, {
         ...(body === undefined
-          ? { method: "GET" }
+          ? { method: "GET", headers: { "Accept-Encoding": "identity" } }
           : {
               method: "PUT",
               headers: {

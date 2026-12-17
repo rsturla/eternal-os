@@ -69,6 +69,7 @@ async function setup(t: TestContext) {
       return new Response(null);
     }
     assert.equal(input.method, "GET");
+    assert.equal(input.headers.get("accept-encoding"), "identity");
     return prior
       ? new Response(prior, {
           headers: { "content-length": String(Buffer.byteLength(prior)) },
