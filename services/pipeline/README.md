@@ -147,21 +147,22 @@ checkout or Git configuration supplied by a PR. Allow URL rewrites only
 in offline fixtures.
 
 Set the target once from trusted configuration. Without `github`, the
-adapter operates on the local branch. For GitHub, prepare a short-lived
-installation token before admission. Keep the App key in the trusted
+adapter operates on the local branch. Keep the GitHub App key in the trusted
 process and refresh the token outside the two-second dispatch window.
 
 ```ts
-const credential = await installationToken({
+const load = () => installationToken({
   clientId, installationId, repositoryId, privateKey,
 });
-const handler = githubService(
+const adapter = rotatingService(
   {
     gitDir, branch: "main", repository: "owner/repo",
     requiredChecks: [{ name: "build", appId: 12345 }],
   },
-  credential,
+  load,
 );
+await adapter.refresh();
+const handler = adapter.fetch;
 ```
 
 Load `requiredChecks` from the installed policy for this branch. Match
@@ -178,9 +179,18 @@ is the only access control. The handler does not authenticate callers. Never exp
 Node process trusts the writer to verify the signatures and bind the
 tested tip to those PRs. An arbitrary caller could supply unrelated heads.
 
-Create a new adapter with a fresh credential before `expiresAt` falls
-within the Git command timeout. If renewal fails, pause dispatch. Use the
-renewed adapter to reconcile pending writes before sending new ones.
+The Node host must call `adapter.refresh()` before accepting requests.
+If startup refresh fails, report the failure and stop the host. After
+startup, call `refresh()` once a minute from a single scheduler.
+The built-in loader limits the GitHub request to ten seconds. Custom
+loaders must also enforce a timeout because concurrent refreshes share
+one pending request. Alert on a stuck refresh or a failed renewal without
+logging credentials. Refresh starts within five minutes of expiry.
+Requests use the current credential while renewal
+runs. In the last 30 seconds the adapter stops accepting work with that
+credential. A successful refresh restores service. The adapter never
+replays a request. The queue reconciles pending pushes on its next alarm.
+
 The App requests contents write access and read access to pull requests,
 checks and commit statuses for one repository. Exclude
 workflow changes from admission until a separate policy covers them.
