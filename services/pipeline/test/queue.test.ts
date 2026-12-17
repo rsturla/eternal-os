@@ -42,6 +42,7 @@ export default {
       if (mode === "rejected" || mode === "expired" || mode === "unknown" || mode === "unavailable")
         return Response.json(mode);
       remote = intent.tip;
+      if (mode === "lost-reply") return new Response(null, { status: 500 });
       return Response.json("accepted");
     }
     if (path === "/verify") {
@@ -63,7 +64,23 @@ const bundle = await build({
   stdin: {
     contents: `
  import Writer,{MergeQueue} from './src/writer.ts'
- export {MergeQueue}
+ class TestMergeQueue extends MergeQueue {
+   constructor(ctx, env) {
+     super(ctx, env)
+     this.testContext = ctx
+   }
+   async alarm() {
+     await super.alarm()
+     this.runs = (this.runs ?? 0) + 1
+   }
+   failAlarm() {
+     this.testContext.storage.setAlarm = async () => { throw new Error("alarm unavailable") }
+   }
+   alarmCount() { return this.runs ?? 0 }
+   getAlarm() { return this.testContext.storage.getAlarm() }
+   setAlarm(time) { return this.testContext.storage.setAlarm(time) }
+ }
+ export {TestMergeQueue as MergeQueue}
  // Only the test bundle exposes private object methods over HTTP.
  export default {async fetch(req,env,ctx){
  const [method,...args]=await req.json()
@@ -167,6 +184,11 @@ async function runtime(
           | ["pushCount"]
           | ["verifyCount"]
       ) => Promise<number | void>;
+    } & {
+      failAlarm: () => Promise<void>;
+      alarmCount: () => Promise<number>;
+      getAlarm: () => Promise<number | null>;
+      setAlarm: (time: number) => Promise<void>;
     };
   async function call<K extends keyof Methods>(
     method: K,
@@ -212,6 +234,24 @@ async function proof(c: Candidate) {
   };
 }
 type Runtime = Awaited<ReturnType<typeof runtime>>;
+async function prepared(worker: Runtime) {
+  await worker.call("initialize");
+  const candidate = await worker.call("propose", 1, proposed(1));
+  await worker.call("stage", 1, await proof(candidate));
+  await worker.call("prepare", 1, Date.now());
+  return candidate;
+}
+async function runAutomaticAlarm(worker: Runtime) {
+  const before = await worker.call("alarmCount");
+  await worker.call("setAlarm", Date.now());
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const completed = await worker.call("alarmCount");
+    if (completed > before) return completed;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("alarm did not complete");
+}
 // Sign an operator recovery request. Options replace the defaults.
 function recoverySign(
   claims: {
@@ -367,6 +407,121 @@ test("an uncertain push stays locked across a restart until the trusted read sho
   assert.equal((await worker.call("status")).base, a.commits[0]);
 });
 
+test("alarm scheduling failure leaves no intent and never sends", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  await call("failAlarm");
+  await assert.rejects(call("admit", 1), /alarm unavailable/);
+  assert.equal((await call("status")).intent, undefined);
+  assert.equal(await call("git", "pushCount"), 0);
+});
+
+test("a successor with a lost reply settles on its own alarm without resending", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const a = await call("propose", 1, proposed(1));
+  await call("stage", 1, await proof(a));
+  const b = await call("propose", 2, proposed(2, a.commits[0]));
+  await call("stage", 2, await proof(b));
+  assert.equal(await call("admit", 1), "landed");
+  await call("git", "setMode", "lost-reply");
+  await assert.rejects(call("admit", 2), /git unavailable/);
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && (await call("status")).intent) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal((await call("status")).base, b.commits[0]);
+  assert.equal(await call("git", "pushCount"), 2);
+  assert.equal((await call("status")).pending, undefined);
+});
+
+test("a persisted alarm survives restart and confirms the exact tip automatically", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pipeline-"));
+  let worker = await runtime(dir);
+  t.after(async () => {
+    await worker.mf.dispose();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const a = await prepared(worker);
+  const scheduled = await worker.call("getAlarm");
+  assert.ok(scheduled !== null);
+  await worker.mf.dispose();
+  worker = await runtime(dir);
+  assert.equal(await worker.call("getAlarm"), scheduled);
+  await worker.call("git", "setRemote", a.commits[0]!);
+  await worker.call("git", "setVerify", "approved");
+  assert.equal(await runAutomaticAlarm(worker), 1);
+  const status = await worker.call("status");
+  assert.equal(status.intent, undefined);
+  assert.equal(status.frozen, undefined);
+  assert.equal(status.base, a.commits[0]);
+  assert.equal(status.pending, undefined);
+  // A duplicate delivery after confirmation must leave the branch alone.
+  assert.equal(await runAutomaticAlarm(worker), 2);
+  assert.deepEqual(await worker.call("status"), status);
+  assert.equal(await worker.call("getAlarm"), null);
+  assert.equal(await worker.call("git", "pushCount"), 0);
+  assert.equal(await worker.call("git", "verifyCount"), 1);
+});
+
+test("a transient alarm reconciliation retries and never resends", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  const a = await prepared({ call, mf });
+  const version = (await call("status")).version;
+  await call("git", "setMode", "read-throw");
+  assert.equal(await runAutomaticAlarm({ call, mf }), 1);
+  let status = await call("status");
+  assert.equal(status.intent, 1);
+  assert.equal(status.frozen, undefined);
+  assert.equal(status.base, base);
+  assert.equal(status.pending?.retries, 1);
+  await call("git", "setMode", "accepted");
+  assert.equal(status.pending?.nextRetryAt, await call("getAlarm"));
+  assert.equal(await call("git", "verifyCount"), 0);
+  await call("git", "setRemote", a.commits[0]!);
+  await call("git", "setVerify", "unavailable");
+  assert.equal(await runAutomaticAlarm({ call, mf }), 2);
+  status = await call("status");
+  assert.equal(status.intent, 1);
+  assert.equal(status.frozen, undefined);
+  assert.equal(status.base, base);
+  assert.equal(status.version, version);
+  assert.equal(status.pending?.retries, 2);
+  assert.equal(status.pending?.nextRetryAt, await call("getAlarm"));
+  await call("git", "setVerify", "approved");
+  assert.equal(await runAutomaticAlarm({ call, mf }), 3);
+  status = await call("status");
+  assert.equal(status.intent, undefined);
+  assert.equal(status.frozen, undefined);
+  assert.equal(status.base, a.commits[0]);
+  assert.equal((await call("status")).pending, undefined);
+  assert.equal(await call("git", "pushCount"), 0);
+  assert.equal(await call("git", "verifyCount"), 2);
+});
+
+test("a rejected alarm reconciliation freezes the branch and cancels retries", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  const a = await prepared({ call, mf });
+  await call("git", "setRemote", a.commits[0]!);
+  await call("git", "setVerify", "rejected");
+  assert.equal(await runAutomaticAlarm({ call, mf }), 1);
+  const status = await call("status");
+  assert.equal(status.intent, 1);
+  assert.deepEqual(status.frozen, { id: 1, tip: a.commits[0] });
+  assert.equal(await runAutomaticAlarm({ call, mf }), 2);
+  assert.deepEqual(await call("status"), status);
+  assert.equal(status.base, base);
+  assert.equal((await call("status")).pending, undefined);
+  assert.equal(await call("git", "pushCount"), 0);
+  assert.equal(await call("git", "verifyCount"), 1);
+});
+
 test("a rejected or expired push releases the suffix", async (t) => {
   const { call, mf } = await runtime();
   t.after(() => mf.dispose());
@@ -376,6 +531,7 @@ test("a rejected or expired push releases the suffix", async (t) => {
   await call("propose", 2, proposed(3, a.commits[0]));
   await call("git", "setMode", "rejected");
   assert.equal(await call("admit", 1), "rejected");
+  assert.equal((await call("status")).pending, undefined);
   let status = await call("status");
   assert.equal(status.intent, undefined);
   assert.equal(status.head, undefined);
@@ -384,6 +540,7 @@ test("a rejected or expired push releases the suffix", async (t) => {
   await call("stage", b.attempt, await proof(b));
   await call("git", "setMode", "expired");
   assert.equal(await call("admit", b.attempt), "expired");
+  assert.equal((await call("status")).pending, undefined);
   status = await call("status");
   assert.equal(status.intent, undefined);
   assert.equal(status.head, undefined);

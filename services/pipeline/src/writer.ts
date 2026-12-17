@@ -20,12 +20,21 @@ export const admissionMs = 2000;
 // The post-push approval check. It runs after the trusted read shows the
 // exact tip, before the base advances.
 const approval = z.enum(["approved", "rejected", "unavailable", "expired"]);
+const retryDelayMs = 1_000;
+const maxRetryDelayMs = 60_000;
 type State = {
   version: number;
   last: number;
   base: string;
   intent?: number;
   frozen?: { id: number; tip: string };
+  pending?: Pending;
+};
+type Pending = {
+  intent: number;
+  since: number;
+  retries: number;
+  nextRetryAt: number;
 };
 type Entry = { id: number; tip: string };
 // One durable recovery audit per landed attempt.
@@ -105,12 +114,32 @@ export class MergeQueue extends DurableObject<Env> {
       .exec<Entry>("SELECT id,tip FROM chain ORDER BY id LIMIT 1")
       .toArray()[0];
   }
+  #retryDelay(retries: number) {
+    return Math.min(maxRetryDelayMs, retryDelayMs * 2 ** Math.min(retries, 20));
+  }
   status() {
     const state = this.#state();
     const tail = this.ctx.storage.sql
       .exec<Entry>("SELECT id,tip FROM chain ORDER BY id DESC LIMIT 1")
       .toArray()[0];
-    return { ...state, head: this.#head(), parent: tail?.tip ?? state.base };
+    const { pending, ...rest } = state;
+    const current =
+      !state.frozen &&
+      state.intent !== undefined &&
+      pending?.intent === state.intent
+        ? {
+            id: state.intent,
+            ageMs: Math.max(0, Date.now() - pending.since),
+            retries: pending.retries,
+            nextRetryAt: pending.nextRetryAt,
+          }
+        : undefined;
+    return {
+      ...rest,
+      head: this.#head(),
+      parent: tail?.tip ?? state.base,
+      ...(current ? { pending: current } : {}),
+    };
   }
   initialize(base: string) {
     requireState(!this.ctx.storage.kv.get("branch"), "already initialized");
@@ -179,7 +208,7 @@ export class MergeQueue extends DurableObject<Env> {
       const { data, expires } = await before(deadline, evidence);
       const sendBefore = Math.min(deadline, expires);
       requireState(Date.now() < sendBefore, "admission deadline");
-      return this.#authorize(id, data, sendBefore);
+      return await this.#authorize(id, data, sendBefore);
     } catch (error) {
       // A concurrent call may have acquired the push while this read waited.
       // Only discard an unsent chain. A push with unknown outcome stays locked.
@@ -193,8 +222,8 @@ export class MergeQueue extends DurableObject<Env> {
       .one();
     return JSON.parse(row.proposal);
   }
-  #authorize(id: number, data: Admission, sendBefore: number) {
-    // Re-read after RPC and crypto. No await between the final guard and the intent.
+  async #authorize(id: number, data: Admission, sendBefore: number) {
+    // Check the candidate before touching the single branch alarm.
     const state = this.#state();
     requireState(!state.intent && this.#head()?.id === id, "stale or pending");
     const frozen = this.#proposal(id);
@@ -209,8 +238,22 @@ export class MergeQueue extends DurableObject<Env> {
     );
 
     requireState(Date.now() < sendBefore, "admission deadline");
-    state.intent = id;
-    this.#save(state);
+    const since = Date.now();
+    const nextRetryAt = since + retryDelayMs;
+    // Arm first. A crash before the save leaves a harmless one-shot alarm.
+    await this.ctx.storage.setAlarm(nextRetryAt);
+    const current = this.#state();
+    requireState(
+      !current.intent && this.#head()?.id === id,
+      "stale or pending",
+    );
+    requireState(
+      Date.now() < Math.min(sendBefore, nextRetryAt),
+      "admission deadline",
+    );
+    current.intent = id;
+    current.pending = { intent: id, since, retries: 0, nextRetryAt };
+    this.#save(current);
     return {
       attempt: id,
       parent: data.parent,
@@ -224,8 +267,9 @@ export class MergeQueue extends DurableObject<Env> {
     const state = this.#state();
     requireState(!state.frozen, "branch frozen");
     requireState(state.intent === id, "no pending push");
-    return this.ctx.storage.transactionSync(() => {
+    this.ctx.storage.transactionSync(() => {
       delete state.intent;
+      delete state.pending;
       if (reason !== "unavailable") {
         this.ctx.storage.sql.exec("DELETE FROM chain WHERE id>=?", id);
       }
@@ -269,6 +313,7 @@ export class MergeQueue extends DurableObject<Env> {
     requireState(state.intent === id, "no pending push");
     if (check === "rejected") {
       state.frozen = { id, tip: observed };
+      delete state.pending;
       this.#save(state);
       return "frozen";
     }
@@ -277,9 +322,43 @@ export class MergeQueue extends DurableObject<Env> {
       this.ctx.storage.sql.exec("DELETE FROM chain WHERE id=?", id);
       state.base = observed;
       delete state.intent;
+      delete state.pending;
       this.#save(state);
     });
     return "landed";
+  }
+  // Read-only reconciliation shared by the public method and the alarm.
+  async reconcile() {
+    const state = this.#state();
+    if (state.frozen) return "frozen";
+    if (!state.intent) return "idle";
+    const head = this.#head();
+    requireState(head?.id === state.intent, "missing pending attempt");
+    const observed = await readTip(this.env.GIT);
+    if (observed !== head.tip) return "locked";
+    return this.confirm(state.intent, observed);
+  }
+  async alarm() {
+    const state = this.#state();
+    if (
+      state.frozen ||
+      state.intent === undefined ||
+      state.pending?.intent !== state.intent
+    ) {
+      // Never cancel a successor’s wake-up. This one-shot alarm expires here.
+      return;
+    }
+    // Schedule and record the next wake-up before yielding. Retry bookkeeping
+    // alone must not invalidate a coordinator's view of the branch version.
+    state.pending.retries++;
+    state.pending.nextRetryAt =
+      Date.now() + this.#retryDelay(state.pending.retries);
+    const armed = this.ctx.storage.setAlarm(state.pending.nextRetryAt);
+    this.ctx.storage.kv.put("branch", state);
+    await armed;
+    if (this.#state().intent !== state.intent) return;
+    // An alarm failure is retried by the alarm armed above, not by a resend.
+    await this.reconcile().catch(() => undefined);
   }
   // A frozen branch releases only through a signed operator request. This
   // path never pushes, resets, or bypasses evidence. It rechecks approval,
@@ -320,6 +399,7 @@ export class MergeQueue extends DurableObject<Env> {
       state.base = request.tip;
       delete state.intent;
       delete state.frozen;
+      delete state.pending;
       this.#save(state);
       return "landed";
     });
@@ -389,11 +469,7 @@ export default class Writer extends WorkerEntrypoint<
   // Resolve a pending push by trusted read only. Never sends again. A frozen
   // branch never reconciles, even when approval comes back.
   async reconcile() {
-    const { intent, head, frozen } = await this.#queue.status();
-    if (frozen) return "frozen";
-    if (!intent) return "idle";
-    requireState(head?.id === intent, "missing pending attempt");
-    return this.#observe(intent, head.tip);
+    return this.#queue.reconcile();
   }
   // Stamp at ingress so waiting for the branch object consumes the same budget.
   async admit(attempt: number): Promise<Outcome> {
