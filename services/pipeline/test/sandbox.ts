@@ -4,19 +4,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { sha, positiveInteger } from "../src/evidence.ts";
+import { previewPins, required } from "./preview-pins.ts";
 import { readChange, validateTarget } from "../src/pull-request.ts";
 import { pullPreview } from "../src/pull-preview.ts";
 import { sandboxPreview } from "../src/sandbox-preview.ts";
+import { r2Builds } from "../src/r2-builds.ts";
 import { releaseStore } from "./release-store.ts";
 import { buildReleasePreview } from "./pr-rpm.ts";
 import { buildRpm } from "./local-rpm.ts";
 
-function required(name: string) {
-  const value = process.env[name];
-  assert.ok(value, "Missing " + name);
-  return value;
-}
+const pins = previewPins();
+const { change: expected, fixture } = pins;
 const github = {
   GITHUB_REPOSITORY: required("GITHUB_REPOSITORY"),
   GITHUB_REPOSITORY_ID: required("GITHUB_REPOSITORY_ID"),
@@ -25,13 +23,6 @@ const github = {
   POLICY: required("POLICY"),
 };
 validateTarget(github);
-const expected = {
-  pr: positiveInteger.parse(Number(required("SANDBOX_PR"))),
-  parent: sha.parse(required("SANDBOX_PARENT")),
-  head: sha.parse(required("SANDBOX_HEAD")),
-  policy: github.POLICY,
-};
-const fixture = sha.parse(required("FIXTURE_COMMIT"));
 const mode = process.env.SANDBOX_MODE ?? "fixture";
 assert.ok(mode === "fixture" || mode === "release");
 const queue = {
@@ -42,14 +33,15 @@ const queue = {
 
 const repo = join(import.meta.dirname, "../../..");
 const read = (pr: number) => readChange(github, pr);
+const replicas = Object.keys(process.env).some((name) =>
+  name.startsWith("PREVIEW_R2_"),
+)
+  ? r2Builds(process.env)
+  : undefined;
+assert.ok(!replicas || mode === "release", "R2 requires release mode");
 const releases =
   mode === "release"
-    ? releaseStore(required("PREVIEW_STORE"), {
-        repositoryId: github.GITHUB_REPOSITORY_ID,
-        branch: github.GITHUB_BRANCH,
-        fixture,
-        change: expected,
-      })
+    ? releaseStore(required("PREVIEW_STORE"), pins, replicas)
     : null;
 const fixtureRun = sandboxPreview(expected, read, async () => {
   const work = await mkdtemp(join(tmpdir(), "sandbox-rpm-"));
@@ -83,6 +75,7 @@ while (true) {
         pr: expected.pr,
         head: expected.head,
         fixture,
+        replicated: !!replicas,
         ...receipt,
       }),
     );

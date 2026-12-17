@@ -13,6 +13,7 @@ import {
   type Proof,
   type Trust,
 } from "../src/evidence.ts";
+import { buildReplicas, type ArtifactBucket } from "../src/build-replicas.ts";
 import type { WriterService } from "../src/one-change.ts";
 import type Validator from "../src/validator.ts";
 
@@ -73,6 +74,7 @@ export async function rehearsalRuntime(
     const workers: V4WorkerOptions[] = [
       {
         name: "driver",
+        r2Buckets: ["BUILDS", "BACKUP"],
         modules: true,
         compatibilityDate: "2026-06-01",
         serviceBindings: { WRITER: "writer", VALIDATOR: "validator" },
@@ -192,8 +194,25 @@ export async function rehearsalRuntime(
       return JSON.parse(primaryRecord) as Proof;
     }
 
+    async function artifactBucket(name: string): Promise<ArtifactBucket> {
+      const bucket = await mf!.getR2Bucket(name, "driver");
+      return {
+        async create(path, body) {
+          await bucket.put(path, body, { onlyIf: { etagDoesNotMatch: "*" } });
+        },
+        async read(path) {
+          const object = await bucket.get(path);
+          return object ? object.text() : null;
+        },
+      };
+    }
+    const replicas = buildReplicas(
+      await artifactBucket("BUILDS"),
+      await artifactBucket("BACKUP"),
+    );
     let disposed = false;
     return {
+      replicas,
       writer,
       validator,
       policy,

@@ -145,7 +145,7 @@ for (const withdraw of [false, true]) {
       fixture: parent,
       change,
     };
-    const preview = await releaseStore(dir, inputs).preview(
+    const preview = await releaseStore(dir, inputs, runtime.replicas).preview(
       { change, version: 1 },
       async () => change,
       (work) =>
@@ -155,13 +155,18 @@ for (const withdraw of [false, true]) {
         }),
     );
     assert.equal(preview.reused, false);
-    // A new coordinator gets only the durable directory and pinned inputs.
-    const restarted = releaseStore(dir, inputs);
+    // Lose the entire first runner's cache. Admission has only the pins and receipt.
+    await rm(dir, { recursive: true });
+    const restarted = releaseStore(
+      join(repo, "admission"),
+      inputs,
+      runtime.replicas,
+    );
     const outcome = await runChange(change, {
       writer,
       validator,
       sign,
-      build: restarted.forCandidate,
+      build: (candidate) => restarted.forCandidate(candidate, preview.snapshot),
       publish: async (admission, rpm) => {
         assert.equal(admission.snapshot, preview.snapshot);
         assert.equal(main(), head);
