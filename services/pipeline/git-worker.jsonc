@@ -1,0 +1,8 @@
+{
+  "name": "eternal-pipeline-git-worker-dev",
+  "main": "src/git-worker.ts",
+  "compatibility_date": "2026-06-01",
+  "secrets": { "required": ["GIT_SECRET", "GITHUB_INSTALLATION_TOKEN", "GITHUB_INSTALLATION_TOKEN_EXPIRES_AT"] },
+  "workers_dev": false,
+  "preview_urls": false,
+}

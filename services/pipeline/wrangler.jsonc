@@ -8,7 +8,9 @@
     "bindings": [{ "name": "QUEUE", "class_name": "MergeQueue" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MergeQueue"] }],
+  "secrets": { "required": ["GIT_SECRET"] },
   "services": [
+    { "binding": "GIT", "service": "eternal-pipeline-git-worker-dev" },
     { "binding": "VALIDATOR", "service": "eternal-pipeline-validator-dev" },
   ],
 }

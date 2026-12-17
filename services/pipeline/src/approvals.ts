@@ -12,6 +12,9 @@ export type RequiredCheck = { name: string; appId: number | null };
 
 export interface RepositoryConfig {
   repository: string;
+  // GraphQL repository node ID. When configured, the response must prove
+  // that the owner/name target has this exact identity.
+  repositoryId?: string;
   branch: string;
   token: string;
   // The installed policy. The list is explicit. An empty list means that no
@@ -54,6 +57,11 @@ interface PullRequest {
   commits?: {
     nodes?: ({ commit?: CommitEvidence } | null)[];
   };
+}
+
+interface Repository {
+  id?: unknown;
+  [pullRequest: string]: PullRequest | null | unknown;
 }
 
 interface CommitEvidence {
@@ -99,7 +107,7 @@ function buildQuery(count: number) {
     .join(" ");
   return (
     `query Approvals($owner: String!, $name: String!, ${params}) ` +
-    `{ repository(owner: $owner, name: $name) { ${aliases} } }`
+    `{ repository(owner: $owner, name: $name) { id ${aliases} } }`
   );
 }
 
@@ -239,7 +247,7 @@ export async function checkApprovals(
   async function probe(): Promise<Exclude<Approvals, "expired">> {
     const response = await request(ENDPOINT, {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(Math.max(1, sendBefore - Date.now())),
       headers: {
         Authorization: `Bearer ${config.token}`,
@@ -252,17 +260,22 @@ export async function checkApprovals(
     });
     if (!response.ok) return "unavailable";
     const payload = (await response.json()) as {
-      data?: { repository?: Record<string, PullRequest | null> | null };
+      data?: { repository?: Repository | null };
       errors?: unknown[];
     };
     if (payload.errors?.length) return "unavailable";
     const repository = payload.data?.repository;
     if (!repository) return "unavailable";
+    if (
+      config.repositoryId !== undefined &&
+      repository.id !== config.repositoryId
+    )
+      return "unavailable";
     // A definitive rejection anywhere in the batch must survive a
     // simultaneous outage or pending check on a different PR.
     let incomplete = false;
     for (const [i, h] of heads.entries()) {
-      const pr = repository[`p${i}`];
+      const pr = repository[`p${i}`] as PullRequest | null | undefined;
       const approval = verdict(phase, config.branch, h.head, pr);
       const checks = checkVerdict(config.requiredChecks, h.head, pr);
       if (approval === "rejected" || checks === "rejected") return "rejected";
