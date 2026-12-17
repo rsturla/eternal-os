@@ -169,22 +169,23 @@ and grant the runner's local GitHub token read access to repository contents
 as well as pull requests. The runner fetches `refs/pull/<number>/head`
 into a temporary bare repository. The head must match the pin and have
 the expected base as its only parent. The only allowed edit is incrementing
-the release by one in `packages/basesystem/package.yaml`. The base recipe
-must match the trusted fixture byte for byte.
+the release by one in `packages/basesystem/package.yaml`. The recipe at
+`SANDBOX_PARENT` must match the trusted fixture byte for byte.
 
 The candidate supplies just the verified recipe. The pinned local commit
-supplies the profile and license. The runner stages the license itself
-and never runs PR scripts. Bubblewrap isolates rpmx from the network,
-checkout, host home and credentials. The runner verifies the RPM identity
-and license and deletes the scratch directory. This is a staged package
-test. It does not run a full source build or an installation test.
+supplies the profile and license. The runner stages the license itself.
+The release check requires all script bytes to match the trusted recipe.
+Git fetches and unpacks objects on the host before validation. The fetch
+has a 20-second timeout and no separate byte limit. Host RPM and cpio
+tools check the package identity and license before cleanup. This is a
+staged package test. It does not run a full source build or installation test.
 
 ## Rehearse one RPM change
 
 Pipeline CI runs the unit tests and bundle checks. Run this separate rehearsal
 manually after changes to packaging, admission or publication.
 
-Use Linux with Git, rpm, rpm2cpio, cpio, Bubblewrap, util-linux and unprivileged user
+Use Linux with Git, rpm, rpm2cpio, cpio, Bubblewrap and unprivileged user
 namespaces enabled. From the repository root, install the pinned rpmx with
 Cargo and record the binary and revision as the CI setup action does.
 Skip this installation if the CI cache is already available.
@@ -199,9 +200,11 @@ Run `npm run rehearse` in `services/pipeline`. It checks the local installation
 record before starting and ignores other rpmx binaries on PATH. Set
 `RPMX_ROOT` to choose a specific installation. Otherwise the script uses
 `.work/rehearsal-rpmx` if present, then the CI cache. This guards
-against accidental version drift and assumes a trusted installation. Both
-rpmx commands run in isolated network namespaces because staged builds
-cannot use the rpmx `--offline` option.
+against accidental version drift and assumes a trusted installation. Bubblewrap
+isolates both rpmx packaging and repository indexing from the network,
+checkout, host home and credentials. Each command has a 15-second limit.
+This leaves time for Git and GitHub calls during the 60-second preview
+lease. Repository indexing runs only in the local publication rehearsal.
 
 The rehearsal bumps the release in a temporary Git repository, submits
 a signed PR event, reads the resulting preview, packages

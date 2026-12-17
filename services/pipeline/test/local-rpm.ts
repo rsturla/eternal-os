@@ -17,18 +17,17 @@ import assert from "node:assert/strict";
 
 assert.ok(process.env.RPMX, "use npm run rehearse to check the pinned rpmx");
 const rpmx = process.env.RPMX;
-// rpmx forbids --offline with --stage. Isolate both packaging and indexing.
-const isolated = ["--user", "--map-root-user", "--net", "--", rpmx];
 const recipePath = "packages/basesystem/package.yaml";
 const profilePath = "profiles/native.profile.yaml";
 const licensePath = "packages/basesystem/files/LICENSE";
 const payloadPath = "usr/share/licenses/basesystem/LICENSE";
-const buildTimeoutMs = 15000;
-const buildEnv = { PATH: "/usr/bin" };
+// Leave room in the 60-second smoke lease for Git fetch and PR rechecks.
+const buildTimeoutMs = 15_000;
+const buildEnv = { PATH: "/usr/bin:/bin" };
 
 function commands(cwd: string) {
   const env = {
-    PATH: process.env.PATH,
+    ...buildEnv,
     HOME: cwd,
     TMPDIR: cwd,
     GIT_CONFIG_NOSYSTEM: "1",
@@ -209,8 +208,7 @@ export async function stageRpm(
     const copy = join(temp, "input", file);
     await copyFile(rpm, copy);
     assert.equal(digest(await readFile(copy)), snapshot, "RPM digest mismatch");
-    commands(temp)("unshare", [
-      ...isolated,
+    runIsolatedRpmx(await realpath(temp), await realpath(rpmx), [
       "repo",
       "--rpms",
       "input",
