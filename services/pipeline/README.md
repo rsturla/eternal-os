@@ -449,10 +449,38 @@ fenced by the queue version. No uncertain send is retried.
 Review checks use the original PR head. Build, verification, landing and
 publication use the prepared commit. The signed admission covers both.
 A preview of the old head cannot certify a different tip. The existing
-sandbox receipt probe still accepts only direct children. For a live
-Workers-only landing, a trusted runner must first make the exact object
-available on GitHub. The local preparer never pushes it. A rewritten
+sandbox receipt probe still accepts only direct children. A rewritten
 commit may leave its PR open after landing.
+
+### Make a candidate available to the Git Worker
+
+Use the native [GitHub preparer](src/github-candidate.ts) in a trusted
+runner before reserving the attempt. The read-only sampler continues
+to use local preparation only.
+
+```ts
+const prepare = githubPreparer(repo, { repositoryId, nodeId, token });
+await runChange(change, { ...services, prepare });
+```
+
+Pin the numeric repository ID and GraphQL node ID together. Give the
+runner a short-lived, single-repository contents-write token with no
+bypass of the protected branch. Keep the token out of build processes.
+The runner checks the original commit, parent and tree through GraphQL.
+A direct child needs no upload. Otherwise it posts a tree delta and
+single-parent commit to the Git database, compares both IDs with local
+Git, and reads back the exact commit, parent and tree by repository
+node ID. It never creates or updates a ref. Only the separate landing
+step advances the branch.
+
+This path supports up to 100 changed regular files with UTF-8 names.
+It references existing blobs by SHA. A merge that creates new file
+contents unavailable on GitHub cannot proceed. Unsupported modes,
+metadata normalization that changes the commit ID, and ambiguous
+responses stop preparation before proposal. Unreferenced objects are
+temporary. Keep the local inputs through confirmation and recheck
+availability before a later attempt. The sandbox transport exercise
+does not demonstrate production App permissions or independent review.
 
 ## Rehearse one RPM change
 

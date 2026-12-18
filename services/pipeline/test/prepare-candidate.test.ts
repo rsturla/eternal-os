@@ -1,3 +1,4 @@
+import { githubPreparer } from "../src/github-candidate.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -87,4 +88,130 @@ test("conflicts, extra commits, merge heads and already integrated changes stop 
   const conflict = commit("note", "conflicting");
   assert.throws(() => prepareCandidate(repo, base, conflict));
   assert.equal(git("rev-parse", "main"), base);
+});
+
+test("GitHub handoff verifies the reviewed object before creating only the exact tree and commit", async (t) => {
+  const { repo, git, commit, parent, head } = fixture(t);
+  const base = commit("README.md", "advance");
+  const tip = prepareCandidate(repo, base, head);
+  const tree = (oid: string) => git("rev-parse", oid + "^{tree}");
+  const target = {
+    repositoryId: 42,
+    nodeId: "R_exact",
+    token: "sentinel-secret",
+  };
+  const requests: string[] = [];
+  const prepare = githubPreparer(repo, target, async (url, init) => {
+    assert.equal(init?.redirect, "manual");
+    assert.equal(init?.method, "POST");
+    assert.equal(
+      new Headers(init.headers).get("Authorization"),
+      "Bearer " + target.token,
+    );
+    assert.ok(init.signal);
+    assert.doesNotMatch(String(init.body), /sentinel-secret/);
+    const body = JSON.parse(String(init.body));
+    requests.push(String(url));
+    if (url === "https://api.github.com/graphql") {
+      const oid = body.variables.oid;
+      assert.equal(body.variables.id, target.nodeId);
+      assert.match(body.query, /^query Candidate/);
+      return Response.json({
+        data: {
+          node: {
+            databaseId: 42,
+            object: {
+              oid,
+              tree: { oid: tree(oid) },
+              parents: {
+                totalCount: 1,
+                nodes: [{ oid: git("rev-parse", oid + "^") }],
+              },
+            },
+          },
+        },
+      });
+    }
+    if (url === "https://api.github.com/repositories/42/git/trees") {
+      assert.deepEqual(body, {
+        base_tree: tree(base),
+        tree: [
+          {
+            path: "packages/demo/package.yaml",
+            mode: "100644",
+            type: "blob",
+            sha: git("rev-parse", head + ":packages/demo/package.yaml"),
+          },
+        ],
+      });
+      return Response.json({ sha: tree(tip) });
+    }
+    assert.equal(url, "https://api.github.com/repositories/42/git/commits");
+    assert.equal(body.tree, tree(tip));
+    assert.deepEqual(body.parents, [base]);
+    assert.equal(body.message, "reviewed\n");
+    assert.equal(body.author.name, "Reviewer Test");
+    return Response.json({ sha: tip });
+  });
+  assert.equal(await prepare(parent, head), head);
+  assert.equal(requests.length, 1);
+  requests.length = 0;
+  assert.equal(await prepare(base, head), tip);
+  assert.deepEqual(
+    requests.map((r) => r.split("/").at(-1)),
+    ["graphql", "trees", "commits", "graphql"],
+  );
+});
+test("handoff stops at the first mismatched or ambiguous GitHub response", async (t) => {
+  const { repo, git, commit, parent, head } = fixture(t);
+  const base = commit("README.md", "advance");
+  const tip = prepareCandidate(repo, base, head);
+  const tree = (oid: string) => git("rev-parse", oid + "^{tree}");
+  const target = {
+    repositoryId: 42,
+    nodeId: "R_exact",
+    token: "sentinel-secret",
+  };
+  const proof = (oid: string, p: string, databaseId = 42) => ({
+    data: {
+      node: {
+        databaseId,
+        object: {
+          oid,
+          tree: { oid: tree(oid) },
+          parents: { totalCount: 1, nodes: [{ oid: p }] },
+        },
+      },
+    },
+  });
+  for (const [stop, bad] of [
+    [0, proof(head, parent, 43)],
+    [0, proof(head, base)],
+    [0, new Response(null, { status: 302 })],
+    [0, new Error(target.token)],
+    [1, { sha: tree(parent) }],
+    [2, { sha: head }],
+    [3, proof(tip, parent)],
+    [3, proof(head, base)],
+    [3, { ...proof(tip, base), errors: [{}] }],
+  ] as const) {
+    const responses = [
+      proof(head, parent),
+      { sha: tree(tip) },
+      { sha: tip },
+      proof(tip, base),
+    ];
+    let calls = 0;
+    const prepare = githubPreparer(repo, target, async () => {
+      const i = calls++;
+      const value = i === stop ? bad : responses[i];
+      if (value instanceof Error) throw value;
+      return value instanceof Response ? value : Response.json(value);
+    });
+    await assert.rejects(
+      prepare(base, head),
+      (e) => e instanceof Error && !e.message.includes(target.token),
+    );
+    assert.equal(calls, stop + 1);
+  }
 });
