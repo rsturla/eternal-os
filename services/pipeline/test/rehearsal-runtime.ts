@@ -95,8 +95,10 @@ export async function rehearsalRuntime(
           WRITER: "writer",
           VALIDATOR: "validator",
           PUBLISHER: "publisher",
+          READER: { name: "publisher", entrypoint: "ReleaseReader" },
         },
         script: `export default {async fetch(req,env){
+        if(req.method==="GET")return env.READER.fetch(req);
         const [method,...args]=await req.json();
         if(method.startsWith("channel.")){try{return Response.json((await env.PUBLISHER[method.slice(8)](...args))??null)}catch(e){return new Response(e.message,{status:409})}}
         return Response.json((await (["stage","ready"].includes(method)?env.VALIDATOR:env.WRITER)[method](...args))??null);
@@ -236,6 +238,13 @@ export async function rehearsalRuntime(
       channel: channelClient(call),
       tick: () => tickPublisher(mf!),
       releaseKey: channel.publicKey,
+      reader: {
+        fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
+          const req = new Request(url, init);
+          const res = await mf!.dispatchFetch(req.url, { redirect: "manual" });
+          return new Response(await res.arrayBuffer(), { status: res.status });
+        },
+      },
       writer,
       validator,
       policy,

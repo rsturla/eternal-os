@@ -465,13 +465,48 @@ pointer. `cancel(operation)` discards that pending operation. Cancelling a
 normal publication retires that attempt and older ones so cron cannot
 recreate them. Uploaded objects remain intact.
 
-Give consumers only the `ReleaseReader` binding and read access to the
-release objects. Pass `current()` to `pinRelease` with the pinned public
-key, channel name, minimum accepted generation and an object reader.
-Remember the highest verified generation across restarts and use the same
-pinned reader for every file in one transaction. It rejects unlisted paths
-and verifies downloaded bytes. Keep historical objects while readers use
-them. The helper does not enforce a maximum age for a signed pointer.
+### Read a published repository
+
+Give a consumer a service binding to the publisher's named
+`ReleaseReader` entrypoint. The consumer needs no bucket credentials or
+publisher control binding. For example, add this entry to its `services`
+array and adjust the service name for the deployment.
+
+```json
+{
+  "binding": "RELEASES",
+  "service": "eternal-pipeline-publisher-dev",
+  "entrypoint": "ReleaseReader"
+}
+```
+
+Use `pinRepository` from `src/channel.ts` once per transaction. Provision
+the public key and channel independently. Supply the highest previously
+accepted generation, or 1 for the initial read.
+
+```ts
+const release = await pinRepository(
+  env.RELEASES, env.RELEASE_PUBLIC_KEY, env.CHANNEL, minimumGeneration,
+);
+const metadata = await release.file("repodata/repomd.xml");
+```
+
+Persist the highest verified generation across restarts and never decrease
+it. Use the same reader for every path in `release.paths`. It checks the
+signed pointer, rejects redirects and verifies downloaded bytes against
+the pinned digests. A channel change during a download cannot mix generations.
+
+The private binding accepts GET and HEAD. `/current` returns the signed
+pointer with caching disabled. `/generations/<number>/<path>` serves only
+files listed in that published generation. The Worker verifies the primary
+copy before returning bytes and tries the mirror on failure. Unknown
+generations and unlisted files return 404. If neither copy verifies, the
+request returns 503. No public route is configured.
+
+Historical generations remain readable after a rollback. Retain objects
+while readers use them. The helper does not enforce a maximum pointer age
+or revocation. Consumers with their own object reader can still use
+`current()` and `pinRelease` directly.
 
 ### Roll back a channel
 
