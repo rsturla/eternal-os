@@ -293,12 +293,40 @@ class Integration(unittest.TestCase):
         self.assertEqual(after['commit'], head)
         self.assertEqual(after['published'], self.pin)
 
+    def test_toolchain_upgrade_requires_upstream_pin_and_nonempty_selection(self):
+        git('remote', 'add', 'origin', '.')
+        pin = 'd' * 40
+        Path('.rpmx-revision').write_text(pin + '\n')
+        git('add', '.rpmx-revision')
+        git('commit', '-qm', 'pin')
+        head = git('rev-parse', 'HEAD')
+        git('update-ref', 'refs/pull/1/head', head)
+        git('checkout', '-q', '--detach', self.base)
+        response = dict(statuses=[dict(context='RPM transaction', state='success')],
+                        workflow_runs=[], workflow_run_id=42)
+        pull = dict(number=1, head=dict(sha=head))
+        with patch.object(github, 'api', return_value=response), patch.object(queue, 'verify_upstream') as verify:
+            queue.prepare(self.state, pull)
+            verify.assert_called_once_with(pin)
+        attempt = self.state['attempts']['1']
+        self.assertEqual(attempt['rpmx'], pin)
+        with patch.object(queue, 'outcome', return_value=({'description': 'No RPM changes'}, {'id': 42})):
+            with self.assertRaisesRegex(ValueError, 'canary'):
+                queue.evidence(attempt, self.state)
+        with patch.object(queue.subprocess, 'check_output', return_value=json.dumps(
+                dict(status='diverged', merge_base_commit=dict(sha=pin)))):
+            with self.assertRaisesRegex(ValueError, 'upstream'):
+                queue.verify_upstream(pin)
+        self.commit('.rpmx-revision')
+        with self.assertRaisesRegex(ValueError, 'invalid rpmx pin'):
+            production.tool_revision(self.base, self.tree())
+
     def test_pipeline_path_cannot_hide_a_change_to_trusted_inputs(self):
         self.commit('services/pipeline/src/writer.ts')
         self.assertTrue(production.eligible(self.base, self.tree()))
         parent = git('rev-parse', 'HEAD')
         for path in ['.github/workflows/ci.yml', 'scripts/eternal_build/services/queue.py',
-                     'services/coordinator/staging.json', 'services/pipeline-other/test.ts', '.rpmx-revision']:
+                     'services/coordinator/staging.json', 'services/pipeline-other/test.ts', '.rpmx-revision.bak']:
             with self.subTest(path=path):
                 git('checkout', '-q', '--detach', parent)
                 self.commit(path)

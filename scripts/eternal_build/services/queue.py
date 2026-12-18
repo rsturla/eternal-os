@@ -88,6 +88,17 @@ def outcome(attempt):
     return status, run
 
 
+def verify_upstream(revision):
+    try:
+        result = json.loads(subprocess.check_output([
+            'gh', 'api', f'repos/rsturla/rpmx/compare/{revision}...main?per_page=1'], timeout=15))
+    except subprocess.TimeoutExpired as error:
+        raise ValueError('rpmx upstream verification timed out') from error
+    if (result['status'] not in ('ahead', 'identical')
+            or result['merge_base_commit']['sha'] != revision):
+        raise ValueError('rpmx pin is not on upstream main')
+
+
 def evidence(attempt, state):
     """Only a successful CI run on this exact preparation can admit its artifacts."""
     source = attempt['source']
@@ -96,6 +107,8 @@ def evidence(attempt, state):
         return None
     status, run = completed
     if status['description'] == 'No RPM changes':
+        if attempt.get('rpmx'):
+            raise ValueError('rpmx upgrade requires an accepted canary')
         if run['id'] != attempt['run']:
             raise ValueError('empty selection must come from the dispatched start run')
         return {'candidate': None}
@@ -109,7 +122,7 @@ def evidence(attempt, state):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         github.download(run['id'], 'release-candidate', directory, {run['id']: items})
-        accepted = publication.verify_candidate(directory, attempt['tree'], source)
+        accepted = publication.verify_candidate(directory, attempt['tree'], source, rpmx=attempt.get('rpmx'))
         inputs = int(json.loads((directory / 'candidate.json').read_bytes())['inputs'])
         pool = github.api(f'actions/runs/{inputs}/artifacts?name=acceptance-inputs')['artifacts']
         if len(pool) != 1 or pool[0]['expired'] or pool[0]['workflow_run']['head_sha'] != source:
@@ -176,6 +189,9 @@ def prepare(state, pull):
             raise ValueError('automatic preparation only supports packages, documentation and eligible Worker files')
         source = git('-c', 'user.name=Queue preparation', '-c', 'user.email=queue@users.noreply.github.com',
                      'commit-tree', tree, '-p', base, '-p', head, '-m', f'Prepare #{number} on {generation}')
+        revision = production.tool_revision(base, tree)
+        if revision:
+            verify_upstream(revision)
         ref = f'ci/rebuild/{number}/{base}/{source}/{head}'
         target = 'refs/heads/' + ref
         remote = git('ls-remote', 'origin', target).split()
@@ -183,6 +199,8 @@ def prepare(state, pull):
         git('push', f'--force-with-lease={target}:{observed}', 'origin', f'{source}:{target}')
         attempt = dict(ref=ref, source=source, tree=tree, count=0, sent=0, base=base, head=head,
                        generation=generation)
+        if revision:
+            attempt['rpmx'] = revision
         # Only transport bytes from this PR. CI rechecks the locks on the new base.
         if old.get('head') == head and old.get('accepted') and old.get('ref', '').startswith('ci/rebuild/'):
             attempt['previous'] = {key: old[key] for key in ('ref', 'source', 'tree')}

@@ -255,11 +255,11 @@ def import_inputs(archive, cache):
                 shutil.copyfile(temporary.name, destination)
 
 
-def load_bundle(bundle, *, sources=True):
+def load_bundle(bundle, *, sources=True, rpmx=None):
     data = json.loads((bundle / 'manifest.json').read_text())
     if data['schema'] != 2 or not data['sources'] or not data['targets']:
         raise ValueError('invalid source manifest')
-    if data['rpmx'] != (ROOT / '.rpmx-revision').read_text().strip():
+    if data['rpmx'] != (rpmx or (ROOT / '.rpmx-revision').read_text().strip()):
         raise ValueError('source manifest uses another rpmx revision')
     verify_file(bundle / 'test-profile.yaml', data['test_profile'])
     if not sources:
@@ -386,8 +386,8 @@ def accept_batch(args: Acceptance) -> None:
                                   output=args.output / f'accepted-{package}-{args.arch}'), state=state)
 
 
-def verify(args: Verify, *, recipe=None) -> None:
-    data = load_bundle(args.bundle)
+def verify(args: Verify, *, recipe=None, rpmx=None) -> None:
+    data = load_bundle(args.bundle, rpmx=rpmx)
     for arch in data['targets']:
         directory = args.output / data['package'] / arch
         record = json.loads((directory / 'source-manifest.json').read_text())

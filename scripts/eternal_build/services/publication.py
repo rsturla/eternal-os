@@ -119,14 +119,14 @@ def pack(args: Export) -> None:
     })
 
 
-def verify_candidate(directory, tree, source_sha=None):
+def verify_candidate(directory, tree, source_sha=None, *, rpmx=None):
     """Validate a portable accepted candidate before any signing or publication."""
     candidate = json.loads((directory / 'candidate.json').read_text())
     state = load_state(directory / 'state.json')
     if (candidate.get('schema') != 1 or candidate.get('tree') != tree
             or state.get('tree') != tree or candidate.get('commit') != state.get('commit')
             or (source_sha and candidate['commit'] != source_sha)
-            or candidate.get('rpmx') != (ROOT / '.rpmx-revision').read_text().strip()
+            or candidate.get('rpmx') != (rpmx or (ROOT / '.rpmx-revision').read_text().strip())
             or state.get('pending') or not state.get('builds')
             or not state.get('arches') or set(state['arches']) - {'x86_64', 'aarch64'}
             or set(state.get('repositories', {})) != set(state['arches'])):
@@ -151,7 +151,7 @@ def verify_candidate(directory, tree, source_sha=None):
         if Path(package).name != package or package in ('.', '..'):
             raise ValueError('invalid candidate package')
         bundle = directory / 'packages' / package
-        data = artifacts.load_bundle(bundle)
+        data = artifacts.load_bundle(bundle, rpmx=rpmx)
         if data['package'] != package or set(data['targets']) != set(state['arches']):
             raise ValueError('candidate source targets differ')
         if data['recipe_hash'] != build.get('built_recipe', state['catalog'][package]['hash']):
@@ -161,7 +161,7 @@ def verify_candidate(directory, tree, source_sha=None):
             raise ValueError('unexpected candidate package files')
         if {path.name for path in (bundle / 'src').iterdir()} != {source['file'] for source in data['sources']}:
             raise ValueError('unexpected candidate source files')
-        artifacts.verify(Verify(bundle=bundle, output=packages), recipe=state['catalog'][package])
+        artifacts.verify(Verify(bundle=bundle, output=packages), recipe=state['catalog'][package], rpmx=rpmx)
         for arch in state['arches']:
             record = json.loads((bundle / arch / 'source-manifest.json').read_text())
             check_acceptance(state, arch, record)
