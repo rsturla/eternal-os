@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { refreshBranch, requested, selectPrepared } from "../src/automatic.ts";
+import { requested, selectPrepared } from "../src/automatic.ts";
 const head = "b".repeat(40),
   base = "a".repeat(40);
 const record = { commit: base, unpublished: [], ready: { 3: { base, head } } };
@@ -96,19 +96,11 @@ const branch = {
   headRepository: { id: "R_kgDOVmYo0w" },
   headRef: { branchProtectionRule: null },
 };
-const target = {
-  pr: 3,
-  base,
-  head,
-  comment: "C_1",
-  pullId: branch.id,
-  branch: branch.headRefName,
-};
 const ancestor = "c".repeat(40);
 function behind(fields = {}, comparison = {}): typeof fetch {
   return async (url, init) => {
     if (String(url).endsWith("/graphql"))
-      return reply({ ...branch, ...fields }, { id: target.comment })(url, init);
+      return reply({ ...branch, ...fields }, { id: "C_1" })(url, init);
     assert.equal(
       String(url),
       "https://api.github.com/repos/rsturla/eternal-os/compare/" +
@@ -127,100 +119,6 @@ function behind(fields = {}, comparison = {}): typeof fetch {
     });
   };
 }
-test("only active mode can select a prepared, linear, same-repository branch for refresh", async () => {
-  const select = (
-    request: typeof fetch,
-    mode: "active" | "observe" = "active",
-  ) => selectPrepared({ state: record }, mode, async () => "test", request);
-  assert.deepEqual(await select(behind()), { refresh: target });
-  assert.deepEqual(await select(behind({ baseRefOid: ancestor })), {
-    refresh: target,
-  });
-  assert.equal(
-    await select(
-      behind({ baseRefOid: base, baseRef: { target: { oid: ancestor } } }),
-    ),
-    null,
-  );
-  assert.equal(await select(behind(), "observe"), null);
-  for (const fields of [
-    { headRepository: { id: "other" } },
-    { headRefName: "main" },
-    { headRefName: "ci/rebuild/42" },
-    { headRefName: "gh-readonly-queue/main" },
-    { headRefName: "release/v1" },
-    { autoMergeRequest: {} },
-    { mergeQueueEntry: {} },
-  ]) {
-    assert.equal(await select(behind(fields)), null);
-  }
-  for (const edit of [
-    { behind_by: 0 },
-    { total_commits: 2 },
-    { commits: [{ sha: head, parents: [{ sha: ancestor }, { sha: base }] }] },
-  ])
-    await assert.rejects(select(behind({}, edit)));
-});
-test("a fresh exact command authorizes one expected-head rebase and never a merge", async () => {
-  for (const outcome of ["ok", "error", "lost"]) {
-    let calls = 0;
-    const result = refreshBranch(target, "write", async (url, init) => {
-      assert.equal(url, "https://api.github.com/graphql");
-      assert.equal(init?.redirect, "manual");
-      const body = JSON.parse(String(init?.body));
-      if (++calls === 1) return behind()(url, init);
-      assert.match(body.query, /updatePullRequestBranch/);
-      assert.deepEqual(body.variables, {
-        input: {
-          pullRequestId: "PR_3",
-          expectedHeadOid: head,
-          updateMethod: "REBASE",
-          clientMutationId: "C_1",
-        },
-      });
-      if (outcome === "lost") throw Error("lost");
-      return Response.json(
-        outcome === "error"
-          ? { errors: [{}] }
-          : {
-              data: {
-                updatePullRequestBranch: {
-                  clientMutationId: "C_1",
-                  pullRequest: { id: "PR_3" },
-                },
-              },
-            },
-      );
-    });
-    if (outcome === "ok") await result;
-    else await assert.rejects(result);
-    assert.equal(calls, 2);
-  }
-});
-test("withdrawn or changed commands and moved branches stop before the mutation", async () => {
-  for (const fields of [
-    { headRefOid: base },
-    { baseRef: { target: { oid: head } } },
-    { baseRef: null },
-    { headRef: null },
-    { headRef: { branchProtectionRule: { id: "rule" } } },
-    { id: "other" },
-    { headRefName: "new" },
-    { comments: { nodes: [{ ...comment, id: "other" }] } },
-    { comments: { nodes: [] } },
-  ]) {
-    let calls = 0;
-    await assert.rejects(
-      refreshBranch(target, "test", async (...args) => {
-        calls++;
-        return behind(fields)(...args);
-      }),
-      /stale rebase/,
-    );
-    assert.equal(calls, 1);
-  }
-});
-
 const activity = {
   ref: "refs/heads/feature/example",
   activity_type: "push",
@@ -237,7 +135,7 @@ function bare(
     if (String(url).endsWith("/graphql"))
       return reply(
         { ...branch, ...fields },
-        { id: target.comment, body: "/land", ...note },
+        { id: "C_1", body: "/land", ...note },
       )(url, init);
     assert.equal(
       String(url),
@@ -302,56 +200,32 @@ test("bare /land requires a matching branch update strictly before the comment",
   );
 });
 
-test("a bare refresh cannot carry over to the rewritten head", async () => {
-  const request: typeof fetch = async (url, init) =>
-    String(url).includes("/compare/")
-      ? behind()(url, init)
-      : bare([activity])(url, init);
-  assert.deepEqual(
-    await selectPrepared(
+test("behind heads never trigger a branch mutation or use head-only evidence", async () => {
+  const select = (fields = {}, landing?: string[]) =>
+    selectPrepared(
+      { state: { ...record, ready: { 3: { head, base, landing } } } },
+      "active",
+      async () => "test",
+      behind(fields),
+    );
+  assert.equal(await select(), null);
+  for (const fields of [
+    { headRepository: { id: "other" } },
+    { headRefName: "ci/rebuild/3" },
+    { headRefName: "main" },
+    { headRefName: "release/example" },
+    { headRefName: "gh-readonly-queue/main" },
+    { baseRef: { target: { oid: ancestor } } },
+    { headRefOid: ancestor },
+  ])
+    assert.equal(await select(fields, ["d".repeat(40)]), null);
+  assert.equal(await select({}, [base, head]), null);
+  await assert.rejects(
+    selectPrepared(
       { state: record },
       "active",
       async () => "test",
-      request,
+      behind({}, { total_commits: 2 }),
     ),
-    { refresh: target },
-  );
-  let mutations = 0;
-  await refreshBranch(target, "test", async (url, init) => {
-    if (String(init?.body).includes("mutation(")) {
-      mutations++;
-      const { variables } = JSON.parse(String(init?.body));
-      assert.equal(variables.input.expectedHeadOid, head);
-      return Response.json({
-        data: {
-          updatePullRequestBranch: {
-            clientMutationId: target.comment,
-            pullRequest: { id: branch.id },
-          },
-        },
-      });
-    }
-    return request(url, init);
-  });
-  assert.equal(mutations, 1);
-  const rewritten = {
-    ...activity,
-    after: ancestor,
-    activity_type: "force_push",
-    timestamp: new Date(Date.parse(comment.createdAt) + 1000).toISOString(),
-  };
-  assert.equal(
-    await requested(
-      "test",
-      3,
-      ancestor,
-      base,
-      bare([rewritten], { headRefOid: ancestor }),
-    ),
-    false,
-  );
-  await assert.rejects(
-    refreshBranch(target, "test", bare([rewritten])),
-    /stale rebase/,
   );
 });

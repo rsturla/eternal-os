@@ -130,10 +130,23 @@ export async function verifyRelease(
     );
   }
   const { commits } = change;
+  if (ready.landing) {
+    const original = await compareHistory(
+      ready.base,
+      ready.head,
+      token,
+      request,
+      signal,
+    );
+    requireState(
+      original.behind && original.commits.length === commits.length,
+      "wrong reviewed history",
+    );
+  }
   if (commits.length > 1) {
     const actual = await linearCommits(
       ready.base,
-      ready.head,
+      commits.at(-1)!,
       token,
       request,
       signal,
@@ -145,8 +158,10 @@ export async function verifyRelease(
     );
   }
   await Promise.all([
-    commit(ready.head, [commits.at(-2) ?? ready.base]),
-    ref === "" ? undefined : commit(source, [ready.base, ready.head]),
+    commit(commits.at(-1)!, [commits.at(-2) ?? ready.base]),
+    ref === "" || ready.landing
+      ? undefined
+      : commit(source, [ready.base, ready.head]),
     run(ready.lint),
   ]);
   const c = ready.candidate;

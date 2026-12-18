@@ -10,7 +10,7 @@ the same repository.
    Each line must show a commit and exactly one parent. The first parent
    must be the recorded main SHA. Each subsequent parent must be the
    preceding commit. The last commit must match the PR head. If main moves,
-   follow the branch refresh procedure below.
+   verify an internal candidate as described below.
 2. Check Commits, Lint / Lint, RPM freshness and RPM transaction. Record the
    workflow run linked by RPM transaction. A green status alone does not
    identify the tested inputs.
@@ -28,24 +28,26 @@ the same repository.
    fails, inspect the preparation and the service bindings before retrying.
    Never push a test commit directly to main to simulate a landing.
 
-## Verify a branch refresh
+## Verify an internal candidate
 
-Use a same-repository PR on an unprotected feature branch. Let an
-unrelated change land on main. Keep auto-merge off and the PR out of
-the GitHub merge queue.
+1. Use a same-repository PR that changes a package or documentation.
+   Record the PR head. Let an unrelated change land on main.
+2. Have p5 comment `/land` once. Check the preparation record for the
+   unchanged head, current base and combined tree. The last commit in
+   `ready[pr].landing` must equal the source of the accepted CI run.
+3. Fetch the internal ref from the attempt. Check the complete parent
+   chain from main to its tip. Compare its tree with the output of
+   `git merge-tree --write-tree <base> <original-head>`. Check all four
+   required checks on the candidate. A change to main invalidates this
+   preparation. The controller runs preparation again for the new base.
+4. Verify the writer receipt for the internal tip and original PR head.
+   After Release succeeds, verify that the controller records the new
+   main tip and closes the PR. The PR branch must still name the original
+   head. GitHub reports a closed PR because the replay created new IDs.
 
-1. Record the original PR head. Confirm that the controller has accepted
-   the combined tree against the new main SHA. Save that tree ID.
-2. Have p5 post `/land` as a new PR comment. The writer asks GitHub to
-   rebase the PR branch. If the result is uncertain, inspect the branch
-   and the writer logs before sending another command.
-3. Fetch both branches. Check that main stayed at the recorded base and
-   the PR head changed. Verify the parent chain and compare the new head
-   tree with the saved tree ID. Stop if the trees differ. If main moved
-   again, check the preparation against the latest base.
-4. Wait for all four checks and a new preparation for the rewritten head.
-   The original command cannot authorize that head. Post a new `/land`
-   comment for the direct landing.
+Conflicts and overlapping recipe changes require a manual update.
+Infrastructure changes outside the allowlist require a current head.
+The normal 30-minute command lifetime and cancellation rules still apply.
 
 ## Verify a direct landing in active mode
 

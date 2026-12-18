@@ -36,6 +36,49 @@ class Integration(unittest.TestCase):
         git('commit', '-qm', 'test')
         return git('rev-parse', 'HEAD')
 
+    def test_replay_keeps_reviewed_branch_and_rebuilds_on_a_new_main(self):
+        git('checkout', '-qb', 'feature')
+        first = self.commit('packages/a/a')
+        head = self.commit('packages/b/b')
+        git('checkout', '-q', 'main')
+        self.assertEqual(queue.replay('7', self.base, head, self.tree()), [])
+        for path in ('docs/new.md', 'packages/c/c'):
+            base = self.commit(path)
+            tree = git('merge-tree', '--write-tree', base, head)
+            chain = queue.replay('7', base, head, tree)
+            self.assertEqual(len(chain), 2)
+            self.assertEqual(git('rev-parse', 'feature'), head)
+            self.assertEqual(git('rev-parse', 'main'), base)
+            self.assertEqual(git('rev-parse', chain[0] + '^'), base)
+            self.assertEqual(git('rev-parse', chain[1] + '^'), chain[0])
+            self.assertEqual(git('rev-parse', chain[1] + '^{tree}'), tree)
+            self.assertEqual(git('rev-parse', chain[0] + '^{tree}'), git('merge-tree', '--write-tree', base, first))
+            self.assertEqual(queue.replay('7', base, head, tree), chain)
+            self.assertNotEqual(queue.replay('8', base, head, tree)[-1], chain[-1])
+            self.assertIn(f'Reviewed-PR: #7 at {head}', git('log', '-1', '--format=%B', chain[-1]))
+            with self.assertRaises(ValueError):
+                queue.replay('7', base, head, self.tree())
+
+    def test_internal_tip_needs_writer_receipt_even_if_tree_matches(self):
+        admission = dict(head='reviewed', landing=['first', 'tip'])
+        with patch.object(queue, 'writer_confirmed', return_value=False) as receipt:
+            for commit in ('first', 'reviewed', 'other'):
+                self.assertFalse(queue.merged('7', admission, commit))
+            receipt.assert_not_called()
+            self.assertFalse(queue.merged('7', admission, 'tip'))
+            receipt.return_value = True
+            self.assertTrue(queue.merged('7', admission, 'tip'))
+
+    def test_close_only_the_landed_head(self):
+        pull = dict(state='open', node_id='pr', base=dict(ref='main'),
+                    head=dict(sha='new', repo=dict(full_name='owner/repo')))
+        with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo'),
+              patch.object(github, 'api', return_value=pull), patch.object(queue, 'graphql') as close):
+            queue.close_landed('7', 'old')
+            close.assert_not_called()
+            queue.close_landed('7', 'new')
+            close.assert_called_once()
+
     def tree(self):
         return git('rev-parse', 'HEAD^{tree}')
 
@@ -81,6 +124,14 @@ class Integration(unittest.TestCase):
             self.assertNotEqual(new['tree'], old['tree'])
             self.assertNotIn('accepted', new)
             self.assertFalse(self.state['ready'])
+            self.assertEqual(new['landing'], [new['source']])
+            self.assertEqual(git('rev-parse', new['ref']), new['source'])
+            self.assertEqual(git('rev-parse', new['source'] + '^'), self.state['commit'])
+            with patch.object(queue, 'verified_result', return_value={'candidate': None}):
+                queue.prepare(self.state, pull)
+            ready = self.state['ready']['1']
+            self.assertEqual(ready['head'], pull['head']['sha'])
+            self.assertEqual(ready['landing'], [new['source']])
 
     @patch.dict(os.environ, COMPLETED_PREPARATION='42')
     def test_completion_notification_waits_for_the_dispatching_run_to_close(self):

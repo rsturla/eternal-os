@@ -364,3 +364,54 @@ test("direct infrastructure requires the head's own empty PR transaction", async
     verifyRelease(pr, "test", workflow("workflow_dispatch")),
   );
 });
+
+test("a behind PR binds the original head and the exact linear CI tip to the receipt", async () => {
+  const reviewed = "1".repeat(40);
+  const linear = { ...ready, landing: [source] };
+  const change = { ...input, commits: [source] };
+  const record = { state: { ...state, ready: { 1: linear } } };
+  const value = preparedRelease(change, record);
+  assert.throws(() => preparedRelease(input, record));
+  assert.throws(() => preparedRelease(change, { state }));
+  assert.throws(() =>
+    preparedRelease(change, {
+      state: { ...record.state, attempts: { 1: { ...attempt, ref: "" } } },
+    }),
+  );
+  const api = github((data) => {
+    if (data.status === "ahead") {
+      data.status = "diverged";
+      data.behind_by = 1;
+      data.merge_base_commit = { sha: reviewed };
+      data.commits = [{ sha: head, parents: [{ sha: reviewed }] }];
+    } else if (data.sha === source) data.parents = [{ sha: base }];
+  });
+  await verifyRelease(value, "test", api);
+  await assert.rejects(
+    verifyRelease(value, "test", github()),
+    /wrong reviewed/,
+  );
+  await assert.rejects(
+    verifyRelease(value, "test", async (url, init) => {
+      if (String(url).endsWith("commits/" + source)) return github()(url, init);
+      return api(url, init);
+    }),
+    /wrong prepared/,
+  );
+  const data = await statement(value);
+  const gate = {
+    releaseState: async () => ({ firstOpen: 2, confirmed: 1, blocked: false }),
+    eligible: async () => data,
+  };
+  const { confirmed } = await import("../src/confirmed.ts");
+  const request = async () => Response.json(record);
+  assert.deepEqual(await confirmed({ pr: 1, commit: source }, gate, request), {
+    pr: 1,
+    commit: source,
+    ready: linear,
+  });
+  await assert.rejects(
+    confirmed({ pr: 1, commit: head }, gate, request),
+    /wrong landing/,
+  );
+});

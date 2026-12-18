@@ -76,7 +76,10 @@ jobs:
           git fetch --no-tags origin "$BASE_REF"
           BASE_SHA=$(git rev-parse FETCH_HEAD)
           if [[ "$GITHUB_REF_NAME" == ci/rebuild/* ]]; then
-            BASE_SHA=$(git rev-parse HEAD^1)
+            [[ "$GITHUB_REF_NAME" =~ ^ci/rebuild/[0-9]+/([a-f0-9]{40})/([a-f0-9]{40})/[a-f0-9]{40}$ ]]
+            BASE_SHA=${BASH_REMATCH[1]}
+            [[ "$SOURCE_SHA" == "${BASH_REMATCH[2]}" ]]
+            git merge-base --is-ancestor "$BASE_SHA" HEAD
             echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
           fi
           args=(--commit "$SOURCE_SHA" --base "$BASE_SHA")
@@ -130,7 +133,9 @@ jobs:
           BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: |
           if [[ "$GITHUB_REF_NAME" == ci/rebuild/* ]]; then
-            git checkout --detach HEAD^2
+            if git rev-parse --verify --quiet HEAD^2; then
+              git checkout --detach HEAD^2
+            fi
             BASE="${{ needs.freshness.outputs.base }}"
           fi
           ./scripts/check-commits.sh --base "$BASE"

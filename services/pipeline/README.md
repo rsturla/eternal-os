@@ -1056,7 +1056,7 @@ the signatures. It cannot stage records or push. The event
 `automatic-admission` records the PR, head, RPM run and outcome.
 
 In `active` mode the scheduler requires an explicit request. For a linear
-series based on the current main tip, p5 (GitHub user ID 46304672)
+series, p5 (GitHub user ID 46304672)
 can leave a new PR comment containing only `/land`. For a branch in this
 repository, the writer checks GitHub's most recent branch activity. The
 update must point to the prepared head and predate the comment. A push
@@ -1101,8 +1101,7 @@ landing accepts one PR with 1 to 128 commits. The scheduler reads the
 ordered commits from GitHub. The verifier independently checks each
 parent link from the published base to the tested head. Both signatures
 cover the full list. Only the final commit can receive a release receipt.
-Keep branches with merge commits on the GitHub queue.
-Deploy the receipt Worker first, then the Git Worker and finally the writer.
+Resolve nonlinear history before requesting admission.
 
 The controller accepts changes under `packages/` and `services/pipeline/`,
 `services/coordinator/src/`, `services/coordinator/test/`, Markdown under
@@ -1118,30 +1117,32 @@ can skip publication. Split package and rpmx revision changes from
 infrastructure changes. Keep the GitHub queue available for RPM toolchain
 changes until they have an equivalent preparation path.
 
-### Refresh a branch behind main
+### Land a branch behind main
 
-For a PR with a current, accepted preparation, `/land` can
-request a rebase if main has advanced. The scheduler checks each link
-from the common ancestor to the old head. It accepts only a linear series
-in this repository. Conflicting changes need manual resolution. The
-updater excludes main, release branches, CI and GitHub queue refs, and
-branches with a branch protection rule. GitHub also enforces rulesets.
+For an eligible change the controller replays each prefix of the reviewed
+series on the confirmed main commit. Each prefix must pass the path
+allowlist. The final tree must match the combined tree from the conflict
+check. The controller pushes only the internal `ci/rebuild/` ref and
+dispatches CI there. An infrastructure PR outside the allowlist needs
+a current head because the controller cannot run its proposed workflows
+on a privileged ref.
 
-Deploy the Git Worker before the writer. Bind `UPDATER` only to the writer.
-The App installation needs Pull requests and Contents write access. Only
-the private `BranchUpdater` asks for both permissions on its token.
-The scheduler records the comment ID before calling the updater. The
-updater checks the command, PR, base and head again and requests
-`updatePullRequestBranch` with `REBASE` and the expected head ID.
-GitHub chooses the current base at execution time. A concurrent main
-update can require another preparation.
+The command and review checks stay bound to the original PR head. The
+signers bind the complete replayed series, source run, base and tree.
+The writer can advance main only from that base to the tested tip.
+If main moves first, the controller replaces the candidate. The same
+command can authorize the replacement while it remains valid. Inspect
+a pending push before taking any recovery action.
 
-A successful response logs `branch-refresh`. Check the actual PR head
-before proceeding. If the response is lost or GitHub refuses the update,
-inspect the branch and workflow before issuing a new command. The writer
-never repeats a refresh for the same comment. No landing attempt or
-release receipt is created by this operation. Wait for all four checks
-and a fresh preparation before posting `/land` for the new SHA.
+Release verifies the writer receipt for the internal tip. After a successful
+Release and coordinator update, Prepare queue closes the original PR if
+it still has the reviewed head. GitHub displays it as closed. A close
+failure requires manual cleanup and must never trigger another push.
+
+For the migration, deploy the receipt Worker and remove the writer's
+`UPDATER` binding before removing the Git Worker's old entrypoint.
+Activate internal candidates only with the matching CI, queue and Release
+code on main. Previous two-parent preparations cannot authorize a replay.
 
 The validator archives each accepted proof under
 `landings/<scope>/<commit>/<attempt>` in both buckets. Use the attempt ID

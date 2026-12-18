@@ -17,13 +17,19 @@ under `docs/` and the top-level README. The writer requires all four
 checks, an accepted preparation and an explicit request from p5 for the
 exact PR head.
 
-Use the GitHub merge queue for other changes. Keep auto-merge off and
-stay out of the GitHub queue when requesting a direct landing.
+For an eligible PR, p5 can comment `/land` once. If main advances, the
+controller prepares and tests a new linear series on an internal branch.
+It keeps the original PR branch unchanged. Each candidate must pass CI
+against its own base. The request stays valid for 30 minutes while the
+same PR head and comment remain current.
 
-If an eligible branch is behind main, the writer can ask GitHub to rebase
-it. This rewrites the PR branch and changes commit IDs. Resolve conflicts
-manually. After a rebase, wait for fresh checks and preparation. Request
-a direct landing again with the new head SHA.
+After a successful release, GitHub shows a replayed PR as **Closed**.
+The original head remains on the PR branch. Use the confirmed landing
+and Release run to identify the commits on main.
+
+Resolve conflicts and overlapping recipe changes manually. Infrastructure
+changes outside the preparation allowlist still need a current branch.
+A push to the PR requires a new request.
 
 ## Commit messages
 

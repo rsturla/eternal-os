@@ -24,6 +24,10 @@ def graphql(query, *, timeout=None, **variables):
 
 
 def merged(number, admission, commit):
+    # GitHub cannot infer a merge when the original head is not an ancestor.
+    # The signed receipt binds the reviewed head and the exact prepared tip.
+    if admission.get('landing'):
+        return commit == admission['landing'][-1] and writer_confirmed(number, admission, commit)
     # REST can omit merge_commit_sha after a queue rebase. Read the merge
     # commit and both refs together so confirmation still requires an exact SHA.
     owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
@@ -43,9 +47,8 @@ def merged(number, admission, commit):
 
 
 def writer_confirmed(number, admission, commit):
-    # Only an exact direct landing can use the writer receipt. Rebases still
-    # require GitHub's merge-group evidence.
-    if (os.environ['GITHUB_REPOSITORY'] != 'rsturla/eternal-os' or admission['head'] != commit
+    tip = admission.get('landing', [admission['head']])[-1]
+    if (os.environ['GITHUB_REPOSITORY'] != 'rsturla/eternal-os' or tip != commit
             or os.getenv('GITHUB_REF') != 'refs/heads/main'):
         return False
     request = dict(pr=int(number), commit=commit)
@@ -164,11 +167,49 @@ def prepare_infrastructure(state, number, head, tree, statuses):
     jobs = github.api(f'actions/runs/{run_id}/jobs')['jobs']
     if not any(j['name'] == 'Lint / Lint' and j['conclusion'] == 'success' and j['head_sha'] == head for j in jobs):
         raise ValueError('missing infrastructure lint')
-    # An empty ref owns no branch. A behind head can request a refresh only.
+    # An empty ref owns no branch. Only a current head can land with this evidence.
     state['attempts'][number] = dict(head=head, base=base, generation=state['generation'], tree=tree,
                                      source=head, ref='', run=run_id, accepted=True)
     state['ready'][number] = dict(head=head, base=base, tree=tree, lint=run_id,
                                   parent=state['generation'], candidate=None)
+
+
+def replay(number, base, head, tree):
+    """Build a linear candidate from Git objects without touching the PR ref."""
+    ancestor = git('merge-base', base, head)
+    if ancestor == base:
+        return []
+    lines = git('rev-list', '--reverse', '--parents', '--max-count=129', f'{ancestor}..{head}').splitlines()
+    if not 1 <= len(lines) <= 128:
+        raise ValueError('expected 1 to 128 commits')
+    result = []
+    previous = ancestor
+    for line in lines:
+        original, *parents = line.split()
+        if parents != [previous]:
+            raise ValueError('expected linear PR history')
+        # Merge each prefix independently. The last tree must be exactly the
+        # one that passed overlap checks and the workflow allowlist.
+        merged = git('merge-tree', '--write-tree', base, original)
+        if not production.eligible(base, merged) or (original == head and merged != tree):
+            raise ValueError('unexpected candidate tree')
+        name, email, date = git('show', '-s', '--format=%an%x00%ae%x00%aI', original).split('\0')
+        env = dict(os.environ, GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=date,
+                   GIT_COMMITTER_NAME='Eternal Pipeline', GIT_COMMITTER_EMAIL='queue@users.noreply.github.com',
+                   GIT_COMMITTER_DATE=date)
+        message = subprocess.check_output(['git', 'show', '-s', '--format=format:%B', original])
+        # Give identical patches from different PRs distinct receipt keys.
+        if original == head:
+            message = subprocess.check_output(
+                ['git', 'interpret-trailers', '--if-exists', 'add', '--trailer', f'Reviewed-PR: #{number} at {head}'],
+                input=message)
+        parent = result[-1] if result else base
+        result.append(subprocess.check_output(['git', 'commit-tree', merged, '-p', parent],
+                                              input=message, env=env).decode().strip())
+        previous = original
+    if previous != head:
+        raise ValueError('incomplete PR history')
+    return result
 
 
 def prepare(state, pull):
@@ -214,8 +255,14 @@ def prepare(state, pull):
             return
         if not production.eligible(base, tree):
             return prepare_infrastructure(state, number, head, tree, statuses)
-        source = git('-c', 'user.name=Queue preparation', '-c', 'user.email=queue@users.noreply.github.com',
-                     'commit-tree', tree, '-p', base, '-p', head, '-m', f'Prepare #{number} on {generation}')
+        if tree == state['tree']:
+            state['attempts'][number] = dict(head=head, base=base, generation=generation,
+                                             conflict=True, blocked='Change already present')
+            return
+        landing = replay(number, base, head, tree)
+        source = landing[-1] if landing else git(
+            '-c', 'user.name=Queue preparation', '-c', 'user.email=queue@users.noreply.github.com',
+            'commit-tree', tree, '-p', base, '-p', head, '-m', f'Prepare #{number} on {generation}')
         revision = production.tool_revision(base, tree)
         if revision:
             verify_upstream(revision)
@@ -226,6 +273,8 @@ def prepare(state, pull):
         git('push', f'--force-with-lease={target}:{observed}', 'origin', f'{source}:{target}')
         attempt = dict(ref=ref, source=source, tree=tree, count=0, sent=0, base=base, head=head,
                        generation=generation)
+        if landing:
+            attempt['landing'] = landing
         if revision:
             attempt['rpmx'] = revision
         # Only transport bytes from this PR. CI rechecks the locks on the new base.
@@ -245,6 +294,8 @@ def prepare(state, pull):
         attempt['accepted'] = True
         state['ready'][number] = dict(head=head, base=base, tree=attempt['tree'], lint=attempt['run'],
                                       parent=generation, **result)
+        if attempt.get('landing'):
+            state['ready'][number]['landing'] = attempt['landing']
         return
     if time.time() - attempt['sent'] < 3600:
         return
@@ -348,6 +399,14 @@ def queue_order():
     return {}
 
 
+def close_landed(number, head):
+    pull = github.api(f'pulls/{number}')
+    if (pull['state'] == 'open' and pull['base']['ref'] == 'main' and pull['head']['sha'] == head
+            and pull['head']['repo']['full_name'] == os.environ['GITHUB_REPOSITORY']):
+        graphql("""mutation($id:ID!) { closePullRequest(input:{pullRequestId:$id}) {
+          pullRequest { closed } } }""", id=pull['node_id'])
+
+
 def reconcile():
     record = integration.read()
     main = git('rev-parse', 'origin/main')
@@ -374,7 +433,13 @@ def reconcile():
         state = integration.confirm(record['state'], main, merged)
     confirmed = state != record['state']
     if confirmed:
+        landed = [(number, item['head']) for number, item in record['state']['ready'].items()
+                  if item.get('landing') and item['landing'][-1] == main]
         record = integration.save(record, state)
+        # Only close after publication and durable confirmation. A new head
+        # belongs to the author and must stay open for a separate review.
+        for number, head in landed:
+            close_landed(number, head)
     state = copy.deepcopy(record['state'])
     if state['unpublished'] and (os.getenv('GITHUB_EVENT_NAME') == 'schedule'
                               or os.getenv('COMPLETED_WORKFLOW') == 'Release'):

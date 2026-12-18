@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { positiveInteger, requireState, sha } from "./evidence.ts";
+import { positiveInteger, requireState, sha, proposal } from "./evidence.ts";
 import { rpmRepository } from "./rpm-workflow.ts";
 import { compareHistory } from "./release-evidence.ts";
 import { safeBranch } from "./git-contract.ts";
@@ -16,7 +16,6 @@ const intent = z.object({
         id: z.string().optional(),
         headRepository: z.object({ id: z.string() }).nullish(),
         headRefName: z.string().optional(),
-        headRef: z.object({ branchProtectionRule: z.unknown() }).nullish(),
         state: z.literal("OPEN"),
         isDraft: z.literal(false),
         baseRefName: z.literal("main"),
@@ -107,7 +106,6 @@ async function command(
   head: string,
   parent: string,
   request: typeof fetch = fetch,
-  checkProtection = false,
 ) {
   const reply = await request("https://api.github.com/graphql", {
     method: "POST",
@@ -120,7 +118,7 @@ async function command(
     },
     body: JSON.stringify({
       query: `query($pr:Int!){repository(owner:"rsturla",name:"eternal-os"){
- id pullRequest(number:$pr){id headRepository{id} headRefName ${checkProtection ? "headRef{branchProtectionRule{id}}" : ""} number state isDraft baseRefName baseRef{target{oid}} headRefOid
+ id pullRequest(number:$pr){id headRepository{id} headRefName number state isDraft baseRefName baseRef{target{oid}} headRefOid
  mergeQueueEntry{id} autoMergeRequest{enabledAt}
  comments(last:1){nodes{id author{__typename ... on User{databaseId}} authorAssociation body createdAt lastEditedAt}}
  }}}`,
@@ -164,99 +162,18 @@ export async function requested(...args: Parameters<typeof command>) {
   return !!(await command(...args));
 }
 
-export type Refresh = {
-  pr: number;
-  head: string;
-  base: string;
-  comment: string;
-  pullId: string;
-  branch: string;
-};
-function refreshTarget(
-  pull: Awaited<ReturnType<typeof command>>,
-  checkProtection = false,
-): Refresh | null {
-  const comment = pull?.comments.nodes[0]?.id;
-  const branch = pull?.headRefName;
-  if (
-    !pull?.id ||
-    !comment ||
-    pull.headRepository?.id !== rpmRepository ||
-    !branch ||
-    !safeBranch(branch) ||
-    /^(main$|ci\/|gh-readonly-queue\/|release(?:$|\/))/i.test(branch) ||
-    (checkProtection && pull.headRef?.branchProtectionRule !== null)
-  )
-    return null;
-  return {
-    pr: pull.number,
-    head: pull.headRefOid,
-    base: pull.baseRef.target.oid,
-    comment,
-    pullId: pull.id,
-    branch,
-  };
-}
-
-export async function refreshBranch(
-  target: Refresh,
-  token: string,
-  request: typeof fetch = fetch,
-) {
-  const { pr, head, base, comment, pullId, branch } = target;
-  const current = refreshTarget(
-    await command(token, pr, head, base, request, true),
-    true,
-  );
-  requireState(
-    current &&
-      current.comment === comment &&
-      current.pullId === pullId &&
-      current.branch === branch,
-    "stale rebase request",
-  );
-  const result = await request("https://api.github.com/graphql", {
-    method: "POST",
-    redirect: "manual",
-    signal: AbortSignal.timeout(10000),
-    headers: {
-      Authorization: "Bearer " + token,
-      "User-Agent": "eternal-pipeline",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      query: `mutation($input:UpdatePullRequestBranchInput!){updatePullRequestBranch(input:$input){clientMutationId pullRequest{id}}}`,
-      variables: {
-        input: {
-          pullRequestId: pullId,
-          expectedHeadOid: head,
-          updateMethod: "REBASE",
-          clientMutationId: comment,
-        },
-      },
-    }),
-  });
-  requireState(result.ok, "rebase response unavailable");
-  const reply = z.object({
-    errors: z.array(z.never()).optional(),
-    data: z.object({
-      updatePullRequestBranch: z.object({
-        clientMutationId: z.literal(comment),
-        pullRequest: z.object({ id: z.literal(pullId) }),
-      }),
-    }),
-  });
-  requireState(
-    reply.safeParse(await result.json()).success,
-    "rebase unconfirmed",
-  );
-}
-
 const record = z.object({
   state: z.object({
     commit: sha,
     unpublished: z.array(z.unknown()),
-    ready: z.record(z.string(), z.object({ head: sha, base: sha })),
+    ready: z.record(
+      z.string(),
+      z.object({
+        head: sha,
+        base: sha,
+        landing: proposal.shape.commits.optional(),
+      }),
+    ),
   }),
 });
 export async function selectPrepared(
@@ -289,13 +206,28 @@ export async function selectPrepared(
       token,
       request,
     );
-    if (behind) {
-      const refresh = refreshTarget(pull);
-      if (refresh) return { refresh };
+    // A legacy two-parent build or a head-only infrastructure run
+    // cannot stand in for a tested linear candidate.
+    if (behind !== !!r.landing) continue;
+    if (
+      behind &&
+      (pull?.headRepository?.id !== rpmRepository ||
+        !pull.headRefName ||
+        !safeBranch(pull.headRefName) ||
+        /^(main$|ci\/|gh-readonly-queue\/|release(?:$|\/))/i.test(
+          pull.headRefName,
+        ) ||
+        r.landing?.length !== commits.length)
+    )
       continue;
-    }
     const rpmRun = await githubRpmRun(token, request)(pr, r.head);
-    return { pr, head: r.head, base: r.base, rpmRun, commits };
+    return {
+      pr,
+      head: r.head,
+      base: r.base,
+      rpmRun,
+      commits: r.landing ?? commits,
+    };
   }
   return null;
 }

@@ -24,6 +24,7 @@ const preparation = z.object({
   tree: sha,
   parent: z.string().min(1),
   lint: positiveInteger,
+  landing: proposal.shape.commits.optional(),
   candidate: release.nullable(),
 });
 
@@ -36,10 +37,9 @@ export function preparedRelease(input: unknown, record: unknown) {
   requireState(
     pr?.rpmRun &&
       change.heads.length === 1 &&
-      change.commits.at(-1) === pr.head &&
       !change.commits.includes(change.parent) &&
       new Set(change.commits).size === change.commits.length,
-    "expected one PR ending at the tested head",
+    "expected one PR with unique commits",
   );
   const { state } = z
     .object({
@@ -70,7 +70,14 @@ export function preparedRelease(input: unknown, record: unknown) {
     })
     .parse(state.attempts[pr.pr]);
   requireState(
-    state.commit === change.parent &&
+    (ready.landing
+      ? attempt.ref !== "" &&
+        attempt.source !== pr.head &&
+        attempt.source === ready.landing.at(-1) &&
+        ready.landing.length === change.commits.length &&
+        ready.landing.every((oid, i) => oid === change.commits[i])
+      : change.commits.at(-1) === pr.head) &&
+      state.commit === change.parent &&
       ready.base === state.commit &&
       ready.head === pr.head &&
       ready.parent === state.generation &&

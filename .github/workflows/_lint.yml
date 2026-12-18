@@ -13,12 +13,18 @@ jobs:
     name: Lint
     runs-on: ubuntu-26.04
     env:
-      BASE: ${{ startsWith(github.ref_name, 'ci/rebuild/') && 'HEAD^1' || github.event.merge_group.base_sha || github.event.pull_request.base.sha || 'origin/main' }}
+      BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || 'origin/main' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Use the complete preparation range
+        if: startsWith(github.ref_name, 'ci/rebuild/')
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^ci/rebuild/[0-9]+/([a-f0-9]{40})/ ]]
+          echo "BASE=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
 
       - name: Select lint scope
         id: lint

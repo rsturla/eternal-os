@@ -1,3 +1,4 @@
+import { selectPrepared } from "../src/automatic.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rpmCheck, rpmRepository, rpmVerdict } from "../src/rpm-workflow.ts";
@@ -218,6 +219,77 @@ test("workflow policy is explicit, scoped and still requires review and other ch
       data: { repository: { id: rpmRepository, p0: pr } },
     });
   };
+  const base = "a".repeat(40),
+    ancestor = "c".repeat(40),
+    tip = "d".repeat(40);
+  const now = Date.now();
+  const selected = await selectPrepared(
+    {
+      state: {
+        commit: base,
+        unpublished: [],
+        ready: { 9: { head, base, landing: [tip] } },
+      },
+    },
+    "active",
+    async () => "dummy",
+    async (url, init) => {
+      const path = String(url);
+      if (path.includes("/activity?"))
+        return Response.json([
+          {
+            ref: "refs/heads/feature",
+            after: head,
+            timestamp: new Date(now - 2000).toISOString(),
+            activity_type: "push",
+          },
+        ]);
+      if (path.includes("/compare/"))
+        return Response.json({
+          status: "diverged",
+          behind_by: 3,
+          ahead_by: 1,
+          total_commits: 1,
+          merge_base_commit: { sha: ancestor },
+          commits: [{ sha: head, parents: [{ sha: ancestor }] }],
+        });
+      if (String(init?.body).includes("checkSuites")) return request(url, init);
+      return Response.json({
+        data: {
+          repository: {
+            id: rpmRepository,
+            pullRequest: {
+              ...pr,
+              number: 9,
+              headRepository: { id: rpmRepository },
+              headRefName: "feature",
+              baseRef: { target: { oid: base } },
+              mergeQueueEntry: null,
+              autoMergeRequest: null,
+              comments: {
+                nodes: [
+                  {
+                    author: { __typename: "User", databaseId: 46304672 },
+                    authorAssociation: "MEMBER",
+                    body: "/land",
+                    createdAt: new Date(now - 1000).toISOString(),
+                    lastEditedAt: null,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+    },
+  );
+  assert.deepEqual(selected, {
+    pr: 9,
+    head,
+    base,
+    commits: [tip],
+    rpmRun: 123,
+  });
   const resolve = githubRpmRun("dummy", request);
   assert.equal(await resolve(9, head), 123);
   await assert.rejects(resolve(10, head), /unverified/);

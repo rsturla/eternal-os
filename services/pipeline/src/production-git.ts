@@ -7,12 +7,7 @@ import { currentPreparation, statement } from "./prepared-release.ts";
 import { verifyRelease } from "./release-evidence.ts";
 export { default } from "./git-worker.ts";
 
-import {
-  requested,
-  selectPrepared,
-  refreshBranch,
-  type Refresh,
-} from "./automatic.ts";
+import { requested, selectPrepared } from "./automatic.ts";
 // The writer and signers share this read-only binding. No arbitrary URL,
 // raw GitHub response, token or ref mutation crosses the RPC boundary.
 export class EvidenceReader extends WorkerEntrypoint<
@@ -75,20 +70,5 @@ export class EvidenceReader extends WorkerEntrypoint<
       await verifyRelease(prepared, token);
     }
     return statement(prepared);
-  }
-}
-
-// Only the active writer has this binding. Signers retain read-only evidence access.
-export class BranchUpdater extends WorkerEntrypoint<GitWorkerEnv> {
-  async refresh(target: Refresh) {
-    const env = parseGitWorkerConfig(this.env);
-    const { token } = await installationToken({
-      clientId: env.GITHUB_APP_CLIENT_ID,
-      installationId: env.GITHUB_INSTALLATION_ID,
-      repositoryId: env.GITHUB_REPOSITORY_ID,
-      privateKey: env.GITHUB_APP_PRIVATE_KEY,
-      rebase: true,
-    });
-    await refreshBranch(target, token);
   }
 }
