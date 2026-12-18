@@ -121,7 +121,7 @@ const bundle = await build({
  try {
  let target = env.QUEUE.getByName(env.SCOPE)
  if (method === "stage") target = env.VALIDATOR
- if (["initialize", "invalidate", "admit", "reconcile", "recover", "recoveryRecord"].includes(method)) target = new Writer(ctx, env)
+ if (["branchTip", "initialize", "invalidate", "admit", "reconcile", "recover", "recoveryRecord"].includes(method)) target = new Writer(ctx, env)
  if (method === "git") {
    const name = args.shift()
    const reply = await env.GIT.fetch("http://git.internal/" + name, {
@@ -158,8 +158,10 @@ async function runtime(
   delay = false,
   git: GitHandler | null = gitDouble(),
   gitSecret: string | null = testGitSecret,
+  mode: string | null = "active",
 ) {
   const bindings = {
+    ...(mode === null ? {} : { WRITER_MODE: mode }),
     SCOPE: scope,
     POLICY: policy,
     REVIEW_KEY: await exportSPKI(review.publicKey),
@@ -209,7 +211,12 @@ async function runtime(
     Pick<Validator, "stage"> &
     Pick<
       Writer,
-      "initialize" | "admit" | "reconcile" | "recover" | "recoveryRecord"
+      | "branchTip"
+      | "initialize"
+      | "admit"
+      | "reconcile"
+      | "recover"
+      | "recoveryRecord"
     > & {
       git: (
         ...args:
@@ -1356,4 +1363,24 @@ test("the signed RPM run survives a lost reply, restart and publication check", 
   assert.equal(pushes, 1);
   assert.ok(seen.length >= 4);
   for (const observed of seen) assert.deepEqual(observed, heads);
+});
+
+test("the writer only reads the live branch until explicitly activated", async (t) => {
+  for (const mode of [null, "observe", "typo"]) {
+    const { call, mf } = await runtime(
+      undefined,
+      verifier.publicKey,
+      false,
+      gitDouble(),
+      testGitSecret,
+      mode,
+    );
+    t.after(() => mf.dispose());
+    assert.equal(await call("branchTip"), base);
+    await assert.rejects(call("initialize"), /writer disabled/);
+    await assert.rejects(call("admit", 1), /writer disabled/);
+    await assert.rejects(call("prepare", 1, Date.now()), /writer disabled/);
+    await assert.rejects(call("status"), /uninitialized/);
+    assert.equal(await call("git", "pushCount"), 0);
+  }
 });

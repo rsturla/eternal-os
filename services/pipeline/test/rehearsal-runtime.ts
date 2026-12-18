@@ -106,7 +106,7 @@ export async function rehearsalRuntime(
         durableObjects: {
           QUEUE: { className: "MergeQueue", useSQLite: true },
         },
-        bindings: { ...trust, GIT_SECRET: gitSecret },
+        bindings: { ...trust, GIT_SECRET: gitSecret, WRITER_MODE: "active" },
         serviceBindings: {
           VALIDATOR: "validator",
           GIT: "git",

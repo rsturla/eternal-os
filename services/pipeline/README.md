@@ -1008,6 +1008,22 @@ expected parent when it updates the ref. A lost response requires a fresh
 remote read. The dispatch deadline does not bound the time GitHub takes to
 reply. Keep force pushes and deletion blocked even for the writer App.
 
+## Verify the production writer connection
+
+[Production writer](writer-production.jsonc) starts in `observe` mode.
+Use the private `branchTip()` RPC to compare GitHub's main tip with the
+writer's authenticated read. This call leaves queue storage untouched.
+There is no public route. Keep the Git Worker service binding and shared
+secret exclusive to the writer.
+
+Only `WRITER_MODE=active` enables queue access through the writer. A missing
+or invalid value blocks initialization and admission. Changing the mode
+cannot cancel an update already sent. Keep the queue under observation
+until all pending updates settle. The initial production configuration
+omits the validator and admission keys. Install them and complete the
+deployment checks before activation. Initialize against the current tip
+only after the previous writer stops.
+
 ## Before deployment
 
 ### Match production review policy
