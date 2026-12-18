@@ -127,12 +127,16 @@ test("partial, repeated and inconsistent samples never produce a report", async 
 const rpm = {
   __typename: "StatusContext",
   context: "RPM transaction",
+  description: "RPM closure and acceptance passed",
   state: "SUCCESS",
   creator: { __typename: "Bot", id: "MDM6Qm90NDE4OTgyODI=" },
   targetUrl: "https://github.com/rsturla/eternal-os/actions/runs/123",
 };
 const run = {
   id: 123,
+  workflow_id: 410486119,
+  check_suite_id: 456,
+  run_attempt: 1,
   repository: { node_id: id },
   head_sha: head,
   path: ".github/workflows/ci.yml",
@@ -140,10 +144,29 @@ const run = {
   status: "completed",
   conclusion: "success",
 };
+const exported = {
+  id: 7,
+  name: "RPM wave / Export accepted transaction",
+  head_sha: head,
+  check_suite: { id: 456 },
+  app: { id: 15368 },
+  status: "completed",
+  conclusion: "success",
+  details_url: rpm.targetUrl + "/job/7",
+};
+const reporter = {
+  ...exported,
+  id: 8,
+  details_url: rpm.targetUrl + "/job/8",
+  name: "RPM wave / Report transaction failure",
+  conclusion: "skipped",
+};
+const suite = { total_count: 2, check_runs: [exported, reporter] };
 async function trial(
   nodes: unknown[],
   result: unknown = run,
   truncated = false,
+  jobs: unknown = suite,
 ) {
   const item = pr(1);
   Object.assign(item.commits.nodes[0]!.commit.statusCheckRollup.contexts, {
@@ -165,6 +188,15 @@ async function trial(
           },
         },
       });
+    if (String(url).includes("/check-suites/")) {
+      assert.equal(
+        url,
+        "https://api.github.com/repos/rsturla/eternal-os/check-suites/456/check-runs?filter=all&per_page=100",
+      );
+      assert.equal(init?.method, "GET");
+      assert.equal(init.redirect, "manual");
+      return Response.json(jobs);
+    }
     assert.equal(
       url,
       "https://api.github.com/repos/rsturla/eternal-os/actions/runs/123",
@@ -173,13 +205,16 @@ async function trial(
     reads++;
     return result instanceof Response ? result : Response.json(result);
   });
-  return { row: report.rows[0]!, reads };
+  const row = report.rows[0]!;
+  const info = row.rpmTransaction;
+  return { row, reads, job: info && "job" in info ? info.job : undefined };
 }
 test("a matching workflow run explains a classic status without satisfying the app pin", async () => {
   const { row, reads } = await trial([rpm]);
   assert.equal(reads, 1);
   assert.deepEqual(row.rpmTransaction, {
     source: "correlated",
+    job: "exported",
     run: 123,
     state: "SUCCESS",
     event: "workflow_dispatch",
@@ -207,6 +242,7 @@ test("ambiguous, truncated and spoofed statuses never trigger workflow reads", a
 test("correlation pins run, repository, workflow, trigger and exact head", async () => {
   for (const change of [
     { id: 124 },
+    { workflow_id: 1 },
     { repository: { node_id: "other" } },
     { path: "other.yml" },
     { event: "push" },
@@ -221,4 +257,59 @@ test("correlation pins run, repository, workflow, trigger and exact head", async
     trial([rpm], new Response(null, { status: 302 })),
     /GitHub read failed/,
   );
+});
+
+test("export evidence requires one complete app-owned job on the exact run", async () => {
+  for (const changed of [
+    { app: { id: 42 } },
+    { check_suite: { id: 12 } },
+    { head_sha: "b".repeat(40) },
+    { details_url: rpm.targetUrl + "/job/99" },
+    { conclusion: "skipped" },
+    { status: "queued" },
+  ]) {
+    const { job } = await trial([rpm], run, false, {
+      ...suite,
+      check_runs: [{ ...exported, ...changed }, reporter],
+    });
+    assert.notEqual(job, "exported");
+  }
+  for (const jobs of [
+    { ...suite, total_count: 101 },
+    { total_count: 3, check_runs: [exported, reporter, exported] },
+  ]) {
+    assert.notEqual((await trial([rpm], run, false, jobs)).job, "exported");
+  }
+  assert.equal(
+    (await trial([rpm], { ...run, run_attempt: 2 })).job,
+    "incomplete",
+  );
+});
+test("dispatch and successful failure reporting are distinct from export", async () => {
+  const dispatch = await trial(
+    [{ ...rpm, description: "No RPM changes" }],
+    { ...run, event: "pull_request" },
+    false,
+    {
+      total_count: 1,
+      check_runs: [
+        { ...exported, name: "Start RPM transaction / Dispatch verified plan" },
+      ],
+    },
+  );
+  assert.equal(dispatch.job, "dispatch-only");
+  const failed = await trial(
+    [{ ...rpm, state: "FAILURE", description: "RPM transaction failed" }],
+    { ...run, conclusion: "failure" },
+    false,
+    {
+      ...suite,
+      check_runs: [
+        { ...exported, conclusion: "skipped" },
+        { ...reporter, conclusion: "success" },
+      ],
+    },
+  );
+  assert.equal(failed.job, "failure-reported");
+  assert.equal(failed.row.wouldPass, false);
 });

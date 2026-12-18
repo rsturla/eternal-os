@@ -23,7 +23,7 @@ only these metadata checks. It cannot authorize a merge or establish
 ancestry, reproducibility, recipe test results or publication readiness.
 
 For eligible PRs, `rpmTransaction` compares the classic status with its
-linked Actions run. Give the sampler Actions read access. It looks up a
+linked Actions run. Grant Actions and Checks read access. It looks up a
 run only for a single GitHub Actions bot status with an exact repository
 run URL. It builds the API path from the numeric ID and never follows
 the supplied URL. `correlated` means the run ID, repository, PR head,
@@ -32,7 +32,17 @@ and `conclusion` separately. A run can include unrelated failures or
 reruns. This comparison cannot prove which app posted the status and
 never changes `checks` or `wouldPass`.
 
-The sampler stops on more than 20 workflow lookups, failed requests, GraphQL errors, duplicate PRs,
+The `job` field checks the linked workflow's suite against the exact
+head, run URL and GitHub Actions app ID. `exported` requires the successful
+acceptance export job and a skipped failure reporter. `dispatch-only`
+means the plan dispatcher succeeded and the status claims no RPM changes.
+That job can also launch more work, so it cannot prove a no-op.
+`failure-reported` means the reporter succeeded on a failed run.
+Reruns and suites with more than 100 checks yield `incomplete`.
+These observations do not verify the workflow contents or artifact bytes.
+
+The sampler stops on more than 40 combined run and suite lookups,
+failed requests, GraphQL errors, duplicate PRs,
 inconsistent head IDs or more than 200 PRs. No partial report is emitted.
 Each page is a separate observation. A missing interval is a monitoring
 gap. For recurring trials, run a fixed copy under a time-limited local
