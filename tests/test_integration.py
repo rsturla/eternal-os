@@ -741,6 +741,48 @@ class Integration(unittest.TestCase):
         self.assertIsNone(integration.lint_run(self.state, self.base, 'different-policy'))
         self.assertIsNone(integration.admit(self.state, 1, head, self.base, self.tree())['candidate'])
 
+    def test_cleanup_survives_restart_and_lost_delete_reply(self):
+        git('remote', 'add', 'origin', '.')
+        ref = f'ci/rebuild/7/{self.base}/{self.base}/{self.base}'
+        target = 'refs/heads/' + ref
+        git('update-ref', target, self.base)
+        attempt = dict(ref=ref, source=self.base)
+        prior = dict(version=1, state=dict(self.state, attempts={'7': attempt}))
+
+        def save(old, state):
+            return dict(version=old['version'] + 1, state=json.loads(json.dumps(state)))
+
+        with patch.object(integration, 'save', side_effect=save):
+            record = queue.save_progress(prior, copy.deepcopy(self.state))
+            self.assertEqual(record['state']['retired'], {ref: self.base})
+            reused = queue.save_progress(record, copy.deepcopy(prior['state']))
+            self.assertNotIn('retired', reused['state'])
+        with patch.object(queue, 'git', side_effect=RuntimeError('offline')), patch.object(integration, 'save') as saved:
+            with self.assertRaisesRegex(RuntimeError, 'offline'):
+                queue.cleanup(record)
+            saved.assert_not_called()
+        self.assertEqual(git('rev-parse', ref), self.base)
+        with patch.object(integration, 'save', side_effect=RuntimeError('interrupted')):
+            with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                queue.cleanup(record)
+        self.assertFalse(git('branch', '--list', ref))
+        with patch.object(queue, 'git', wraps=git) as calls, patch.object(integration, 'save') as saved:
+            queue.cleanup(record)
+            self.assertEqual([c.args[0] for c in calls.call_args_list], ['ls-remote'])
+            self.assertNotIn('retired', saved.call_args.args[1])
+
+    def test_cleanup_preserves_changed_and_unrelated_branches(self):
+        git('remote', 'add', 'origin', '.')
+        ref = f'ci/rebuild/9/{self.base}/{self.base}/{self.base}'
+        moved = self.commit('docs/new.md')
+        git('update-ref', 'refs/heads/' + ref, moved)
+        record = dict(version=1, state=dict(self.state, retired={ref: self.base, 'main': moved}))
+        with patch.object(integration, 'save'), patch.object(queue, 'git', wraps=git) as calls:
+            queue.cleanup(record)
+            self.assertEqual([c.args[0] for c in calls.call_args_list], ['ls-remote'])
+        self.assertEqual(git('rev-parse', ref), moved)
+        self.assertEqual(git('rev-parse', 'main'), moved)
+
     def test_dispatch_is_saved_before_processing_another_pull(self):
         pulls = [dict(number=n, draft=False, head=dict(sha='head', repo=dict(full_name='repo'))) for n in (1, 2)]
         record = dict(version=1, state=self.state)

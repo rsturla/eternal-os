@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -424,7 +425,6 @@ def reconcile():
                 raise ValueError('coordinator did not persist the pinned main tree')
             print('Verified main coordinator at', main)
             return
-    previous = all_references(record['state'])
     if size:
         state = production.advance(record['state'], main, os.environ['ROLLING_URL'], merged)
         if state is None:
@@ -435,7 +435,7 @@ def reconcile():
     if confirmed:
         landed = [(number, item['head']) for number, item in record['state']['ready'].items()
                   if item.get('landing') and item['landing'][-1] == main]
-        record = integration.save(record, state)
+        record = save_progress(record, state)
         # Only close after publication and durable confirmation. A new head
         # belongs to the author and must stay open for a separate review.
         for number, head in landed:
@@ -452,7 +452,7 @@ def reconcile():
         try:
             stage_publication(state)
             if state != record['state']:
-                record = integration.save(record, state)
+                record = save_progress(record, state)
         except subprocess.CalledProcessError as error:
             print(f'::warning::Staging dispatch will retry on the next reconciliation: {error}')
     pulls: list[dict] = []
@@ -510,18 +510,53 @@ def reconcile():
         if not ready and not attempt.get('blocked'):
             slots -= 1
         if state != record['state']:
-            record = integration.save(record, state)
+            record = save_progress(record, state)
         if size:
             try:
                 report(number, attempt, ready)
             except subprocess.CalledProcessError as error:
                 print(f'::warning::Cannot report candidate for #{number}: {error}')
     if state != record['state']:
-        integration.save(record, state)
-    # Keep the previous checkpoint reachable until its replacement is verified.
-    for ref, source in (previous - all_references(state)):
+        record = save_progress(record, state)
+    cleanup(record)
+
+
+def save_progress(record, state):
+    """Persist retired checkpoints with the change that stops referencing them."""
+    previous = record['state']
+    retired = dict(previous.get('retired', {}))
+    retired.update(all_references(previous) - all_references(state))
+    for ref, _ in all_references(state):
+        retired.pop(ref, None)
+    if retired:
+        state['retired'] = retired
+    else:
+        state.pop('retired', None)
+    return integration.save(record, state)
+
+
+def cleanup(record):
+    """Reconcile lost replies against the remote before attempting any leased deletion."""
+    state = record['state']
+    retired = state.get('retired')
+    if not retired:
+        return
+    active = {ref for ref, _ in all_references(state)}
+    observed = git('ls-remote', '--heads', 'origin', 'refs/heads/ci/rebuild/*')
+    refs = {name: oid for oid, name in (line.split() for line in observed.splitlines())}
+    for ref, source in retired.items():
+        if ref in active:
+            continue
+        match = re.fullmatch(r'ci/rebuild/[1-9][0-9]*/[0-9a-f]{40}/([0-9a-f]{40})/[0-9a-f]{40}', ref)
+        if not match or match[1] != source:
+            print('::warning::Skipping unrecognized retired checkpoint')
+            continue
         target = 'refs/heads/' + ref
-        git('push', f'--force-with-lease={target}:{source}', 'origin', ':' + target)
+        if refs.get(target) == source:
+            git('push', f'--force-with-lease={target}:{source}', 'origin', ':' + target)
+        elif target in refs:
+            print('::warning::Skipping a retired checkpoint that changed on origin')
+    integration.save(record, {key: value for key, value in state.items() if key != 'retired'})
 
 
 def all_references(state):
