@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import { positiveInteger, requireState, sha } from "./evidence.ts";
 import { gitEnv } from "./git.ts";
-import { prepareCandidate } from "./prepare-candidate.ts";
+import { prepareCandidateTree } from "./prepare-candidate.ts";
 
 export interface CandidateTarget {
   repositoryId: number;
@@ -33,51 +33,6 @@ const evidence = z.object({
     }),
   }),
 });
-
-// GitHub already holds the base and reviewed blobs. Only send tree entries
-// and commit metadata. A new blob produced by a content merge must fail closed.
-function treeChanges(
-  git: (...args: string[]) => string,
-  base: string,
-  tip: string,
-) {
-  const fields = git(
-    "diff-tree",
-    "-r",
-    "--raw",
-    "--no-commit-id",
-    "--no-renames",
-    "--no-abbrev",
-    "-z",
-    base,
-    tip,
-  ).split("\0");
-  requireState(
-    fields.pop() === "" &&
-      fields.length > 0 &&
-      fields.length <= 200 &&
-      fields.length % 2 === 0,
-    "unsupported candidate size",
-  );
-  const entries = [];
-  for (let i = 0; i < fields.length; i += 2) {
-    const header =
-      /^:(\d{6}) (\d{6}) [0-9a-f]{40} ([0-9a-f]{40}) ([AMD])$/.exec(fields[i]!);
-    const path = fields[i + 1]!;
-    requireState(
-      header && path && !path.includes("\ufffd"),
-      "unsupported candidate change",
-    );
-    const deleted = header[4] === "D";
-    const mode = deleted ? header[1] : header[2];
-    requireState(
-      mode === "100644" || mode === "100755",
-      "unsupported candidate file mode",
-    );
-    entries.push({ path, mode, type: "blob", sha: deleted ? null : header[3] });
-  }
-  return entries;
-}
 
 // Native runner implementation of ChangeServices.prepare. No ref API is
 // reachable here. Only the writer can dispatch a subsequent branch update.
@@ -129,7 +84,7 @@ export function githubPreparer(
     );
   }
   return async (base: string, head: string) => {
-    const tip = prepareCandidate(repo, base, head);
+    const { tip, entries } = prepareCandidateTree(repo, base, head);
     const tree = sha.parse(git("rev-parse", tip + "^{tree}").trim());
     if (tip !== head) {
       // Verify the original PR commit against both repository IDs before
@@ -144,7 +99,7 @@ export function githubPreparer(
       const created = object.parse(
         await post(prefix + "trees", {
           base_tree,
-          tree: treeChanges(git, base, tip),
+          tree: entries,
         }),
       );
       requireState(created.sha === tree, "candidate tree mismatch");
