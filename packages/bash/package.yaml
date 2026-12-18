@@ -30,6 +30,9 @@ sources:
     digest: sha512:c52b2f1dbef7deca24905847c80a32721a8429cfbb78adcef365ce1e6b476b479b68a2176df586770628446a51556a44b923104a49ce97e3248736377137b49c
     locators:
       - kind: git
+        url: https://github.com/tianon/mirror-bash.git
+        commit: b8c60bc9ca365f8261fa97900b6fa939f6ebc303
+      - kind: git
         url: https://git.savannah.gnu.org/git/bash.git
         commit: b8c60bc9ca365f8261fa97900b6fa939f6ebc303
     extract:
