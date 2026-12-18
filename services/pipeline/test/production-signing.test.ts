@@ -159,7 +159,7 @@ test("private rehearsal verifies both signers without staging or issuing usable 
           name: "evidence",
           script: `import {WorkerEntrypoint} from "cloudflare:workers";
  export default class Evidence extends WorkerEntrypoint{
- async next(mode){if(mode!=="observe"&&mode!=="active")throw Error();return {pr:3,head:"b".repeat(40),rpmRun:4}}
+ async next(mode){if(mode!=="observe"&&mode!=="active")throw Error();return {pr:3,head:"b".repeat(40),base:"c".repeat(40),rpmRun:4}}
  async check(input,role,rehearsal){return {...input,attempt:input.attempt===3?4:input.attempt,root:"a".repeat(64),snapshot:(input.attempt===2&&role==="review"&&rehearsal?"e":"d").repeat(64)}}
  }`,
         },
@@ -215,6 +215,7 @@ test("private rehearsal verifies both signers without staging or issuing usable 
       0,
     );
   assert.equal((await call("initialize")).status, 200);
+  remote = "c".repeat(40); // A GitHub queue release advanced the confirmed base.
   await scheduled("active");
   assert.equal(pushes, 1);
   await scheduled("active");

@@ -170,6 +170,28 @@ export class MergeQueue extends DurableObject<Env> {
     requireState(!this.ctx.storage.kv.get("branch"), "already initialized");
     this.#save({ version: 0, last: 0, base: sha.parse(base) });
   }
+  // The scheduler supplies the published base selected by EvidenceReader.
+  // Never advance past an in-flight proposal or mint a landing receipt for
+  // an update made by the GitHub merge queue.
+  async followPublished(version: number, base: string) {
+    requireState(this.env.WRITER_MODE === "active", "writer disabled");
+    requireState(
+      sha.parse(base) === (await readTip(this.env)),
+      "unconfirmed base",
+    );
+    this.ctx.storage.transactionSync(() => {
+      const state = this.#state();
+      requireState(state.version === version, "queue changed");
+      requireState(
+        !state.intent && !state.frozen && !this.#head(),
+        "queue busy",
+      );
+      if (state.base === base) return;
+      state.base = base;
+      this.ctx.storage.kv.delete("landed");
+      this.#save(state);
+    });
+  }
   // Reserve an order only. No validation work or proofs live in this object.
   propose(version: number, input: unknown) {
     const c = proposal.parse(input);
@@ -535,10 +557,8 @@ export default class Writer extends WorkerEntrypoint<
       EVIDENCE && (mode === "observe" || mode === "active"),
       "automatic admission disabled",
     );
-    if (mode === "active") {
-      const state = await this.status();
-      if (state.intent || state.frozen || state.head) return;
-    }
+    const state = mode === "active" ? await this.status() : undefined;
+    if (state?.intent || state?.frozen || state?.head) return;
     const next = await EVIDENCE.next(mode);
     if (!next) return;
     const { pr, head, rpmRun } = next;
@@ -547,7 +567,10 @@ export default class Writer extends WorkerEntrypoint<
       await this.rehearsePrepared(pr, head, rpmRun);
       outcome = "rehearsed";
     } else {
-      if ((await this.status()).base === head) return;
+      requireState(state, "missing writer state");
+      if (state.base === head) return;
+      if (state.base !== next.base)
+        await this.#queue.followPublished(state.version, next.base);
       outcome = await this.landPrepared(pr, head, rpmRun);
     }
     console.info(

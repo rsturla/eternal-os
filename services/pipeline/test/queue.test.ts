@@ -206,7 +206,13 @@ async function runtime(
   });
   type Methods = Pick<
     MergeQueue,
-    "status" | "propose" | "invalidate" | "prepare" | "confirm" | "eligible"
+    | "status"
+    | "propose"
+    | "followPublished"
+    | "invalidate"
+    | "prepare"
+    | "confirm"
+    | "eligible"
   > &
     Pick<Validator, "stage"> &
     Pick<
@@ -1410,5 +1416,24 @@ test("a failed preparation signature releases the proposal without any push", as
     call("landPrepared", 1, "c".repeat(40), 33),
     /main moved/,
   );
+  assert.equal(await call("git", "pushCount"), 0);
+});
+
+test("following a published base requires an idle unchanged queue and the exact remote", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  await call("initialize");
+  const candidate = await call("propose", 1, proposed(1));
+  const base = "d".repeat(40);
+  await assert.rejects(call("followPublished", 2, base), /unconfirmed base/);
+  await call("git", "setRemote", base);
+  await assert.rejects(call("followPublished", 2, base), /queue busy/);
+  await call("invalidate", candidate.attempt);
+  await assert.rejects(call("followPublished", 2, base), /queue changed/);
+  await call("followPublished", 3, base);
+  const state = await call("status");
+  assert.equal(state.base, base);
+  assert.equal(state.last, 1);
+  assert.equal(state.version, 4);
   assert.equal(await call("git", "pushCount"), 0);
 });

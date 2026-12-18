@@ -45,7 +45,7 @@
   ],
   "vars": {
     "SCOPE": "production/rsturla/eternal-os/main",
-    "WRITER_MODE": "observe",
+    "WRITER_MODE": "active",
     "POLICY": "3cd56ba113061bab3e78a5a1740005ff9d5f94fa41953d28d9d27f5a1223f7c5"
   }
 }
