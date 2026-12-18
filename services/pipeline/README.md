@@ -28,8 +28,11 @@ The separate `candidate` field records preparation against sampled `main`,
 including the resulting tip and selected packages. The trial uses a
 disposable bare Git repository that reads local objects and discards all
 new objects after selection. A missing object or unsuccessful merge gives
-`unavailable`. An overlapping recipe gives `recipe-overlap`. A successful
-replay does not transfer the original CI results to the prepared tip.
+`unavailable`. An overlapping recipe gives `recipe-overlap`.
+The sampler reports `outside-scope` for unsupported
+paths, modes or sizes and `changed-delta` when replay would alter the
+reviewed changes. Both require manual review. A successful replay does
+not transfer the original CI results to the prepared tip.
 A sample cannot authorize a merge or establish reproducibility, recipe
 test results or publication readiness.
 
@@ -444,9 +447,21 @@ and no untrusted config, attributes drivers or hooks. A shallow preview
 fetch alone may lack the merge base. The caller must keep the prepared
 object available to the builder and verifier throughout the attempt.
 
+For the initial cutover, use the trusted preparer for **every** automated
+candidate, including direct children. It accepts up to 100 regular file
+changes under `packages/<name>/`, in `README.md` or in Markdown files
+with simple names directly under `docs/`. Keep other changes, including
+workflows, shared scripts and build tooling, on the existing review path.
+The Git Worker relies on trusted preparation and independent verification
+for this policy. Its approval query alone cannot enforce the file scope.
+
 A direct child keeps its ID. For a behind branch the preparer requires
 exactly one commit after the common ancestor. It rejects overlapping
-recipe changes, merge conflicts and empty results. It creates a commit
+recipe changes, merge conflicts and empty results. Even when Git merges
+cleanly, the diff against the queue base must match the reviewed diff
+against the original parent byte for byte, including paths, old and new
+blob IDs and modes. This prevents a renamed file or a concurrent edit
+from changing what gets staged. The preparer creates a commit
 with only the current queue base as parent, retaining the original author
 and message with a fixed pipeline committer and the author timestamp.
 The PR branch stays unchanged. If the idle queue advances during preparation,
@@ -481,8 +496,8 @@ node ID. It never creates or updates a ref. Only the separate landing
 step advances the branch.
 
 This path supports up to 100 changed regular files with UTF-8 names.
-It references existing blobs by SHA. A merge that creates new file
-contents unavailable on GitHub cannot proceed. Unsupported modes,
+It sends only reviewed blob IDs and deletions. A merge that creates new
+file contents stops locally, before any GitHub request. Unsupported modes,
 metadata normalization that changes the commit ID, and ambiguous
 responses stop preparation before proposal. Unreferenced objects are
 temporary. Keep the local inputs through confirmation and recheck

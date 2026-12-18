@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { gitEnv } from "../src/git.ts";
-import { prepareCandidate } from "../src/prepare-candidate.ts";
+import { ManualReview, prepareCandidate } from "../src/prepare-candidate.ts";
 import { execFileSync } from "node:child_process";
 import { resolve, join, isAbsolute } from "node:path";
 import { z } from "zod";
@@ -113,6 +113,7 @@ export function trialCandidate(
       packages: selectPackages(main, tip, scratch),
     };
   } catch (e) {
+    if (e instanceof ManualReview) return { state: e.reason };
     if (e instanceof Error && e.message === "overlapping recipe changes")
       return { state: "recipe-overlap" };
     return { state: "unavailable" };

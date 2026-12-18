@@ -1,12 +1,21 @@
 import { githubPreparer } from "../src/github-candidate.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  symlinkSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { gitEnv } from "../src/git.ts";
-import { prepareCandidate } from "../src/prepare-candidate.ts";
+import {
+  prepareCandidate,
+  prepareCandidateTree,
+} from "../src/prepare-candidate.ts";
 import { trialCandidate } from "./shadow-selection.ts";
 
 function fixture(t: TestContext) {
@@ -67,9 +76,9 @@ test("even clean merges must not combine changes to the same recipe", (t) => {
 });
 test("conflicts, extra commits, merge heads and already integrated changes stop preparation", (t) => {
   const { repo, git, commit, parent, head } = fixture(t);
-  const base = commit("note", "one");
+  const base = commit("README.md", "one");
   git("switch", "pr");
-  const extra = commit("note", "two");
+  const extra = commit("README.md", "two");
   assert.throws(() => prepareCandidate(repo, base, extra), /single change/);
   assert.throws(() => prepareCandidate(repo, base, head.slice(1)));
   assert.throws(() => prepareCandidate(repo, head, head));
@@ -85,7 +94,7 @@ test("conflicts, extra commits, merge heads and already integrated changes stop 
   );
   assert.throws(() => prepareCandidate(repo, base, merge), /single-parent/);
   git("switch", "-c", "conflict", parent);
-  const conflict = commit("note", "conflicting");
+  const conflict = commit("README.md", "conflicting");
   assert.throws(() => prepareCandidate(repo, base, conflict));
   assert.equal(git("rev-parse", "main"), base);
 });
@@ -214,4 +223,112 @@ test("handoff stops at the first mismatched or ambiguous GitHub response", async
     );
     assert.equal(calls, stop + 1);
   }
+});
+
+test("workflow changes stop both direct and behind handoffs before GitHub", async (t) => {
+  const { repo, git, parent, commit } = fixture(t);
+  git("switch", "-c", "mixed", parent);
+  mkdirSync(join(repo, ".github/workflows"), { recursive: true });
+  writeFileSync(join(repo, "packages/demo/package.yaml"), "new release");
+  git("add", "packages");
+  const head = commit(".github/workflows/ci.yml", "changed check");
+  git("switch", "main");
+  const advanced = commit("README.md", "advance");
+  let requests = 0;
+  const prepare = githubPreparer(
+    repo,
+    { repositoryId: 42, nodeId: "R_exact", token: "dummy" },
+    async () => {
+      requests++;
+      throw new Error("unexpected request");
+    },
+  );
+  for (const base of [parent, advanced]) {
+    await assert.rejects(prepare(base, head), /outside-scope/);
+    assert.deepEqual(trialCandidate(base, head, repo), {
+      state: "outside-scope",
+    });
+  }
+  assert.equal(requests, 0);
+});
+
+test("a clean content merge cannot substitute a new blob for the reviewed file", (t) => {
+  const { repo, git, commit } = fixture(t);
+  const original = "first\nkeep\nthese\nlines\nlast\n";
+  const parent = commit("README.md", original);
+  git("switch", "-c", "doc", parent);
+  const head = commit("README.md", original.replace("first", "reviewed"));
+  git("switch", "main");
+  const base = commit("README.md", original.replace("last", "concurrent"));
+  const merged = git("merge-tree", "--write-tree", base, head);
+  assert.equal(
+    git("show", merged + ":README.md"),
+    "reviewed\nkeep\nthese\nlines\nconcurrent",
+  );
+  assert.equal(trialCandidate(base, head, repo).state, "changed-delta");
+  assert.throws(() => prepareCandidate(repo, base, head), /changed-delta/);
+});
+
+test("Git rename detection cannot redirect a reviewed edit", (t) => {
+  const { repo, git, commit } = fixture(t);
+  mkdirSync(join(repo, "docs"));
+  const parent = commit("docs/original.md", "original text");
+  git("switch", "-c", "edit", parent);
+  const head = commit("docs/original.md", "reviewed edit");
+  git("switch", "main");
+  git("mv", "docs/original.md", "docs/moved.md");
+  git("commit", "-qm", "rename");
+  const base = git("rev-parse", "HEAD");
+  const merged = git("merge-tree", "--write-tree", base, head);
+  assert.equal(git("show", merged + ":docs/moved.md"), "reviewed edit");
+  assert.equal(trialCandidate(base, head, repo).state, "changed-delta");
+});
+
+test("direct changes reject symlinks and oversized deltas", (t) => {
+  const { repo, git, parent } = fixture(t);
+  symlinkSync("../../README.md", join(repo, "packages/demo/link"));
+  git("add", "packages");
+  git("commit", "-qm", "link");
+  assert.throws(
+    () => prepareCandidate(repo, parent, git("rev-parse", "HEAD")),
+    /outside-scope/,
+  );
+  git("switch", "-c", "large", parent);
+  for (let i = 0; i < 101; i++)
+    writeFileSync(join(repo, "packages/demo", String(i)), "data");
+  git("add", "packages");
+  git("commit", "-qm", "large");
+  assert.throws(
+    () => prepareCandidate(repo, parent, git("rev-parse", "HEAD")),
+    /outside-scope/,
+  );
+});
+
+test("a replay preserves reviewed executable additions and deletions", (t) => {
+  const { repo, git, parent, commit } = fixture(t);
+  git("switch", "-c", "replace", parent);
+  const path = "packages/demo/check.sh";
+  writeFileSync(join(repo, path), "exit 0\n", { mode: 0o755 });
+  git("add", "--chmod=+x", path);
+  git("rm", "packages/demo/package.yaml");
+  git("commit", "-qm", "replace");
+  const head = git("rev-parse", "HEAD");
+  git("switch", "main");
+  const base = commit("README.md", "advance");
+  const { tip, entries } = prepareCandidateTree(repo, base, head);
+  assert.notEqual(tip, head);
+  assert.deepEqual(entries, [
+    {
+      path,
+      mode: "100755",
+      type: "blob",
+      sha: git("rev-parse", head + ":" + path),
+    },
+    {
+      path: "packages/demo/package.yaml",
+      mode: "100644",
+      type: "blob",
+      sha: null,
+    },
+  ]);
 });
