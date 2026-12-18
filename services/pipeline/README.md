@@ -54,6 +54,22 @@ Other paths yield `empty-preflight`. Renames, paginated diffs and diffs
 of 100 or more files are inconclusive. These labels describe observed CI
 behavior. They cannot replace running a trusted planner or grant admission.
 
+For each eligible PR, `selection.packages` comes from the trusted Python
+planner's initial selection on the exact Git trees. The sampler needs
+Python 3 and local Git objects. Set `SHADOW_REPOSITORY` to a trusted local
+repository if those objects live elsewhere. Keep the sampler and selector
+at their original relative paths when copying them for a trial. The
+selector ignores working files and reads no code from the PR as executable
+input. It never fetches missing objects.
+
+`selection.comparison` compares empty versus nonempty selection with
+observed CI preflight or wave activity. A failed wave still counts as
+work. `inconclusive` means CI did not establish either path. Missing
+objects, non-direct ancestry and selector errors yield `unavailable`.
+Investigate differences before cutover. Test-only edits and mandatory
+repairs can change the eventual plan. Agreement does not establish the
+exact wave membership, dependency closure or build success.
+
 The sampler stops on more than 40 combined run, suite, job and commit lookups,
 failed requests, GraphQL errors, duplicate PRs,
 inconsistent head IDs or more than 200 PRs. No partial report is emitted.
