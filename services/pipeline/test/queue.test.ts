@@ -204,7 +204,7 @@ async function runtime(
   });
   type Methods = Pick<
     MergeQueue,
-    "status" | "propose" | "invalidate" | "prepare" | "confirm"
+    "status" | "propose" | "invalidate" | "prepare" | "confirm" | "eligible"
   > &
     Pick<Validator, "stage"> &
     Pick<
@@ -824,7 +824,12 @@ test("the private Git service rechecks the signed heads before it sends", async 
   assert.equal(status.intent, undefined);
   assert.equal(status.head, undefined);
   // An unavailable check clears only the intent. The attempt stays staged.
-  const b = await call("propose", status.version, proposed(2));
+  const second = proposed(2);
+  const b = await call("propose", status.version, {
+    ...second,
+    heads: [{ ...second.heads[0], rpmRun: 777 }],
+  });
+  assert.equal(b.heads[0]?.rpmRun, 777);
   await call("stage", b.attempt, await proof(b));
   decision = "unavailable";
   assert.equal(await call("admit", b.attempt), "unavailable");
@@ -1301,4 +1306,54 @@ test("recovery lands only the frozen head and keeps ids monotonic", async (t) =>
   // Monotonic ids: the next proposal continues past every used id.
   const c = await call("propose", landed.version, proposed(3, b.commits[0]));
   assert.equal(c.attempt, 3);
+});
+
+test("the signed RPM run survives a lost reply, restart and publication check", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "rpm-pin-"));
+  let remote = base;
+  let pushes = 0;
+  let available = false;
+  const seen: Candidate["heads"][] = [];
+  const handler = gitService(
+    {
+      read: async () => remote,
+      push: async (intent) => {
+        pushes++;
+        remote = intent.tip;
+        return "unknown";
+      },
+    },
+    async (heads, _deadline, phase) => {
+      seen.push(heads);
+      return phase === "confirmation" && !available
+        ? "unavailable"
+        : "approved";
+    },
+  );
+  const open = () => runtime(dir, verifier.publicKey, false, handler);
+  let worker = await open();
+  t.after(async () => {
+    await worker.mf.dispose();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await worker.call("initialize");
+  const plan = proposed(1);
+  const heads = [{ ...plan.heads[0]!, rpmRun: 50272264387 }];
+  const a = await worker.call("propose", 1, { ...plan, heads });
+  const signed = await proof(a);
+  const wrong = await proof({ ...a, heads: [{ ...heads[0]!, rpmRun: 501 }] });
+  await assert.rejects(
+    worker.call("stage", 1, { ...signed, verification: wrong.verification }),
+    /mismatch/,
+  );
+  await worker.call("stage", 1, signed);
+  assert.equal(await worker.call("admit", 1), "locked");
+  await worker.mf.dispose();
+  worker = await open();
+  available = true;
+  assert.equal(await worker.call("reconcile"), "landed");
+  await worker.call("eligible", 1);
+  assert.equal(pushes, 1);
+  assert.ok(seen.length >= 4);
+  for (const observed of seen) assert.deepEqual(observed, heads);
 });

@@ -36,6 +36,7 @@ export interface ValidatorService {
 
 export interface ChangeServices {
   writer: WriterService;
+  resolveRpmRun?: (pr: number, head: string) => Promise<number>;
   // Trusted preparer must bind the reviewed head to the current base.
   prepare?: (base: string, head: string) => Promise<string>;
   validator: ValidatorService;
@@ -74,10 +75,17 @@ export async function runChange(
     throw new Error("stale parent");
   }
 
+  const rpmRun = await services.resolveRpmRun?.(change.pr, change.head);
   const proposal = {
     parent: initial.base,
     commits: [prepared],
-    heads: [{ pr: change.pr, head: change.head }],
+    heads: [
+      {
+        pr: change.pr,
+        head: change.head,
+        ...(rpmRun === undefined ? {} : { rpmRun }),
+      },
+    ],
     policy: change.policy,
   };
   const candidate = await services.writer.propose(initial.version, proposal);

@@ -4,7 +4,12 @@ import {
   rpmFields,
   rpmRepository,
 } from "./rpm-workflow.ts";
-import { requireState, type Candidate } from "./evidence.ts";
+import {
+  positiveInteger,
+  requireState,
+  sha,
+  type Candidate,
+} from "./evidence.ts";
 
 const ENDPOINT = "https://api.github.com/graphql";
 
@@ -94,6 +99,7 @@ interface ContextNode {
   conclusion?: string | null;
   checkSuite?: { app?: { databaseId?: number } | null } | null;
   // StatusContext fields.
+  targetUrl?: string;
   context?: string;
   state?: string;
 }
@@ -164,6 +170,8 @@ export function checkVerdict(
   head: string,
   pr: PullRequest | null | undefined,
   prNumber?: number,
+  rpmRun?: number,
+  phase: Phase = "admission",
 ): Exclude<Approvals, "expired"> {
   if (required.length === 0) return "approved";
   if (!pr) return "unavailable";
@@ -187,6 +195,8 @@ export function checkVerdict(
         commit.checkSuites,
         contexts.nodes,
         prNumber,
+        rpmRun,
+        phase === "confirmation" && pr.state === "MERGED",
       );
       if (result === "rejected") return result;
       if (result === "unavailable") incomplete = true;
@@ -293,7 +303,7 @@ export async function checkApprovals(
         config.branch === "main",
       "invalid RPM workflow target",
     );
-  if (rpm && heads.length !== 1) return "unavailable";
+  if (rpm && (heads.length !== 1 || !heads[0]?.rpmRun)) return "unavailable";
   const [owner, name, extra] = config.repository.split("/");
   requireState(
     extra === undefined &&
@@ -311,32 +321,15 @@ export async function checkApprovals(
   });
 
   async function probe(): Promise<Exclude<Approvals, "expired">> {
-    const response = await request(ENDPOINT, {
-      method: "POST",
-      redirect: "manual",
-      signal: AbortSignal.timeout(Math.max(1, sendBefore - Date.now())),
-      headers: {
-        Authorization: `Bearer ${config.token}`,
-        "User-Agent": "eternal-os-pipeline",
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ query: buildQuery(heads.length, rpm), variables }),
-    });
-    if (!response.ok) return "unavailable";
-    const payload = (await response.json()) as {
-      data?: { repository?: Repository | null };
-      errors?: unknown[];
-    };
-    if (payload.errors?.length) return "unavailable";
-    const repository = payload.data?.repository;
+    const repository = await readRepository(
+      config.token,
+      config.repositoryId,
+      buildQuery(heads.length, rpm),
+      variables,
+      sendBefore,
+      request,
+    );
     if (!repository) return "unavailable";
-    if (
-      config.repositoryId !== undefined &&
-      repository.id !== config.repositoryId
-    )
-      return "unavailable";
     // A definitive rejection anywhere in the batch must survive a
     // simultaneous outage or pending check on a different PR.
     let incomplete = false;
@@ -349,7 +342,14 @@ export async function checkApprovals(
         pr,
         config.requiredApprovals,
       );
-      const checks = checkVerdict(config.requiredChecks, h.head, pr, h.pr);
+      const checks = checkVerdict(
+        config.requiredChecks,
+        h.head,
+        pr,
+        h.pr,
+        h.rpmRun,
+        phase,
+      );
       if (approval === "rejected" || checks === "rejected") return "rejected";
       if (approval !== "approved" || checks !== "approved") incomplete = true;
     }
@@ -361,4 +361,73 @@ export async function checkApprovals(
   );
   if (answer === deadlineHit || Date.now() >= sendBefore) return "expired";
   return answer;
+}
+
+async function readRepository(
+  token: string,
+  repositoryId: string | undefined,
+  query: string,
+  variables: Record<string, string | number>,
+  sendBefore: number,
+  request: typeof fetch,
+) {
+  const response = await request(ENDPOINT, {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(Math.max(1, sendBefore - Date.now())),
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "User-Agent": "eternal-os-pipeline",
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+  if (!response.ok) return null;
+  const payload = (await response.json()) as {
+    data?: { repository?: Repository | null };
+    errors?: unknown[];
+  };
+  if (payload.errors?.length) return null;
+  const repository = payload.data?.repository;
+  if (!repository) return null;
+  if (repositoryId !== undefined && repository.id !== repositoryId) return null;
+  return repository;
+}
+
+// Resolve before reservation. Both signers see the run ID and admission
+// repeats the full check against GitHub before sending the update.
+export function githubRpmRun(token: string, request: typeof fetch = fetch) {
+  return async (pr: number, head: string) => {
+    positiveInteger.parse(pr);
+    sha.parse(head);
+    const repository = await readRepository(
+      token,
+      rpmRepository,
+      buildQuery(1, true),
+      { owner: "rsturla", name: "eternal-os", p0: pr },
+      Date.now() + 15000,
+      request,
+    );
+    const pull = repository?.p0 as PullRequest | undefined;
+    requireState(
+      pull?.headRefOid === head &&
+        pull.baseRefName === "main" &&
+        pull.state === "OPEN" &&
+        pull.isDraft === false,
+      "stale RPM candidate",
+    );
+    const status =
+      pull.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes?.find(
+        (c) => c.context === rpmCheck.name,
+      );
+    const run = Number(status?.targetUrl?.split("/").at(-1));
+    requireState(positiveInteger.safeParse(run).success, "missing RPM run");
+    requireState(
+      checkVerdict([rpmCheck], head, pull, pr, run) === "approved",
+      "unverified RPM run",
+    );
+    return run;
+  };
 }
