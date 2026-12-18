@@ -1012,7 +1012,7 @@ outputs:
           trap 'rm -rf "$work"' EXIT
           cd "$work"
           printf '#include <vector>\n#include <stdexcept>\nint main() { try { throw std::runtime_error("ok"); } catch (const std::exception &) { std::vector<int> v{42}; return v[0] != 42; } }\n' > main.cc
-          g++ -nostdinc++ -isystem /usr/lib/llvm-22/include/c++/v1 -L/usr/lib/llvm-22/lib main.cc -c -o main.o
+          g++ -std=c++23 -nostdinc++ -isystem /usr/lib/llvm-22/include/c++/v1 -L/usr/lib/llvm-22/lib main.cc -c -o main.o
           gcc main.o -L/usr/lib/llvm-22/lib -lc++ -o main
           ./main
         packages:
