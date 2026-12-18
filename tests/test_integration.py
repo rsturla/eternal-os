@@ -143,7 +143,7 @@ class Integration(unittest.TestCase):
                 production.initial(dict(pin, main=changed), 'url', changed)
 
     def test_queue_rebase_requires_exact_merge_commit_refs_and_marker(self):
-        admission = dict(head='original', tree=self.tree())
+        admission = dict(head='original', tree=self.tree(), base='parent')
         pull = dict(merged=True, mergeCommit={'oid': self.base}, baseRefName='main', headRefOid='original')
         with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/project'),
               patch.object(queue, 'graphql') as query,
@@ -151,7 +151,7 @@ class Integration(unittest.TestCase):
             query.return_value = {'repository': {'pullRequest': pull}}
             self.assertTrue(queue.merged('212', admission, self.base))
             self.assertEqual(query.call_args.kwargs, dict(owner='owner', repo='project', number=212))
-            marker.assert_called_once_with(admission['tree'])
+            marker.assert_called_once_with(admission['tree'], 'parent', 212)
             marker.reset_mock()
             for change in [dict(merged=False), dict(mergeCommit=None), dict(mergeCommit={'oid': 'other'}),
                            dict(baseRefName='other'), dict(headRefOid='other')]:
@@ -162,6 +162,34 @@ class Integration(unittest.TestCase):
             query.return_value = {'repository': {'pullRequest': pull}}
             marker.return_value = None
             self.assertFalse(queue.merged('212', admission, self.base))
+
+    def test_direct_landing_never_uses_a_queue_marker_for_the_same_tree(self):
+        admission = dict(head=self.base, tree=self.tree(), base='parent')
+        pull = dict(merged=True, mergeCommit={'oid': self.base}, baseRefName='main', headRefOid=self.base)
+        with (patch.dict(os.environ, GITHUB_REPOSITORY='rsturla/eternal-os'),
+              patch.object(queue, 'graphql', return_value={'repository': {'pullRequest': pull}}),
+              patch.object(github, 'queued_source', return_value='old') as marker,
+              patch.object(queue, 'writer_confirmed', return_value=False) as receipt):
+            self.assertFalse(queue.merged('212', admission, self.base))
+            receipt.assert_called_once_with('212', admission, self.base)
+            receipt.return_value = True
+            self.assertTrue(queue.merged('212', admission, self.base))
+            marker.assert_not_called()
+
+    def test_prepared_queue_marker_requires_exact_pr_and_base(self):
+        tree = self.tree()
+        name = 'queued-tree-' + tree
+        marker = dict(id=1, expired=False, name=name, workflow_run=dict(id=2))
+        run = dict(head_sha=self.base, event='merge_group', path='.github/workflows/ci.yml',
+                   repository=dict(full_name='owner/project'))
+        responses = {f'actions/artifacts?name={name}&per_page=100': dict(artifacts=[marker]),
+                     'actions/runs/2': run, f'commits/{self.base}': dict(commit=dict(tree=dict(sha=tree)))}
+        with (patch.dict(os.environ, GITHUB_REPOSITORY='owner/project'),
+              patch.object(github, 'api', side_effect=responses.__getitem__)):
+            for suffix in ['213-parent', '212-other', '212-parent-extra', '212-parent']:
+                run['head_branch'] = 'gh-readonly-queue/main/pr-' + suffix
+                self.assertEqual(github.queued_source(tree, 'parent', 212),
+                                 self.base if suffix == '212-parent' else None)
 
     def test_writer_receipt_matches_the_entire_preparation(self):
         admission = dict(head=self.base, tree=self.tree(), candidate=None)
