@@ -1,3 +1,4 @@
+import { compareSelection } from "./shadow-selection.ts";
 import { execFileSync } from "node:child_process";
 import { sample } from "../src/shadow.ts";
 try {
@@ -7,7 +8,13 @@ try {
       encoding: "utf8",
       stdio: "pipe",
     }).trim();
-  console.log(JSON.stringify(await sample(token)));
+  const report = await sample(token);
+  console.log(
+    JSON.stringify({
+      ...report,
+      rows: report.rows.map((row) => compareSelection(row)),
+    }),
+  );
 } catch {
   console.error("Production trial failed to obtain a complete sample");
   process.exitCode = 1;

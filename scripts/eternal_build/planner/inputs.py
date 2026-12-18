@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -106,6 +107,10 @@ def selected(names: list[str], base: str | None) -> list[str]:
     if paths is None:
         print('No merge base found, selecting every package', file=sys.stderr)
         return names
+    return select_paths(names, paths, lambda: (ROOT / '.rpmx-canary').read_text().strip())
+
+
+def select_paths(names: list[str], paths: set[str], read_canary) -> list[str]:
     affected = {owner(path) for path in paths}
     # The publisher carries retained RPMs forward. A missing recipe cannot
     # withdraw those RPMs, even when a replacement directory was added.
@@ -115,11 +120,35 @@ def selected(names: list[str], base: str | None) -> list[str]:
         raise SystemExit('cannot retire published RPMs by deleting or renaming recipes: ' + ', '.join(removed))
     changed = sorted(set(names).intersection(affected))
     if not changed and '.rpmx-revision' in paths:
-        canary = (ROOT / '.rpmx-canary').read_text().strip()
+        canary = read_canary()
         if canary not in names:
             raise SystemExit(f'canary package {canary!r} does not exist')
         return [canary]
     return changed
+
+
+def committed_selection(root: Path, base: str, head: str) -> list[str]:
+    """Read a single frozen change without checkout, filters or working-tree inputs."""
+    if not all(re.fullmatch('[0-9a-f]{40}', oid) for oid in (base, head)):
+        raise ValueError('expected full commit IDs')
+    if git(root, 'rev-list', '--parents', '-1', head).decode().split() != [head, base]:
+        raise ValueError('expected the exact base as sole parent')
+    paths = set(entries(git(root, 'diff-tree', '-r', '--no-commit-id', '--no-renames',
+                            '--no-ext-diff', '--no-textconv', '--name-only', '-z', base, head)))
+    names = []
+    for entry in entries(git(root, 'ls-tree', '-rz', head, '--', 'packages')):
+        metadata, path = entry.split('\t', 1)
+        if re.fullmatch('packages/[^/]+/package[.]yaml', path):
+            if not metadata.startswith(('100644 blob ', '100755 blob ')):
+                raise ValueError('expected regular recipe files')
+            names.append(path.split('/')[1])
+
+    def canary():
+        if int(git(root, 'cat-file', '-s', head + ':.rpmx-canary')) > 256:
+            raise ValueError('invalid canary')
+        return git(root, 'cat-file', 'blob', head + ':.rpmx-canary').decode().strip()
+
+    return select_paths(names, paths, canary)
 
 
 def hashes(names: list[str]):
@@ -150,11 +179,22 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     affected = commands.add_parser('affected')
     affected.add_argument('--base')
+    affected.add_argument('--commit', help='compare a direct child of --base in the current repository')
     affected.add_argument('--all', action='store_true')
     affected.add_argument('--json', action='store_true')
     commands.add_parser('lint-scope').add_argument('--base', required=True)
     commands.add_parser('hash').add_argument('names', nargs='*')
     args = parser.parse_args()
+    if args.command == 'affected' and args.commit is not None:
+        if not args.base or args.all:
+            parser.error('--commit requires --base and excludes --all')
+        result = committed_selection(Path.cwd(), args.base, args.commit)
+        if args.json:
+            print(json.dumps(result, separators=(',', ':')))
+        else:
+            for name in result:
+                print(name)
+        return
     names = sorted(p.parent.name for p in (ROOT / 'packages').glob('*/package.yaml') if p.is_file())
     if args.command == 'lint-scope':
         print(lint_scope(changed_paths(args.base)))

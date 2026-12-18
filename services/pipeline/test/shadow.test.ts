@@ -1,3 +1,4 @@
+import { compareSelection } from "./shadow-selection.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sample } from "../src/shadow.ts";
@@ -435,4 +436,35 @@ test("paginated diffs, renames and wrong parents cannot establish documentation-
   c.diff.files[0]!.status = "modified";
   c.diff.parents[0]!.sha = head;
   assert.equal((await c.sampleEmpty()).job, "incomplete");
+});
+
+test("selection compares work independently of CI success and cannot change admission", async () => {
+  const { row } = await trial([rpm]);
+  const match = compareSelection(row, (base, tip) => {
+    assert.equal(base, row.base);
+    assert.equal(tip, row.head);
+    return ["demo"];
+  });
+  assert.deepEqual(match, {
+    ...row,
+    selection: { packages: ["demo"], observed: "wave", comparison: "agree" },
+  });
+  assert.deepEqual(
+    compareSelection(row, () => []),
+    {
+      ...row,
+      selection: { packages: [], observed: "wave", comparison: "differ" },
+    },
+  );
+  assert.deepEqual(
+    compareSelection(row, () => {
+      throw new Error("no objects");
+    }),
+    { ...row, selection: { observed: "wave", comparison: "unavailable" } },
+  );
+  const draft = { ...row, exclusion: "draft" as const };
+  assert.equal(
+    compareSelection(draft, () => assert.fail()),
+    draft,
+  );
 });
