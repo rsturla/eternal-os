@@ -183,3 +183,12 @@ test("rejects invalid or expired credentials", async () => {
     );
   }
 });
+
+test("Actions access is read only when requested for workflow checks", async () => {
+  await installationToken(config({ actionsRead: true }), async (_, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.permissions.actions, "read");
+    assert.deepEqual(body.repository_ids, [907]);
+    return Response.json({ token: "t", expires_at });
+  });
+});

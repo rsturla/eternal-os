@@ -81,7 +81,14 @@ Investigate differences before cutover. Test-only edits and mandatory
 repairs can change the eventual plan. Agreement does not establish the
 exact wave membership, dependency closure or build success.
 
-The sampler stops on more than 40 combined run, suite, job and commit lookups,
+For correlated RPM statuses the trial also runs the one-PR admission
+query with the optional workflow policy. `workflowChecks` reports the
+combined check verdict under that policy. `workflowReadMs` measures the
+GitHub read only. Neither changes `checks`, `review` or `wouldPass`.
+The two reads can observe different moments. A changed head aborts the
+sample.
+
+The sampler stops on more than 40 combined workflow and commit lookups,
 failed requests, GraphQL errors, duplicate PRs,
 inconsistent head IDs or more than 200 PRs. No partial report is emitted.
 Each page is a separate observation. A missing interval is a monitoring
@@ -974,6 +981,34 @@ remote read. The dispatch deadline does not bound the time GitHub takes to
 reply. Keep force pushes and deletion blocked even for the writer App.
 
 ## Before deployment
+
+### Trial an app-owned RPM workflow check
+
+The private Git Worker supports an opt-in alternative for the classic
+status on `rsturla/eternal-os` main. Keep all other required checks.
+The RPM entry in `REQUIRED_CHECKS` is
+`{"name":"RPM transaction","appId":15368,"evidence":"rpm-workflow"}`.
+The App needs Actions read access. Set the string variable
+`GITHUB_ACTIONS_READ` to `true` and allow the scheduled refresh to fill
+the separate credential cache. Neither setting is enabled by default.
+
+The status selects a run. The decision requires a matching GitHub
+Actions suite on the exact head, workflow ID 410486119, the original
+PR number and a single status from the Actions bot. The suite must
+have finished on its first attempt without a newer or pending CI run.
+Success requires the export and status steps or the empty preflight
+and confirmation steps with planning and dispatch skipped. A matching
+failed wave with a successful failure reporter rejects the change.
+Missing or ambiguous evidence blocks admission. This path supports one
+PR per admission, up to 16 Actions suites and 24 steps per queried job.
+
+This verifies independent job evidence. GitHub still does not expose
+the classic status's posting App ID here. It also does not establish
+the integrity of scripts or workflow definitions at the PR head.
+Keep workflow changes out of automated admission. Before cutover,
+validate the installed App's permissions, confirmation after landing,
+and the full dispatch deadline. The read-only trial uses the operator's
+GitHub credential and does not replace those tests.
 
 ### Audit a branch before cutover
 

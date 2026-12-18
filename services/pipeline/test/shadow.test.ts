@@ -181,6 +181,8 @@ async function trial(
   const report = await sample("secret", async (url, init) => {
     if (init?.method === "POST") {
       assert.match(String(init.body), /targetUrl/);
+      if (String(init.body).includes("checkSuites"))
+        return Response.json({ data: { repository: { id, p0: item } } });
       return Response.json(response([item]));
     }
     if (String(url).endsWith("/branches/main"))
