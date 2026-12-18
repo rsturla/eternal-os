@@ -169,7 +169,7 @@ def prepare(state, pull):
                                              conflict=True, blocked='Rebase conflicting changes')
             return
         if not production.eligible(base, tree):
-            raise ValueError('automatic preparation only supports packages and documentation')
+            raise ValueError('automatic preparation only supports packages, documentation and services/pipeline')
         source = git('-c', 'user.name=Queue preparation', '-c', 'user.email=queue@users.noreply.github.com',
                      'commit-tree', tree, '-p', base, '-p', head, '-m', f'Prepare #{number} on {generation}')
         ref = f'ci/rebuild/{number}/{base}/{source}/{head}'

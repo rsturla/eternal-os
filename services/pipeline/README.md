@@ -1091,8 +1091,12 @@ required checks. The verifier compares the original commit, preparation
 parents, tree, workflows, release artifact and sealed input digests.
 The existing queue controller still verifies the RPM bytes and both
 architectures. Missing or stale preparation blocks signing. The first
-direct path supports one commit directly on the current base. Keep
-rebased changes and infrastructure on the GitHub merge queue.
+direct path supports one commit directly on the current base. The
+controller accepts changes under `packages/` and `services/pipeline/`,
+Markdown under `docs/`, and the top-level README. The pipeline PR workflow
+tests Worker changes separately. Landing a change does not deploy a Worker.
+Keep rebased changes, controller code, build scripts and workflow changes
+on the GitHub merge queue.
 
 The validator archives each accepted proof under
 `landings/<scope>/<commit>/<attempt>` in both buckets. Use the attempt ID
