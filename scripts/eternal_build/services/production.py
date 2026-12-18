@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import tempfile
 
 from eternal_build.adapters import github
@@ -10,12 +12,25 @@ from eternal_build.services import integration, refresh
 from eternal_build.services.integration import git
 
 
+def tool_revision(base, tree):
+    """Read a changed tool pin as data, without checking out the proposal."""
+    if not git('diff', '--no-renames', '--name-only', base, tree, '--', '.rpmx-revision'):
+        return None
+    entry = git('ls-tree', tree, '--', '.rpmx-revision')
+    if not entry.startswith('100644 blob '):
+        raise ValueError('expected a regular rpmx pin')
+    pin = subprocess.check_output(['git', 'show', tree + ':.rpmx-revision'])
+    if not re.fullmatch(rb'[0-9a-f]{40}\n?', pin):
+        raise ValueError('invalid rpmx pin')
+    return pin.decode().strip()
+
+
 def eligible(base, tree):
     # Both Worker services have their own PR tests. The preparation
     # workflow does not execute them or deploy them. Keep deployment settings,
     # workflow definitions and scripts that run CI outside this allowlist.
     return not git('diff', '--no-renames', '--name-only', '-z', base, tree, '--',
-                   ':(exclude)packages/**', ':(exclude)services/pipeline/**',
+                   ':(exclude).rpmx-revision', ':(exclude)packages/**', ':(exclude)services/pipeline/**',
                    ':(exclude)services/coordinator/src/**', ':(exclude)services/coordinator/test/**',
                    ':(exclude,glob)docs/**/*.md', ':(exclude)README.md')
 

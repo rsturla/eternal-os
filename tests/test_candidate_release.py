@@ -199,6 +199,23 @@ class AcceptedCandidate(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'identity differs'):
                 EXPORT.verify_candidate(self.candidate, tree, sha)
 
+    def test_changed_tool_pin_must_match_candidate_and_every_source(self):
+        pin = 'e' * 40
+        path = self.candidate / 'candidate.json'
+        ARTIFACTS.write_json(path, dict(json.loads(path.read_text()), rpmx=pin))
+        with self.assertRaisesRegex(ValueError, 'identity differs'):
+            EXPORT.verify_candidate(self.candidate, TREE, SHA)
+        with self.assertRaisesRegex(ValueError, 'another rpmx'):
+            EXPORT.verify_candidate(self.candidate, TREE, SHA, rpmx=pin)
+
+        bundle = self.candidate / 'packages/probe'
+        manifest = bundle / 'manifest.json'
+        self.rewrite(manifest, lambda data: data.update(rpmx=pin))
+        for arch in ARCHES:
+            self.rewrite(bundle / arch / 'source-manifest.json',
+                         lambda data: data.update(source_manifest=ARTIFACTS.digest(manifest)))
+        EXPORT.verify_candidate(self.candidate, TREE, SHA, rpmx=pin)
+
     def test_changed_bytes_and_uninventoried_files_are_rejected(self):
         rpm = next((self.candidate / 'packages/probe/x86_64').glob('*.rpm'))
         original = rpm.read_bytes()
