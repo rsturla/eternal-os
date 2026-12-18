@@ -6,6 +6,20 @@ review. Rebase if Git reports a conflict or both branches changed the same
 recipe. The [merge queue](build-transactions.md#merge-freshness) validates
 the combined tree.
 
+## Choose a landing path
+
+The [production writer](production-admission.md) can land a series of 1 to
+128 commits on current main without changing their IDs. Each commit must
+have one parent. Eligible changes are limited to packages, pipeline Worker
+files under `services/pipeline/`, Markdown under `docs/` and the top-level
+README. The writer requires all four checks, an accepted preparation and
+an explicit request from p5 for the exact PR head.
+
+Use the GitHub merge queue for other changes or if the branch is behind
+main. To use the writer instead for an eligible change, rebase onto current
+main and wait for fresh checks and preparation. Keep auto-merge off and
+stay out of the GitHub queue when requesting a direct landing.
+
 ## Commit messages
 
 Write `scope: summary` in 72 characters or fewer. Use a lowercase scope
