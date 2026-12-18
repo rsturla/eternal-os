@@ -676,6 +676,10 @@ def staging_dispatch(root, phase, wave):
                             json.dumps({'root': str(root), 'phase': phase, 'wave': wave}).encode())
 
 
+class CoordinatorConflict(ValueError):
+    """The coordinator cannot satisfy this request in its current state."""
+
+
 def coordinator_post(url, audience, body):
     audience = urllib.parse.quote(audience, safe='')
     identity = urllib.request.Request(
@@ -691,7 +695,8 @@ def coordinator_post(url, audience, body):
             return json.load(response)
     except urllib.error.HTTPError as error:
         reason = error.headers.get('X-Dispatch-Error', error.reason)
-        raise ValueError(f'staging coordinator HTTP {error.code} ({reason})') from error
+        failure = CoordinatorConflict if error.code == 409 else ValueError
+        raise failure(f'staging coordinator HTTP {error.code} ({reason})') from error
 
 
 def dispatch(args):

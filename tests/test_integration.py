@@ -2,6 +2,7 @@
 
 from contextlib import chdir
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
     from eternal_build.adapters import github
@@ -174,6 +176,37 @@ class Integration(unittest.TestCase):
             self.assertEqual(post.call_args.args[1:], ('urn:eternal:confirmed:' + integration.digest(body), body))
             post.return_value = dict(request, ready=dict(admission, tree='other'))
             self.assertFalse(queue.writer_confirmed('212', admission, self.base))
+
+    def test_receipt_conflict_is_distinct_from_auth_failure(self):
+        url = 'https://example.test/confirmed'
+        for code, expected in [(409, github.CoordinatorConflict), (403, ValueError)]:
+            error = urllib.error.HTTPError(url, code, 'error', {}, None)
+            with (patch.dict(os.environ, ACTIONS_ID_TOKEN_REQUEST_URL=url, ACTIONS_ID_TOKEN_REQUEST_TOKEN='test'),
+                  patch('urllib.request.urlopen', side_effect=[io.BytesIO(b'{"value":"test"}'), error]),
+                  self.assertRaises(ValueError) as caught):
+                github.coordinator_post(url, 'test', b'{}')
+            self.assertIs(type(caught.exception), expected)
+
+    def test_writer_receipt_waits_only_for_confirmation_conflicts(self):
+        admission = dict(head=self.base, tree=self.tree(), candidate=None)
+        receipt = dict(pr=212, commit=self.base, ready=admission)
+        pending = github.CoordinatorConflict('pending')
+        with (patch.dict(os.environ, GITHUB_REPOSITORY='rsturla/eternal-os', GITHUB_REF='refs/heads/main'),
+              patch.object(queue.time, 'sleep') as sleep,
+              patch.object(github, 'coordinator_post', side_effect=[pending, receipt]) as post):
+            self.assertTrue(queue.writer_confirmed('212', admission, self.base))
+            self.assertEqual(post.call_args_list[0], post.call_args_list[1])
+            sleep.assert_called_once_with(1)
+            sleep.reset_mock()
+            post.side_effect = pending
+            with self.assertRaises(github.CoordinatorConflict):
+                queue.writer_confirmed('212', admission, self.base)
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2, 4, 8, 15])
+            sleep.reset_mock()
+            post.side_effect = ValueError('forbidden')
+            with self.assertRaisesRegex(ValueError, 'forbidden'):
+                queue.writer_confirmed('212', admission, self.base)
+            sleep.assert_not_called()
 
     def test_production_waits_for_verified_release_and_both_indexes(self):
         main = self.commit('packages/app/package.yaml')
