@@ -39,7 +39,7 @@ const envelope = z.object({
   errors: z.array(z.unknown()).max(0).optional(),
 });
 
-const READ_QUERY = `query Read($id: ID!, $ref: String!) {
+export const READ_QUERY = `query Read($id: ID!, $ref: String!) {
   node(id: $id) {
     ... on Repository {
       ref(qualifiedName: $ref) {

@@ -1,3 +1,5 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { build } from "esbuild";
 import {
@@ -23,7 +25,6 @@ import {
 import type Validator from "../src/validator.ts";
 
 const scope = "test/eternal/main";
-const policy = "a".repeat(64);
 
 type ScheduledWorker = {
   scheduled(event: {
@@ -52,7 +53,14 @@ function bundle(
 
 export async function rehearsalRuntime(
   github: (request: Request) => Promise<Response>,
+  target = {
+    repository: "owner/repo",
+    branch: "main",
+    nodeId: "R_exact",
+    policy: "a".repeat(64),
+  },
 ) {
+  const { policy } = target;
   const [writerBundle, validatorBundle, gitWorkerBundle] = await Promise.all([
     bundle("src/writer.ts"),
     bundle("src/validator.ts"),
@@ -133,9 +141,9 @@ export async function rehearsalRuntime(
         bindings: {
           ...trust,
           GIT_SECRET: gitSecret,
-          GITHUB_REPOSITORY: "owner/repo",
-          GITHUB_BRANCH: "main",
-          GITHUB_REPOSITORY_NODE_ID: "R_exact",
+          GITHUB_REPOSITORY: target.repository,
+          GITHUB_BRANCH: target.branch,
+          GITHUB_REPOSITORY_NODE_ID: target.nodeId,
           GITHUB_APP_CLIENT_ID: "Iv1.rehearsal",
           GITHUB_INSTALLATION_ID: "1",
           GITHUB_REPOSITORY_ID: "1",
@@ -243,4 +251,18 @@ export async function rehearsalRuntime(
     await mf?.dispose();
     throw error;
   }
+}
+
+export async function repositoryFiles(destination: string) {
+  return Promise.all(
+    (await readdir(destination, { recursive: true, withFileTypes: true }))
+      .filter((f) => f.isFile())
+      .map(async (f) => {
+        const file = join(f.parentPath, f.name);
+        return {
+          path: file.slice(destination.length + 1),
+          body: (await readFile(file)).toString("base64"),
+        };
+      }),
+  );
 }
