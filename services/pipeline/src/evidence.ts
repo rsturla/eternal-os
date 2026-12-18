@@ -89,6 +89,17 @@ export async function verify(env: Trust, tokens: Proof) {
   );
   return { data: a.data, expires: Math.min(a.expiry, b.expiry) };
 }
-export function recordKey(env: Trust, commit: string) {
-  return "landings/" + env.SCOPE + "/" + sha.parse(commit);
+export function recordKey(
+  env: Pick<Trust, "SCOPE">,
+  commit: string,
+  attempt: number,
+) {
+  return (
+    "landings/" +
+    env.SCOPE +
+    "/" +
+    sha.parse(commit) +
+    "/" +
+    positiveInteger.parse(attempt)
+  );
 }

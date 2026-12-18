@@ -35,7 +35,8 @@ export class Validation extends DurableObject<Storage> {
     const tokens = proof.parse(input);
     const { data, expires } = await verify(this.env, tokens);
     requireState(data.attempt === attempt, "wrong attempt");
-    const key = recordKey(this.env, tip(data));
+    // A new attempt for the same commit needs fresh, immutable signatures.
+    const key = recordKey(this.env, tip(data), attempt);
     const body = JSON.stringify(tokens);
     await Promise.all(
       [this.env.PRIMARY, this.env.MIRROR].map((bucket) =>
@@ -104,17 +105,37 @@ export default class Validator extends WorkerEntrypoint<
       verifier: v.fingerprint,
     };
   }
-  async attest(input: unknown) {
+  async #signed(input: unknown, rehearsal: boolean) {
     const { REVIEW, VERIFIER } = this.env;
     requireState(REVIEW && VERIFIER, "signers unavailable");
     const candidate = proposal
       .extend({ attempt: positiveInteger })
       .parse(input);
     const [review, verification] = await Promise.all([
-      REVIEW.attest(candidate),
-      VERIFIER.attest(candidate),
+      REVIEW.attest(candidate, rehearsal),
+      VERIFIER.attest(candidate, rehearsal),
     ]);
-    await this.stage(candidate.attempt, { review, verification });
+    return { candidate, tokens: proof.parse({ review, verification }) };
+  }
+  // Rehearsals cannot reserve an attempt, stage an R2 record or mint a
+  // signature valid for dispatch. Only the two public digests leave this RPC.
+  async rehearse(input: unknown) {
+    const { candidate, tokens } = await this.#signed(input, true);
+    const { REVIEW_KEY, VERIFIER_KEY, POLICY, SCOPE } = this.env;
+    const { data } = await verify(
+      { REVIEW_KEY, VERIFIER_KEY, POLICY, SCOPE: SCOPE + "/rehearsal" },
+      tokens,
+    );
+    const { root, snapshot, ...signed } = data;
+    requireState(
+      JSON.stringify(candidate) === JSON.stringify(signed),
+      "wrong rehearsal candidate",
+    );
+    return { root, snapshot };
+  }
+  async attest(input: unknown) {
+    const { candidate, tokens } = await this.#signed(input, false);
+    await this.stage(candidate.attempt, tokens);
   }
   stage(attempt: number, input: unknown) {
     return this.#record(attempt).stage(attempt, input);

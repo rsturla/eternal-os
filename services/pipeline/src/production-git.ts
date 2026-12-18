@@ -9,10 +9,15 @@ export { default } from "./git-worker.ts";
 
 // Only the two private signers get this read-only binding. No arbitrary URL,
 // raw GitHub response, token or ref mutation crosses the RPC boundary.
-export class EvidenceReader extends WorkerEntrypoint<GitWorkerEnv> {
+export class EvidenceReader extends WorkerEntrypoint<
+  GitWorkerEnv & { PREPARATIONS: Pick<Fetcher, "fetch"> }
+> {
   async check(input: unknown, role: "review" | "verifier") {
     const env = parseGitWorkerConfig(this.env);
-    const prepared = await currentPreparation(input);
+    const prepared = await currentPreparation(
+      input,
+      this.env.PREPARATIONS.fetch.bind(this.env.PREPARATIONS),
+    );
     const { token } = await installationToken({
       clientId: env.GITHUB_APP_CLIENT_ID,
       installationId: env.GITHUB_INSTALLATION_ID,

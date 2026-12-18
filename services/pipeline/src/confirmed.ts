@@ -37,7 +37,7 @@ type Gate = Pick<ReleaseGate, "releaseState" | "eligible">;
 export async function confirmed(
   input: z.infer<typeof receiptRequest>,
   gate: Gate,
-  request: typeof fetch = fetch,
+  request: typeof fetch,
 ) {
   const state = await gate.releaseState();
   requireState(!state.blocked && state.confirmed, "no confirmed release");
@@ -57,7 +57,10 @@ export async function confirmed(
   return { pr: input.pr, commit: input.commit, ready: prepared.ready };
 }
 export default {
-  async fetch(req: Request, env: { GATE: Service<ReleaseGate> }) {
+  async fetch(
+    req: Request,
+    env: { GATE: Service<ReleaseGate>; PREPARATIONS: Pick<Fetcher, "fetch"> },
+  ) {
     if (req.method !== "POST" || new URL(req.url).pathname !== "/confirmed")
       return new Response(null, { status: 404 });
     const token = req.headers
@@ -86,9 +89,16 @@ export default {
       const input = receiptRequest.parse(
         JSON.parse(new TextDecoder().decode(body)),
       );
-      return Response.json(await confirmed(input, env.GATE), {
-        headers: { "Cache-Control": "no-store" },
-      });
+      return Response.json(
+        await confirmed(
+          input,
+          env.GATE,
+          env.PREPARATIONS.fetch.bind(env.PREPARATIONS),
+        ),
+        {
+          headers: { "Cache-Control": "no-store" },
+        },
+      );
     } catch {
       return new Response(null, { status: 409 });
     }

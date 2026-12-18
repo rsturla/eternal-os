@@ -1033,6 +1033,18 @@ the validator with both private record buckets, then the writer and
 the confirmation Worker. Call the validator's private `checkBindings()`
 to verify the role, scope, policy, key fingerprints and both bucket reads.
 
+The production Git and confirmation Workers read the integration record
+through the `PREPARATIONS` service binding. Both issue a fixed GET to the
+coordinator. Keep the production coordinator available while this path
+uses its preparation records.
+
+In observe mode, call the writer's private
+`rehearsePrepared(pr, head, rpmRun)` after the controller reports readiness.
+The writer reads main before and after signature verification. A moving
+base fails the rehearsal. Both signers use a separate rehearsal audience.
+The validator returns the root and snapshot digests. It never stages these
+signatures or reserves a queue position.
+
 A private controller can call `landPrepared(pr, head, rpmRun)` after
 activation. The writer chooses the attempt and current base. Both signers
 read the trusted preparation record through the Git Worker's read-only
@@ -1043,6 +1055,10 @@ The existing queue controller still verifies the RPM bytes and both
 architectures. Missing or stale preparation blocks signing. The first
 direct path supports one commit directly on the current base. Keep
 rebased changes and infrastructure on the GitHub merge queue.
+
+The validator archives each accepted proof under
+`landings/<scope>/<commit>/<attempt>` in both buckets. Use the attempt ID
+when inspecting a retry. Older records at the commit path stay intact.
 
 The confirmation Worker accepts only GitHub Actions identities from the
 main queue and release workflows. The token audience binds the PR and
