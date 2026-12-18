@@ -371,6 +371,8 @@ class Integration(unittest.TestCase):
             queue.prepare(self.state, pull)
         self.assertEqual(queue.all_references(self.state), set())
         self.assertEqual(self.state['ready']['7']['lint'], 42)
+        tree = self.state['ready']['7']['tree']
+        self.assertIsNone(integration.lint_run(self.state, self.base, tree))
         with patch.object(production, 'receipt', return_value={}), patch.object(github, 'queued_source') as marker:
             with self.assertRaisesRegex(ValueError, 'unknown main tree'):
                 production.advance(self.state, head, 'url', lambda *args: False)
