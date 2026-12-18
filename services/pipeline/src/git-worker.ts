@@ -27,6 +27,7 @@ const positiveId = z
   .transform(Number)
   .pipe(z.int().positive());
 const environment = z.object({
+  REQUIRED_APPROVALS: z.enum(["0", "1"]).optional(),
   GITHUB_ACTIONS_READ: z.literal("true").optional(),
   GITHUB_REPOSITORY_NODE_ID: z.string().trim().min(1),
   GITHUB_APP_CLIENT_ID: z.string().trim().min(1),
@@ -113,6 +114,7 @@ export function gitWorker(
             branch: config.GITHUB_BRANCH,
             token: activeCredential.token,
             requiredChecks: config.requiredChecks,
+            requiredApprovals: config.REQUIRED_APPROVALS === "0" ? 0 : 1,
           },
           heads,
           sendBefore,

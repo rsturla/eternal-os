@@ -30,6 +30,7 @@ export interface RepositoryConfig {
   // The installed policy. The list is explicit. An empty list means that no
   // checks are required. There is no fallback for a missing list.
   requiredChecks: readonly RequiredCheck[];
+  requiredApprovals?: 0 | 1;
 }
 
 const deadlineHit = Symbol("deadline");
@@ -58,7 +59,7 @@ export interface PullRequest {
   isDraft?: boolean;
   baseRefName?: string;
   headRefOid?: string;
-  reviewDecision?: string;
+  reviewDecision?: string | null;
   author?: { login?: string };
   latestOpinionatedReviews?: {
     pageInfo?: { hasNextPage?: boolean };
@@ -200,11 +201,21 @@ export function checkVerdict(
   return incomplete ? "unavailable" : "approved";
 }
 
+export function productionChecks(required: readonly RequiredCheck[]) {
+  return ["Commits", "Lint / Lint", "RPM freshness", rpmCheck.name].every(
+    (name) =>
+      required.some(
+        (check) => check.name === name && check.appId === rpmCheck.appId,
+      ),
+  );
+}
+
 export function reviewVerdict(
   phase: Phase,
   branch: string,
   head: string,
   pr: PullRequest | null | undefined,
+  requiredApprovals: 0 | 1 = 1,
 ): Exclude<Approvals, "expired"> {
   if (!pr) return "unavailable";
   // GitHub can mark a PR merged as soon as its head reaches the branch.
@@ -212,7 +223,11 @@ export function reviewVerdict(
   if ((!landed && pr.state !== "OPEN") || pr.isDraft !== false)
     return "rejected";
   if (pr.baseRefName !== branch || pr.headRefOid !== head) return "rejected";
-  if (pr.reviewDecision !== "APPROVED") return "rejected";
+  if (
+    pr.reviewDecision !== "APPROVED" &&
+    !(requiredApprovals === 0 && pr.reviewDecision === null)
+  )
+    return "rejected";
   const author = pr.author?.login;
   if (!author) return "rejected";
   const reviews = pr.latestOpinionatedReviews;
@@ -221,6 +236,10 @@ export function reviewVerdict(
   if (reviews.pageInfo.hasNextPage !== false) return "unavailable";
   if (reviews.nodes.some((r) => r.state === "CHANGES_REQUESTED"))
     return "rejected";
+  if (requiredApprovals === 0)
+    return reviews.nodes.every((r) => r.state === "APPROVED")
+      ? "approved"
+      : "unavailable";
   // Only a human, other than the PR author, on the exact head commit counts.
   const fresh = reviews.nodes.some(
     (r) =>
@@ -262,7 +281,12 @@ export async function checkApprovals(
     );
   }
   const rpm = config.requiredChecks.some((c) => c.evidence === "rpm-workflow");
-  if (rpm)
+  if (config.requiredApprovals === 0)
+    requireState(
+      productionChecks(config.requiredChecks),
+      "missing production checks",
+    );
+  if (rpm || config.requiredApprovals === 0)
     requireState(
       config.repositoryId === rpmRepository &&
         config.repository === "rsturla/eternal-os" &&
@@ -318,7 +342,13 @@ export async function checkApprovals(
     let incomplete = false;
     for (const [i, h] of heads.entries()) {
       const pr = repository[`p${i}`] as PullRequest | null | undefined;
-      const approval = reviewVerdict(phase, config.branch, h.head, pr);
+      const approval = reviewVerdict(
+        phase,
+        config.branch,
+        h.head,
+        pr,
+        config.requiredApprovals,
+      );
       const checks = checkVerdict(config.requiredChecks, h.head, pr, h.pr);
       if (approval === "rejected" || checks === "rejected") return "rejected";
       if (approval !== "approved" || checks !== "approved") incomplete = true;

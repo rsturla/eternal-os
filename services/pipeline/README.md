@@ -1,7 +1,7 @@
 # Pipeline validation, admission and release
 
 This is a partial implementation of the handoff in the
-[replacement pipeline](../../docs/pipeline/README.md). Production is unchanged.
+[replacement pipeline](../../docs/pipeline/README.md). The existing merge queue and release workflows remain authoritative.
 
 ## Observe production PRs without writing to GitHub
 
@@ -115,6 +115,16 @@ temporary key pairs. Git transport tests use disposable local repositories.
 Only the test bundle exposes internal methods over HTTP. The bundle command does a dry run.
 
 ## Preview GitHub pull requests
+
+The [production intake](intake-production.jsonc) subscribes to pull request
+events for `rsturla/eternal-os`. Its public endpoint accepts signed events
+at `/github`. Give it its own webhook secret and a fine-grained token
+with pull request read access for this repository. An unauthenticated
+GitHub read from shared Worker egress can exhaust the public quota.
+Verify the webhook ping returns 204 and a PR delivery returns 202,
+then check the private preview result or terminal `pr-preview` log.
+The production intake has no build queue or writer binding. To stop
+new events, disable this webhook in the repository settings.
 
 The default intake configuration has no build queue, writer, signing or
 publishing bindings.
@@ -989,6 +999,19 @@ reply. Keep force pushes and deletion blocked even for the writer App.
 
 ## Before deployment
 
+### Match production review policy
+
+Set `REQUIRED_APPROVALS` to `"0"` on the private Git Worker only for
+`rsturla/eternal-os` on `main`. The default is one independent human
+approval on the exact reviewed head. Zero requires all four checks from
+GitHub Actions App 15368, including Commits, Lint / Lint, RPM freshness
+and RPM transaction. Configure RPM transaction as described below.
+Explicit change requests, incomplete review evidence and a GitHub
+decision requiring review still block landing. The branch audit flags
+drift away from this policy. The read-only sampler uses zero when the
+four required check identities match. Signed build evidence remains
+mandatory for all admissions.
+
 ### Trial an app-owned RPM workflow check
 
 The private Git Worker supports an opt-in alternative for the classic
@@ -1065,8 +1088,8 @@ Before enabling a deployment, verify all of the following.
 
 - Only the writer can reach the Git Worker through an authenticated
   private binding. Requests from other services must fail.
-- Branch rules require approvals, dismiss stale reviews and enforce owner
-  requirements. Only the writer can advance the branch. Test that even
+- Branch rules match the installed approval count and owner review policy
+  and dismiss stale reviews. Only the writer can advance the branch. Test that even
   the writer cannot delete the branch or force a divergent update.
 - The installed check list matches branch policy. Test a late withdrawal
   and verify the publisher refuses an unconfirmed tip. Before publishing,

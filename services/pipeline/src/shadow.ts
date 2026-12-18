@@ -6,6 +6,7 @@ import {
   buildQuery,
   checkVerdict,
   reviewVerdict,
+  productionChecks,
   type PullRequest,
   type RequiredCheck,
 } from "./approvals.ts";
@@ -255,7 +256,13 @@ function observe(
         ? "direct-child"
         : "needs-preparation";
   const evidence = pr as PullRequest;
-  const review = reviewVerdict("admission", branch, head, evidence);
+  const review = reviewVerdict(
+    "admission",
+    branch,
+    head,
+    evidence,
+    productionChecks(required) ? 0 : 1,
+  );
   const checks = checkVerdict(required, head, evidence);
   return {
     pr: pr.number,

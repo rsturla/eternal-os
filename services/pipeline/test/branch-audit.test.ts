@@ -50,3 +50,34 @@ test("exposes conflicting queues, extra writers and missing review protections",
     "no classic branch protection",
   ]);
 });
+
+test("production zero-approval audit still detects policy drift and missing checks", () => {
+  const names = ["Commits", "Lint / Lint", "RPM freshness", "RPM transaction"];
+  const target = {
+    ...base,
+    required_pull_request_reviews: {
+      required_approving_review_count: 0,
+      require_code_owner_reviews: false,
+      dismiss_stale_reviews: true,
+    },
+    required_status_checks: {
+      checks: names.map((context) => ({ context, app_id: 15368 })),
+    },
+  };
+  const audit = () =>
+    branchAudit(
+      target,
+      [],
+      names.map((name) => ({ name, app: { id: 15368 } })),
+      "writer",
+      true,
+    );
+  assert.deepEqual(audit(), []);
+  target.required_status_checks.checks.pop();
+  assert.deepEqual(audit(), ["missing production checks"]);
+  target.required_pull_request_reviews.required_approving_review_count = 1;
+  assert.deepEqual(audit(), [
+    "production approval policy changed",
+    "missing production checks",
+  ]);
+});
