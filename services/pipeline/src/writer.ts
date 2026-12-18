@@ -10,6 +10,7 @@ import {
   type Candidate,
   type Admission,
 } from "./evidence.ts";
+import type { EvidenceReader } from "./production-git.ts";
 import type Validator from "./validator.ts";
 import { gitHttpOrigin, result, type Send } from "./git-contract.ts";
 import { verifyRecovery, type Recovery } from "./recovery.ts";
@@ -54,6 +55,7 @@ type Env = Trust & {
   GIT_SECRET: string;
   RECOVERY_KEY?: string;
   WRITER_MODE?: string;
+  EVIDENCE?: Service<EvidenceReader>;
 };
 
 const gitSecretPattern = /^[0-9a-f]{64}$/;
@@ -526,6 +528,38 @@ export default class Writer extends WorkerEntrypoint<
     QUEUE: DurableObjectNamespace<MergeQueue>;
   }
 > {
+  async scheduled(controller: ScheduledController) {
+    controller.noRetry();
+    const { WRITER_MODE: mode, EVIDENCE } = this.env;
+    requireState(
+      EVIDENCE && (mode === "observe" || mode === "active"),
+      "automatic admission disabled",
+    );
+    if (mode === "active") {
+      const state = await this.status();
+      if (state.intent || state.frozen || state.head) return;
+    }
+    const next = await EVIDENCE.next(mode);
+    if (!next) return;
+    const { pr, head, rpmRun } = next;
+    let outcome: Outcome | "rehearsed";
+    if (mode === "observe") {
+      await this.rehearsePrepared(pr, head, rpmRun);
+      outcome = "rehearsed";
+    } else {
+      if ((await this.status()).base === head) return;
+      outcome = await this.landPrepared(pr, head, rpmRun);
+    }
+    console.info(
+      JSON.stringify({
+        event: "automatic-admission",
+        pr,
+        head,
+        rpmRun,
+        outcome,
+      }),
+    );
+  }
   // Read the live branch without initializing a queue against a moving base.
   async branchTip() {
     return readTip(this.env);
@@ -609,7 +643,11 @@ export default class Writer extends WorkerEntrypoint<
     }
     // Once admission starts, only the existing reconciliation path can
     // determine whether dispatch occurred.
-    return this.admit(candidate.attempt);
+    const result = await this.admit(candidate.attempt);
+    // This single-change controller must sign fresh evidence on the next tick.
+    // Unavailability proves dispatch never happened. A thrown send stays locked.
+    if (result === "unavailable") await queue.invalidate(candidate.attempt);
+    return result;
   }
   // Stamp at ingress so waiting for the branch object consumes the same budget.
   async admit(attempt: number): Promise<Outcome> {

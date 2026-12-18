@@ -1045,8 +1045,36 @@ base fails the rehearsal. Both signers use a separate rehearsal audience.
 The validator returns the root and snapshot digests. It never stages these
 signatures or reserves a queue position.
 
-A private controller can call `landPrepared(pr, head, rpmRun)` after
-activation. The writer chooses the attempt and current base. Both signers
+### Automatic admission
+
+The production writer runs once a minute. It reads the preparation
+record through the private Git Worker. It skips unpublished generations
+and stale bases. Each tick considers at most three ready entries in
+rotation and selects at most one. In `observe` mode the writer rehearses
+the signatures. It cannot stage records or push. The event
+`automatic-admission` records the PR, head, RPM run and outcome.
+
+In `active` mode the scheduler requires an explicit request. For a
+single commit on the current main tip, p5 (GitHub user ID 46304672)
+can leave a new PR comment containing only `/land <full-head-sha>`.
+Use the 40 lowercase hexadecimal characters of the commit ID. The
+comment must be the latest PR comment, unedited, less than 30 minutes
+old, and from an owner, member or collaborator. GitHub auto-merge and
+merge queue entries exclude the PR. Another comment withdraws the
+request while it remains the latest. Deleting that newer comment can
+expose the previous command again. Delete the command itself to revoke
+it. The review signer checks again before signing. A change after that
+check cannot cancel an in-flight push.
+
+Keep the scheduler in observation mode until the App can update main
+under the required checks, competing writers are fenced and the queue
+is initialized on the confirmed base. A pending or frozen intent stops
+new admissions. A definite pre-dispatch outage discards the automatic
+proposal so the next tick can collect fresh evidence. If a crash leaves
+an unsent proposal in the queue, inspect it before invalidating it.
+
+The scheduler calls `landPrepared(pr, head, rpmRun)` after activation.
+The writer chooses the attempt and current base. Both signers
 read the trusted preparation record through the Git Worker's read-only
 evidence entrypoint. The review check validates the PR and its four
 required checks. The verifier compares the original commit, preparation

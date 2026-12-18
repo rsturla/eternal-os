@@ -7,17 +7,14 @@ import { currentPreparation, statement } from "./prepared-release.ts";
 import { verifyRelease } from "./release-evidence.ts";
 export { default } from "./git-worker.ts";
 
-// Only the two private signers get this read-only binding. No arbitrary URL,
+import { requested, selectPrepared } from "./automatic.ts";
+// The writer and signers share this read-only binding. No arbitrary URL,
 // raw GitHub response, token or ref mutation crosses the RPC boundary.
 export class EvidenceReader extends WorkerEntrypoint<
   GitWorkerEnv & { PREPARATIONS: Pick<Fetcher, "fetch"> }
 > {
-  async check(input: unknown, role: "review" | "verifier") {
+  async #token() {
     const env = parseGitWorkerConfig(this.env);
-    const prepared = await currentPreparation(
-      input,
-      this.env.PREPARATIONS.fetch.bind(this.env.PREPARATIONS),
-    );
     const { token } = await installationToken({
       clientId: env.GITHUB_APP_CLIENT_ID,
       installationId: env.GITHUB_INSTALLATION_ID,
@@ -26,12 +23,35 @@ export class EvidenceReader extends WorkerEntrypoint<
       actionsRead: true,
       readOnly: true,
     });
+    return token;
+  }
+  async next(mode: "observe" | "active") {
+    requireState(mode === "observe" || mode === "active", "invalid mode");
+    const reply = await this.env.PREPARATIONS.fetch(
+      "https://preparations.internal/integration",
+      { method: "GET", redirect: "manual", signal: AbortSignal.timeout(5000) },
+    );
+    requireState(reply.ok, "cannot read preparation");
+    return selectPrepared(await reply.json(), mode, () => this.#token());
+  }
+  async check(input: unknown, role: "review" | "verifier", rehearsal = false) {
+    const env = parseGitWorkerConfig(this.env);
+    const prepared = await currentPreparation(
+      input,
+      this.env.PREPARATIONS.fetch.bind(this.env.PREPARATIONS),
+    );
+    const token = await this.#token();
     if (role === "review") {
       const head = prepared.change.heads[0]!;
       requireState(
         (await githubRpmRun(token)(head.pr, head.head)) === head.rpmRun,
         "wrong RPM run",
       );
+      if (!rehearsal)
+        requireState(
+          await requested(token, head.pr, head.head, prepared.change.parent),
+          "missing landing request",
+        );
       const result = await checkApprovals(
         {
           token,

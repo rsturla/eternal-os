@@ -11,7 +11,13 @@
       "VERIFIER_KEY"
     ]
   },
+  "triggers": { "crons": ["* * * * *"] },
   "services": [
+    {
+      "binding": "EVIDENCE",
+      "service": "eternal-pipeline-git-production",
+      "entrypoint": "EvidenceReader"
+    },
     {
       "binding": "GIT",
       "service": "eternal-pipeline-git-production"

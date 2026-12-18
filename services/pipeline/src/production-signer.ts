@@ -33,7 +33,7 @@ export default class Signer extends WorkerEntrypoint<SignerEnv> {
       ROLE === "review" || ROLE === "verifier",
       "invalid signing role",
     );
-    const admission = await EVIDENCE.check(candidate, ROLE);
+    const admission = await EVIDENCE.check(candidate, ROLE, rehearsal);
     requireState(admission.policy === POLICY, "wrong signing policy");
     return new SignJWT({ admission })
       .setProtectedHeader({ alg: "ES256" })
