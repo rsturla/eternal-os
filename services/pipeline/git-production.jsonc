@@ -1,0 +1,27 @@
+{
+  "name": "eternal-pipeline-git-production",
+  "main": "src/git-worker.ts",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "secrets": {
+    "required": [
+      "GIT_SECRET",
+      "GITHUB_APP_PRIVATE_KEY"
+    ]
+  },
+  "vars": {
+    "GITHUB_REPOSITORY": "rsturla/eternal-os",
+    "GITHUB_BRANCH": "main",
+    "GITHUB_REPOSITORY_ID": "1449535699",
+    "GITHUB_REPOSITORY_NODE_ID": "R_kgDOVmYo0w",
+    "GITHUB_APP_CLIENT_ID": "Iv23liSH25tMJjfjWBKL",
+    "GITHUB_INSTALLATION_ID": "193177001",
+    "REQUIRED_APPROVALS": "0",
+    "GITHUB_ACTIONS_READ": "true",
+    "REQUIRED_CHECKS": "[{\"name\":\"Commits\",\"appId\":15368},{\"name\":\"Lint / Lint\",\"appId\":15368},{\"name\":\"RPM freshness\",\"appId\":15368},{\"name\":\"RPM transaction\",\"appId\":15368,\"evidence\":\"rpm-workflow\"}]"
+  }
+}
