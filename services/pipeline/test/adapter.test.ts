@@ -4,11 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
-import {
-  parseAdapterConfig,
-  startAdapter,
-  type RotatingService,
-} from "../src/adapter.ts";
+import { parseAdapterConfig, startAdapter } from "../src/adapter.ts";
 
 const validEnvironment = {
   GIT_DIR_PATH: "/srv/repo.git",
@@ -47,48 +43,33 @@ function fakeServer() {
 
 function fixtures() {
   const server = fakeServer();
-  const refreshes: Array<Promise<void> | Error> = [];
   const loads: unknown[] = [];
   const reports: string[] = [];
-  const timers: Array<{ run: () => void }> = [];
   const signalListeners: Array<() => void | Promise<void>> = [];
   let serviceTarget: unknown;
-  let serviceLoad: (() => Promise<unknown>) | undefined;
-  let service: RotatingService;
-  let serverFetch: RotatingService["fetch"] | undefined;
+  let serverFetch: ((request: Request) => Promise<Response>) | undefined;
   let serverSecret: string | undefined;
   let listened = false;
-  let currentRefresh = 0;
-  let refreshCount = 0;
-
-  service = {
-    fetch: async () => new Response("fixture"),
-    refresh: async () => {
-      await serviceLoad?.();
-      refreshCount++;
-      const refresh = refreshes[currentRefresh];
-      currentRefresh++;
-      if (refresh instanceof Error) throw refresh;
-      return refresh ?? Promise.resolve();
-    },
-  };
-
   return {
-    service,
+    async read() {
+      assert.ok(serverFetch);
+      return serverFetch(
+        new Request("https://git.internal/read", { method: "POST" }),
+      );
+    },
     get serviceTarget() {
       return serviceTarget;
     },
     server,
-    refreshes,
+
     loads,
     reports,
-    timers,
+
     signalListeners,
     assertStarted() {
       assert.equal(listened, true);
-      assert.equal(timers.length, 1);
+
       assert.equal(server.closed, false);
-      assert.equal(refreshCount, 1);
     },
     options: {
       env: validEnvironment,
@@ -101,12 +82,14 @@ function fixtures() {
         loads.push(config);
         return { token: "installation-token", expiresAt: Date.now() + 60_000 };
       },
-      makeService: (target: unknown, load: () => Promise<unknown>) => {
+      makeService: (target: unknown) => {
         serviceTarget = target;
-        serviceLoad = load;
-        return service;
+        return async () => new Response("fixture");
       },
-      makeServer: (fetch: RotatingService["fetch"], secret: string) => {
+      makeServer: (
+        fetch: (request: Request) => Promise<Response>,
+        secret: string,
+      ) => {
         serverFetch = fetch;
         serverSecret = secret;
         return server as unknown as Server;
@@ -120,17 +103,6 @@ function fixtures() {
         server.closed = true;
       },
       report: (message: string) => reports.push(message),
-      scheduler: {
-        setInterval: (callback: () => void, intervalMs: number) => {
-          assert.equal(intervalMs, 60_000);
-          const timer = { run: callback };
-          timers.push(timer);
-          return timer;
-        },
-        clearInterval: (timer: unknown) => {
-          assert.equal(timer, timers.at(-1));
-        },
-      },
       signals: {
         once: (_signal: "SIGTERM", listener: () => void | Promise<void>) => {
           signalListeners.push(listener);
@@ -189,11 +161,13 @@ test("validates the explicit adapter configuration strictly", () => {
   }
 });
 
-test("refreshes before listening and composes the token loader", async () => {
+test("loads a scoped token only when handling a request", async () => {
   const fixture = fixtures();
   const running = await startAdapter(fixture.options);
   fixture.assertStarted();
   fixture.verifyServer();
+  assert.equal(fixture.loads.length, 0);
+  assert.equal(await (await fixture.read()).text(), "fixture");
   assert.deepEqual(fixture.serviceTarget, {
     gitDir: "/srv/repo.git",
     branch: "release/1.0",
@@ -203,7 +177,7 @@ test("refreshes before listening and composes the token loader", async () => {
 
   await running.stop();
   assert.equal(fixture.server.closed, true);
-  assert.equal(fixture.timers.length, 1);
+
   assert.deepEqual(fixture.signalListeners, []);
   assert.deepEqual(fixture.loads, [
     {
@@ -215,43 +189,22 @@ test("refreshes before listening and composes the token loader", async () => {
   ]);
 });
 
-test("a failed first refresh never starts the server", async () => {
+test("a token failure affects only that request", async () => {
   const fixture = fixtures();
-  let serverStarted = false;
-  const failingOptions = {
+  let attempts = 0;
+  const running = await startAdapter({
     ...fixture.options,
-    makeService: () => {
-      return {
-        fetch: async () => new Response(null),
-        refresh: async () => {
-          throw new Error("token failure with private-key");
-        },
-      } satisfies RotatingService;
+    loadToken: async () => {
+      if (++attempts === 1) throw new Error("secret installation-token");
+      return { token: "next", expiresAt: Date.now() + 60_000 };
     },
-    makeServer: () => {
-      serverStarted = true;
-      return fixture.server as unknown as Server;
-    },
-  };
-
-  await assert.rejects(startAdapter(failingOptions), {
-    message: "token failure with private-key",
   });
-  assert.equal(serverStarted, false);
-  assert.equal(fixture.timers.length, 0);
-});
-
-test("scheduled refresh failures use generic reporting", async () => {
-  const fixture = fixtures();
-  fixture.refreshes.push(
-    Promise.resolve(),
-    new Error("secret installation-token"),
-  );
-  const running = await startAdapter(fixture.options);
-  fixture.timers[0]!.run();
-
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(fixture.reports, ["adapter refresh failed"]);
+  const failed = await fixture.read();
+  assert.equal(failed.status, 503);
+  assert.equal(await failed.json(), "unavailable");
+  assert.equal(attempts, 1);
+  assert.equal(await (await fixture.read()).text(), "fixture");
+  assert.equal(attempts, 2);
   await running.stop();
 });
 

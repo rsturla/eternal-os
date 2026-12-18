@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Log, LogLevel } from "miniflare";
 import { SignJWT, generateKeyPair, exportSPKI } from "jose";
 import { signRecovery } from "../src/sign-recovery.ts";
-import { rotatingService } from "../src/rotating-service.ts";
+import { withInstallationToken } from "../src/git-handler.ts";
 import { gitService } from "../src/git-service.ts";
 import { gitOrigin } from "../src/git-contract.ts";
 import type { Git } from "../src/git.ts";
@@ -519,7 +519,7 @@ test("alarm scheduling failure leaves no intent and never sends", async (t) => {
   assert.equal(await call("git", "pushCount"), 0);
 });
 
-test("an alarm confirms a pending push after credential rotation", async (t) => {
+test("an alarm confirms a pending push after token issuance recovers", async (t) => {
   let remote = base;
   let pushes = 0;
   const git: Git = {
@@ -530,40 +530,22 @@ test("an alarm confirms a pending push after credential rotation", async (t) => 
       return "accepted";
     },
   };
-  let token = "original";
-  const adapter = rotatingService(
-    {
-      gitDir: "/unused",
-      branch: "main",
-      repository: "fixture/repo",
-      requiredChecks: [],
+  let afterPush = 0;
+  const adapter = withInstallationToken(
+    async () => {
+      // Let the trusted read succeed, then fail token issuance for /verify.
+      if (pushes && ++afterPush === 2) throw new Error("token unavailable");
+      return { token: "test", expiresAt: Date.now() + 60_000 };
     },
-    async () => ({
-      token,
-      expiresAt: Date.now() + (token === "original" ? 120_000 : 3600_000),
-    }),
-    (_, credential) =>
-      gitService(git, async (_heads, _deadline, phase) =>
-        phase === "confirmation" && credential.token === "original"
-          ? "unavailable"
-          : "approved",
-      ),
+    () => gitService(git, async () => "approved"),
   );
-  await adapter.refresh();
-  const worker = await runtime(
-    undefined,
-    verifier.publicKey,
-    false,
-    adapter.fetch,
-  );
+  const worker = await runtime(undefined, verifier.publicKey, false, adapter);
   t.after(() => worker.mf.dispose());
   const { call } = worker;
   await call("initialize");
   const a = await call("propose", 1, proposed(1));
   await call("stage", 1, await proof(a));
   assert.equal(await call("admit", 1), "locked");
-  token = "renewed";
-  await adapter.refresh();
   await runAutomaticAlarm(worker);
   assert.equal((await call("status")).base, a.commits[0]);
   assert.equal(pushes, 1);

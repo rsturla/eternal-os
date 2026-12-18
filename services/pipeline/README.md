@@ -839,22 +839,20 @@ installation to the sandbox and grant contents write plus read access to
 pull requests, checks and statuses. The private key can mint tokens for
 other installations of the same App, so use a dedicated staging App.
 
-When migrating an existing sandbox, pause admission, remove the old
-`GITHUB_INSTALLATION_TOKEN` and `GITHUB_INSTALLATION_TOKEN_EXPIRES_AT`
-secrets and revoke the previous token or wait for it to expire.
+Each authenticated Git request obtains one repository-scoped installation
+token. A push uses the same token for the approval check and conditional
+update. Token issuance counts against the two-second dispatch budget.
+The Worker stores no tokens between requests. The v2 migration removes
+the old Credential Durable Object and its cached tokens. Verify the Git
+Worker has no cron triggers after upgrading.
 
-Once a minute the Git Worker checks whether the installation token has
-five minutes or less remaining. Its private Durable Object holds the
-current token across restarts. A failed renewal leaves that token in place.
-Alert on failed cron events in Workers Observability. With 30 seconds or less remaining the adapter
-stops using the token. A push reply of HTTP 200 with `unavailable` confirms
-that no write started. Reads and verification return HTTP 503. Pending landings
-stay locked until the writer can read and verify them again. Requests
-never mint credentials or retry a mutation.
+If issuance fails or the token has 30 seconds or less remaining, a push
+returns HTTP 200 with `unavailable` to confirm no write began. Reads and
+verification return HTTP 503. Pending landings stay locked until the writer
+can read and verify them again. Reconciliation never repeats the push.
 
-Wait for the first successful scheduled run and check the branch through
-the writer before admitting work. Repeat this check after changing the
-App, installation or repository. A new target starts without a token.
+Check the branch through the writer before admitting work and after
+changing the App, installation or repository.
 
 In the private sandbox, use a disposable branch and existing commits
 A → B → C. Advance A to B. Try A to C again while the branch points to B.
@@ -869,7 +867,7 @@ as the only branch updater. Follow [uncertain push handling](#if-a-push-fails).
 A delayed write may still arrive. Signed recovery only applies to a frozen
 landing after a failed recheck. It cannot clear an uncertain push.
 
-Before rollout, prove safe recovery, App permissions, live token renewal,
+Before rollout, prove safe recovery, App permissions, live token issuance,
 API quota and dispatch latency under load. Keep the Node path available until then.
 
 ## GitHub adapter
@@ -960,16 +958,10 @@ discover branch rules automatically. Every configured check must succeed
 on every PR head. Missing, ambiguous or incomplete results block dispatch.
 The query reads up to 100 check contexts per PR.
 
-The host obtains a token before listening and refreshes it once a minute
-when needed. Startup failure stops the host.
-The built-in loader limits the GitHub request to ten seconds. Custom
-loaders must also enforce a timeout because concurrent refreshes share
-one pending request. Alert on a stuck refresh or a failed renewal without
-logging credentials. Refresh starts within five minutes of expiry.
-Requests use the current credential while renewal
-runs. In the last 30 seconds the adapter stops accepting work with that
-credential. A successful refresh restores service. The adapter never
-replays a request. The queue reconciles pending pushes on its next alarm.
+The Node adapter uses the same per-request installation tokens as the
+Git Worker. The token request times out after ten seconds. Verify an
+authenticated read before admission because startup only checks local
+configuration and secret files.
 
 The App requests contents write access and read access to pull requests,
 checks and commit statuses for one repository. Exclude
@@ -989,8 +981,8 @@ status on `rsturla/eternal-os` main. Keep all other required checks.
 The RPM entry in `REQUIRED_CHECKS` is
 `{"name":"RPM transaction","appId":15368,"evidence":"rpm-workflow"}`.
 The App needs Actions read access. Set the string variable
-`GITHUB_ACTIONS_READ` to `true` and allow the scheduled refresh to fill
-the separate credential cache. Neither setting is enabled by default.
+`GITHUB_ACTIONS_READ` to `true` to request that permission on each token.
+Neither setting is enabled by default.
 
 The status selects a run. The decision requires a matching GitHub
 Actions suite on the exact head, workflow ID 410486119, the original
@@ -1034,7 +1026,7 @@ until the complete path passes the [launch tests](../../docs/pipeline/implementa
 
 | Blocker | Evidence needed to proceed |
 | --- | --- |
-| Private writer connection unverified in staging | Exercise the private Git Worker from the deployed writer. Prove an unrelated service cannot invoke the writer or reach Git through the binding. Rotate the installation token during a pending push and confirm recovery without another push. |
+| Private writer connection unverified in staging | Exercise the private Git Worker from the deployed writer. Prove an unrelated service cannot invoke the writer or reach Git through the binding. Interrupt token issuance during confirmation, then restore it and confirm recovery without another push. |
 | Branch rules and live approval | In the private sandbox, land an independently approved PR. Reject a stale head, a withdrawn review and a direct update by another identity. Measure dispatch against the two-second deadline. |
 | No production source of signed candidates | Feed a real PR through planning, isolated builds and independent verification. Restore the exact inputs, outputs and signed evidence after losing either store. |
 | No release or operational proof | Publish only a confirmed tip. Rehearse rollback, alert on a stalled or frozen branch and pass the mixed-load tests with both architectures. |

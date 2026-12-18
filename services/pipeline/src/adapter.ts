@@ -6,11 +6,11 @@ import { z } from "zod";
 import { gitServer } from "./git-server.ts";
 import { safeBranch, safeRepository } from "./git.ts";
 import { installationToken, type GithubAppConfig } from "./github-app.ts";
-import { rotatingService } from "./rotating-service.ts";
+import { githubService } from "./git-service.ts";
+import { withInstallationToken } from "./git-handler.ts";
 
 const adapterHost = "127.0.0.1";
 const adapterPort = 8789;
-const refreshIntervalMs = 60_000;
 
 const absolutePath = z.string().refine(isAbsolute);
 const id = z
@@ -36,16 +36,6 @@ const checks = z.array(
   }),
 );
 
-export interface RotatingService {
-  fetch(request: Request): Promise<Response>;
-  refresh(): Promise<void>;
-}
-
-interface Scheduler {
-  setInterval(callback: () => void, intervalMs: number): unknown;
-  clearInterval(timer: unknown): void;
-}
-
 interface SignalHost {
   once(signal: "SIGTERM", listener: () => void | Promise<void>): void;
   off(signal: "SIGTERM", listener: () => void | Promise<void>): void;
@@ -57,15 +47,12 @@ export interface StartAdapterOptions {
   loadToken?: (
     config: GithubAppConfig,
   ) => Promise<{ token: string; expiresAt: number }>;
-  makeService?: (
-    target: Parameters<typeof rotatingService>[0],
-    load: Parameters<typeof rotatingService>[1],
-  ) => RotatingService;
-  makeServer?: (fetch: RotatingService["fetch"], secret: string) => Server;
+  makeService?: typeof githubService;
+  makeServer?: typeof gitServer;
   listen?: (server: Server) => Promise<void>;
   close?: (server: Server) => Promise<void>;
   report?: (message: string) => void;
-  scheduler?: Scheduler;
+
   signals?: SignalHost;
 }
 
@@ -132,15 +119,11 @@ export async function startAdapter({
   env = process.env,
   readFile: read = readCredential,
   loadToken = installationToken,
-  makeService = rotatingService,
+  makeService = githubService,
   makeServer = gitServer,
   listen = listenOnLoopback,
   close = closeServer,
   report = (message) => console.error(message),
-  scheduler = {
-    setInterval: (callback, intervalMs) => setInterval(callback, intervalMs),
-    clearInterval: (timer) => clearInterval(timer as NodeJS.Timeout),
-  },
   signals = process,
 }: StartAdapterOptions = {}): Promise<RunningAdapter> {
   const config = parseAdapterConfig(env);
@@ -166,20 +149,17 @@ export async function startAdapter({
     repositoryId: config.repositoryId,
     privateKey,
   };
-  const service = makeService(target, () => loadToken(githubAppConfig));
-  await service.refresh();
-
-  const server = makeServer(service.fetch, secret);
+  const handler = withInstallationToken(
+    () => loadToken(githubAppConfig),
+    (credential) => makeService(target, credential),
+  );
+  const server = makeServer(handler, secret);
   await listen(server);
-  const timer = scheduler.setInterval(() => {
-    void service.refresh().catch(() => report("adapter refresh failed"));
-  }, refreshIntervalMs);
 
   let stopping: Promise<void> | undefined;
   const stop = async () => {
     stopping ??= (async () => {
       signals.off("SIGTERM", stop);
-      scheduler.clearInterval(timer);
       await close(server);
     })();
     return stopping;
