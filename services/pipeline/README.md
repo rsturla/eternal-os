@@ -3,6 +3,32 @@
 This is a partial implementation of the handoff in the
 [replacement pipeline](../../docs/pipeline/README.md). Production is unchanged.
 
+## Observe production PRs without writing to GitHub
+
+Run `npm run --silent shadow` to sample open PRs targeting
+`rsturla/eternal-os` on `main`. Set `GITHUB_READ_TOKEN` to a read-only
+token or use an authenticated GitHub CLI session. The sampler reads the
+protected branch's required check identities and a paged GraphQL query
+for PR metadata, reviews and head checks. It never checks out PRs, runs
+their code, sends mutations or calls the writer, queue or publisher.
+
+Each successful invocation prints one JSON line. Append it to a private
+file outside the checkout. Compare observations by PR number, base and
+head. `exclusion` explains why a PR is outside single-change intake.
+`ci` is GitHub's aggregate head status. `review` and `checks` apply the
+same evidence rules used during admission. `classicStatuses` identifies
+matching names reported as commit statuses. `missingEvidence` also
+includes pending, ambiguous and incomplete results. `wouldPass` covers
+only these metadata checks. It cannot authorize a merge or establish
+ancestry, reproducibility, recipe test results or publication readiness.
+
+The sampler stops on failed requests, GraphQL errors, duplicate PRs,
+inconsistent head IDs or more than 200 PRs. No partial report is emitted.
+Each page is a separate observation. A missing interval is a monitoring
+gap. For recurring trials, run a fixed copy under a time-limited local
+timer and inspect failed invocations in its journal. The repository
+does not install a scheduler or start a production workflow.
+
 ## Try it
 
 Use Node 26 in this directory.
