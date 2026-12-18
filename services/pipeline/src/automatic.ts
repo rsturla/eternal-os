@@ -20,7 +20,8 @@ const intent = z.object({
         state: z.literal("OPEN"),
         isDraft: z.literal(false),
         baseRefName: z.literal("main"),
-        baseRefOid: sha,
+        // baseRefOid can still describe the PR's original base after main advances.
+        baseRef: z.object({ target: z.object({ oid: sha }) }),
         headRefOid: sha,
         mergeQueueEntry: z.null(),
         autoMergeRequest: z.null(),
@@ -66,7 +67,7 @@ async function command(
     },
     body: JSON.stringify({
       query: `query($pr:Int!){repository(owner:"rsturla",name:"eternal-os"){
- id pullRequest(number:$pr){id headRepository{id} headRefName ${checkProtection ? "headRef{branchProtectionRule{id}}" : ""} number state isDraft baseRefName baseRefOid headRefOid
+ id pullRequest(number:$pr){id headRepository{id} headRefName ${checkProtection ? "headRef{branchProtectionRule{id}}" : ""} number state isDraft baseRefName baseRef{target{oid}} headRefOid
  mergeQueueEntry{id} autoMergeRequest{enabledAt}
  comments(last:1){nodes{id author{__typename ... on User{databaseId}} authorAssociation body createdAt lastEditedAt}}
  }}}`,
@@ -81,7 +82,7 @@ async function command(
   const age = Date.now() - Date.parse(comment.createdAt);
   return pull.number === pr &&
     pull.headRefOid === head &&
-    pull.baseRefOid === parent &&
+    pull.baseRef.target.oid === parent &&
     comment.body === "/land " + head &&
     age >= 0 &&
     age < 1800000
@@ -120,7 +121,7 @@ function refreshTarget(
   return {
     pr: pull.number,
     head: pull.headRefOid,
-    base: pull.baseRefOid,
+    base: pull.baseRef.target.oid,
     comment,
     pullId: pull.id,
     branch,

@@ -15,7 +15,9 @@ function reply(fields = {}, note = {}, extra = {}) {
   return async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
     assert.equal(url, "https://api.github.com/graphql");
     assert.equal(init?.redirect, "manual");
-    assert.deepEqual(JSON.parse(String(init?.body)).variables, { pr: 3 });
+    const { query, variables } = JSON.parse(String(init?.body));
+    assert.deepEqual(variables, { pr: 3 });
+    assert.match(query, /baseRef\{target\{oid\}\}/);
     return Response.json({
       data: {
         repository: {
@@ -25,7 +27,7 @@ function reply(fields = {}, note = {}, extra = {}) {
             state: "OPEN",
             isDraft: false,
             baseRefName: "main",
-            baseRefOid: base,
+            baseRef: { target: { oid: base } },
             headRefOid: head,
             mergeQueueEntry: null,
             autoMergeRequest: null,
@@ -47,7 +49,8 @@ test("only the latest unedited maintainer command on the exact open PR permits a
     { state: "CLOSED" },
     { isDraft: true },
     { baseRefName: "dev" },
-    { baseRefOid: head },
+    { baseRef: { target: { oid: head } } },
+    { baseRef: null },
     { headRefOid: base },
     { mergeQueueEntry: { id: "1" } },
     { autoMergeRequest: {} },
@@ -130,6 +133,15 @@ test("only active mode can select a prepared, linear, same-repository branch for
     mode: "active" | "observe" = "active",
   ) => selectPrepared({ state: record }, mode, async () => "test", request);
   assert.deepEqual(await select(behind()), { refresh: target });
+  assert.deepEqual(await select(behind({ baseRefOid: ancestor })), {
+    refresh: target,
+  });
+  assert.equal(
+    await select(
+      behind({ baseRefOid: base, baseRef: { target: { oid: ancestor } } }),
+    ),
+    null,
+  );
   assert.equal(await select(behind(), "observe"), null);
   for (const fields of [
     { headRepository: { id: "other" } },
@@ -188,7 +200,8 @@ test("a fresh exact command authorizes one expected-head rebase and never a merg
 test("withdrawn or changed commands and moved branches stop before the mutation", async () => {
   for (const fields of [
     { headRefOid: base },
-    { baseRefOid: head },
+    { baseRef: { target: { oid: head } } },
+    { baseRef: null },
     { headRef: null },
     { headRef: { branchProtectionRule: { id: "rule" } } },
     { id: "other" },
