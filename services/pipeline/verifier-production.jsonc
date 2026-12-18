@@ -1,0 +1,24 @@
+{
+  "name": "eternal-pipeline-verifier-production",
+  "main": "src/production-signer.ts",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "SCOPE": "production/rsturla/eternal-os/main",
+    "POLICY": "3cd56ba113061bab3e78a5a1740005ff9d5f94fa41953d28d9d27f5a1223f7c5",
+    "ROLE": "verifier"
+  },
+  "secrets": {
+    "required": [
+      "SIGNING_KEY"
+    ]
+  },
+  "services": [
+    {
+      "binding": "EVIDENCE",
+      "service": "eternal-pipeline-git-production",
+      "entrypoint": "EvidenceReader"
+    }
+  ]
+}

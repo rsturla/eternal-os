@@ -1,0 +1,8 @@
+{
+  "name":"eternal-pipeline-confirmed-production",
+  "main":"src/confirmed.ts",
+  "compatibility_date":"2026-06-01",
+  "workers_dev":true,
+  "preview_urls":false,
+  "services":[{"binding":"GATE","service":"eternal-pipeline-writer-production","entrypoint":"ReleaseGate"}]
+}

@@ -192,3 +192,19 @@ test("Actions access is read only when requested for workflow checks", async () 
     return Response.json({ token: "t", expires_at });
   });
 });
+
+test("production evidence reads request no write permission", async () => {
+  await installationToken(
+    config({ readOnly: true, actionsRead: true }),
+    async (_, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)).permissions, {
+        actions: "read",
+        pull_requests: "read",
+        checks: "read",
+        statuses: "read",
+        contents: "read",
+      });
+      return Response.json({ token: "test", expires_at });
+    },
+  );
+});

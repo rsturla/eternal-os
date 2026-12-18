@@ -1019,10 +1019,37 @@ secret exclusive to the writer.
 Only `WRITER_MODE=active` enables queue access through the writer. A missing
 or invalid value blocks initialization and admission. Changing the mode
 cannot cancel an update already sent. Keep the queue under observation
-until all pending updates settle. The initial production configuration
-omits the validator and admission keys. Install them and complete the
-deployment checks before activation. Initialize against the current tip
-only after the previous writer stops.
+until all pending updates settle. The production configuration
+connects the validator and keeps admission disabled. Initialize against
+the current tip only after the previous writer stops.
+
+### Validate a prepared production release
+
+Deploy the Git Worker, then the private review and verifier Workers.
+Each signer needs its own ES256 PKCS8 secret `SIGNING_KEY`. Install only
+their SPKI public keys as `REVIEW_KEY` and `VERIFIER_KEY` on the validator
+and writer. Keep the public keys with the deployment records. Deploy
+the validator with both private record buckets, then the writer and
+the confirmation Worker. Call the validator's private `checkBindings()`
+to verify the role, scope, policy, key fingerprints and both bucket reads.
+
+A private controller can call `landPrepared(pr, head, rpmRun)` after
+activation. The writer chooses the attempt and current base. Both signers
+read the trusted preparation record through the Git Worker's read-only
+evidence entrypoint. The review check validates the PR and its four
+required checks. The verifier compares the original commit, preparation
+parents, tree, workflows, release artifact and sealed input digests.
+The existing queue controller still verifies the RPM bytes and both
+architectures. Missing or stale preparation blocks signing. The first
+direct path supports one commit directly on the current base. Keep
+rebased changes and infrastructure on the GitHub merge queue.
+
+The confirmation Worker accepts only GitHub Actions identities from the
+main queue and release workflows. The token audience binds the PR and
+commit. For a direct landing without a merge-group marker, the workflow
+must match the complete preparation against the current confirmed writer
+record. A missing confirmation stops publication. Investigate pending or
+frozen attempts before retrying Release. No receipt permits a branch update.
 
 ## Before deployment
 

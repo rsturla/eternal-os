@@ -564,6 +564,33 @@ export default class Writer extends WorkerEntrypoint<
   async reconcile() {
     return this.#queue.reconcile();
   }
+  // Only a private controller may select a prepared PR. It cannot supply
+  // the artifact digest or select the policy, base or attempt number.
+  async landPrepared(
+    pr: number,
+    head: string,
+    rpmRun: number,
+  ): Promise<Outcome> {
+    const queue = this.#queue;
+    const state = await queue.status();
+    requireState(!state.head && !state.intent && !state.frozen, "queue busy");
+    requireState((await this.branchTip()) === state.base, "main moved");
+    const candidate = await queue.propose(state.version, {
+      parent: state.base,
+      policy: this.env.POLICY,
+      commits: [head],
+      heads: [{ pr, head, rpmRun }],
+    });
+    try {
+      await this.env.VALIDATOR.attest(candidate);
+    } catch (error) {
+      await queue.invalidate(candidate.attempt);
+      throw error;
+    }
+    // Once admission starts, only the existing reconciliation path can
+    // determine whether dispatch occurred.
+    return this.admit(candidate.attempt);
+  }
   // Stamp at ingress so waiting for the branch object consumes the same budget.
   async admit(attempt: number): Promise<Outcome> {
     const intent = await this.#queue.prepare(attempt, Date.now());
