@@ -167,6 +167,7 @@ async function trial(
   result: unknown = run,
   truncated = false,
   jobs: unknown = suite,
+  extra?: (url: string) => Response,
 ) {
   const item = pr(1);
   Object.assign(item.commits.nodes[0]!.commit.statusCheckRollup.contexts, {
@@ -196,6 +197,11 @@ async function trial(
       assert.equal(init?.method, "GET");
       assert.equal(init.redirect, "manual");
       return Response.json(jobs);
+    }
+    if (extra && !String(url).endsWith("/actions/runs/123")) {
+      assert.equal(init?.method, "GET");
+      assert.equal(init.redirect, "manual");
+      return extra(String(url));
     }
     assert.equal(
       url,
@@ -312,4 +318,121 @@ test("dispatch and successful failure reporting are distinct from export", async
   );
   assert.equal(failed.job, "failure-reported");
   assert.equal(failed.row.wouldPass, false);
+});
+
+function emptyCase() {
+  const base = "b".repeat(40);
+  const repo = { id: 1449535699 };
+  const pull = {
+    number: 1,
+    head: { repo, sha: head },
+    base: { repo, sha: base, ref: "main" },
+  };
+  const plan = {
+    ...exported,
+    name: "Plan RPM transaction / Resolve dependency closure",
+  };
+  const start = {
+    ...reporter,
+    name: "Start RPM transaction / Dispatch verified plan",
+    conclusion: "success",
+  };
+  const steps = (success: string, ...skip: string[]) =>
+    [success, ...skip].map((name, i) => ({
+      name,
+      conclusion: i ? "skipped" : "success",
+    }));
+  const jobs = [
+    {
+      ...plan,
+      steps: steps(
+        "Check for an empty RPM selection",
+        "Restore previous candidates",
+        "Plan dependency closure",
+        "Upload transaction checkpoint",
+      ),
+    },
+    {
+      ...start,
+      steps: steps(
+        "Confirm empty or previously accepted transaction",
+        "Download the planned transaction",
+        "Dispatch first dependency wave",
+      ),
+    },
+  ].map((j) => ({ ...j, run_id: 123, run_attempt: 1 }));
+  const diff = {
+    sha: head,
+    parents: [{ sha: base }],
+    files: [{ filename: "docs/test.md", status: "modified" }],
+  };
+  const page = { total_count: 2, jobs };
+  const headers = new Headers();
+  const reads: string[] = [];
+  const sampleEmpty = () =>
+    trial(
+      [{ ...rpm, description: "No RPM changes" }],
+      { ...run, event: "pull_request", pull_requests: [pull] },
+      false,
+      { total_count: 2, check_runs: [plan, start] },
+      (url) => {
+        reads.push(url);
+        if (
+          url ===
+          "https://api.github.com/repos/rsturla/eternal-os/actions/runs/123/attempts/1/jobs?per_page=100"
+        )
+          return Response.json(page);
+        assert.equal(
+          url,
+          "https://api.github.com/repos/rsturla/eternal-os/commits/" +
+            head +
+            "?per_page=100",
+        );
+        return Response.json(diff, { headers });
+      },
+    );
+  return { sampleEmpty, pull, page, diff, headers, reads };
+}
+
+test("empty documentation selection needs both exact app jobs and a direct-child diff", async () => {
+  const t = emptyCase();
+  const { job, row } = await t.sampleEmpty();
+  assert.equal(job, "empty-docs");
+  assert.equal(t.reads.length, 2);
+  assert.equal(row.wouldPass, false);
+  assert.equal(row.checks, "unavailable");
+  t.diff.files.push({ filename: "packages/foo/package.yaml", status: "added" });
+  assert.equal((await t.sampleEmpty()).job, "empty-preflight");
+});
+test("superseded bases, reused plans, reruns and incomplete job pages cannot establish empty selection", async () => {
+  const t = emptyCase();
+  t.pull.base.sha = head;
+  assert.equal((await t.sampleEmpty()).job, "mismatch");
+  assert.equal(t.reads.length, 0);
+  for (const tweak of [
+    (j: typeof t.page.jobs) => j[0]!.id++,
+    (j: typeof t.page.jobs) => j[1]!.run_attempt++,
+    (j: typeof t.page.jobs) => (j[0]!.steps[2]!.conclusion = "success"),
+    (j: typeof t.page.jobs) => j[1]!.steps.pop(),
+    (j: typeof t.page.jobs) => j[0]!.steps.push(j[0]!.steps[0]!),
+    (j: typeof t.page.jobs) => j.pop(),
+  ]) {
+    const c = emptyCase();
+    tweak(c.page.jobs);
+    assert.ok(
+      ["dispatch-only", "incomplete"].includes((await c.sampleEmpty()).job!),
+    );
+    assert.equal(c.reads.length, 1);
+  }
+});
+test("paginated diffs, renames and wrong parents cannot establish documentation-only changes", async () => {
+  const c = emptyCase();
+  c.headers.set("link", '<https://example.com>; rel="next"');
+  assert.equal((await c.sampleEmpty()).job, "incomplete");
+  c.headers.delete("link");
+  c.diff.files[0]!.status = "renamed";
+  assert.equal((await c.sampleEmpty()).job, "incomplete");
+  c.diff.files[0]!.status = "modified";
+  c.diff.parents[0]!.sha = head;
+  assert.equal((await c.sampleEmpty()).job, "incomplete");
 });
