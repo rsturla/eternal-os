@@ -26,6 +26,8 @@ sources:
       format: tar.xz
       strip-components: 1
 patches:
+  - file: patches/fix-cfloat128-detection.patch
+    strip: 1
   - file: patches/separate-libclang-static-export.patch
     strip: 1
 build:

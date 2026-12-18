@@ -1,0 +1,27 @@
+Backport llvm-project ea9f8b77467fdbfab0d5bb3342e97de6b54e4e2d
+([libc] Fix detection of cfloat128, llvm-project PR #185486).
+
+The eternally wrapped GCC on AArch64 defines __STDC_IEC_60559_COMPLEX__
+but not __SIZEOF_FLOAT128__, because __float128 does not exist there.
+The or-condition then enables cfloat128 through _Complex __float128,
+which the compiler cannot parse in C++ mode, and the libc++ runtime
+build fails:
+
+  libc/src/__support/CPP/type_traits/is_complex.h:44:31:
+  error: 'cfloat128' was not declared in this scope
+
+Require both macros, as LLVM 23 already does. The detection then falls
+back to the complex long double definition, which is the 128-bit type
+on AArch64.
+
+--- a/libc/include/llvm-libc-macros/cfloat128-macros.h
++++ b/libc/include/llvm-libc-macros/cfloat128-macros.h
+@@ -27,7 +27,7 @@
+ #define LIBC_TYPES_HAS_CFLOAT128
+ #endif
+ #elif defined(__GNUC__)
+-#if (defined(__STDC_IEC_60559_COMPLEX__) || defined(__SIZEOF_FLOAT128__)) &&   \
++#if (defined(__STDC_IEC_60559_COMPLEX__) && defined(__SIZEOF_FLOAT128__)) &&   \
+     (__GNUC__ >= 13 || (!defined(__cplusplus)))
+ #define LIBC_TYPES_HAS_CFLOAT128
+ #endif
