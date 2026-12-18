@@ -12,14 +12,14 @@ package:
     vendor: file_project
     product: file
 sources:
-- name: file-5.48.tar.gz
-  kind: archive
-  digest: sha512:9672504f9473e41ed047bb019f1a003965b3f12e16b77d090e819e094805e42d66d07582402eb9df6be98932161ee6a014a549dbcca9cef10c236b0a3a71a642
+# Upstream tag FILE5_48
+- name: file-5.48
+  kind: git
+  digest: sha512:847f4f2f4becfbd82f3b00e116d38da049dd77a6a449979a28536ad04321f11e4b4683e7f44fb0c586b5912cf0d0a94ac9423790bdf138ce84ac5a23b160c641
   locators:
-  - kind: https
-    url: https://astron.com/pub/file/file-5.48.tar.gz
-  - kind: https
-    url: https://www.astron.com/pub/file/file-5.48.tar.gz
+  - kind: git
+    url: https://github.com/file/file.git
+    commit: eb754ace19fed5481d8142426543100a2d6bae4e
   extract:
     format: tar.gz
     strip-components: 1
@@ -27,11 +27,15 @@ build:
   root:
     profile: ../../profiles/native.profile.yaml
   packages:
+  - autoconf
+  - automake
+  - libtool
   - gcc
   - make
   - bash
   - coreutils
   pipeline:
+  - runs: autoreconf -fi
   - uses: autotools/configure
     with:
       args:

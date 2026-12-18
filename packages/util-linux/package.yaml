@@ -22,22 +22,28 @@ package:
     product: util-linux
 
 sources:
-  - name: util-linux-2.42.4.tar.xz
-    kind: archive
-    digest: "sha512:3aea9ebd835b353e0c73356f0e4543ba4c3ad448e4f50a386c35cfaac81cbf45425b1a6c7552ed5673580acf2b58f8af2792f5b3019ffe478edd77c7ebf444dc"
+  # Upstream tag v2.42.4
+  - name: util-linux-2.42.4
+    kind: git
+    digest: sha512:4528d5c11c8bed8652747b3d9709a6572163e9470b3522d20abbca6553212e2e9cabcd4d55845e9d7f0369ae550bcc931521714f735d0dba8247e1ab9a145d47
     locators:
-      - kind: https
-        url: https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz
+      - kind: git
+        url: https://git.kernel.org/pub/scm/utils/util-linux/util-linux.git
+        commit: d76cbf8f13e65ff657344f7f6a90042cf755ba59
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, pkgconf]
+  packages: [gcc, make, bash, coreutils, findutils, pkgconf, autoconf, automake, libtool, gettext, flex, bison, gawk]
   sysroot: [libselinux-devel, ncurses-devel, pam-devel, zlib-devel]
   pipeline:
+    - runs: |
+        echo "${package.version}" > .tarball-version
+        po/update-potfiles
+        autoreconf -fi
     - uses: autotools/configure
       with:
         args:

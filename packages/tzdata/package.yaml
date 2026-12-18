@@ -19,14 +19,14 @@ package:
     product: tzdata
 
 sources:
-  - name: tz-2026f.tar.gz
-    kind: archive
-    digest: "sha512:127fa59c8188781fcc4fc2b387b94ced9c1983c3e56f3614292bebd460a6c1029af1d5745320dfae934b9bc200f1863f2cfb1224c8c90ad4749441a6661eaa6c"
+  # Upstream tag 2026f
+  - name: tz-2026f
+    kind: git
+    digest: sha512:d8f63f4f5789cc25084855661b610e8293f7105cceeac86980783d84c205b1fbddce6db3fc1af7aa24904b0b8b09a4a08cd3f763ab798c3fbe762115f528cfc6
     locators:
-      - kind: https
-        url: https://github.com/eggert/tz/archive/refs/tags/2026f.tar.gz
-      - kind: https
-        url: https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz
+      - kind: git
+        url: https://github.com/eggert/tz.git
+        commit: a6cb1a1cebcc96269a02b25323c1a9424e3349a8
     extract:
       format: tar.gz
       strip-components: 1
