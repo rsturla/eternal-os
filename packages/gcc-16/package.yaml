@@ -20,16 +20,16 @@ package:
     product: gcc
 
 sources:
-  - name: gcc-16.2.0.tar.xz
-    kind: archive
-    digest: "sha512:c51c30ca7422d0cbecf504b2e0f33c3aca31e0f90a76b65217f465163fa6fa17b3f5de39e145c47e5bab90ac0ce7fff3b03c8d553ae36e01faaea5a50f8648d1"
+  # Upstream tag releases/gcc-16.2.0
+  - name: gcc-16.2.0
+    kind: git
+    digest: sha512:54adb33b0f57250ffa181f4572b4f058f476c1c78a2c7275c3a938639eda2666897c7cefaed329f673ad571753db2f24be8eea2076977ba90137de1f67d8d987
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.xz
+      - kind: git
+        url: https://github.com/gcc-mirror/gcc.git
+        commit: 78d4ac73dd391005b895a6148cd9831e28e1208b
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 patches:

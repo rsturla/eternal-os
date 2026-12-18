@@ -20,16 +20,16 @@ package:
     product: gcc
 
 sources:
-  - name: gcc-15.3.0.tar.xz
-    kind: archive
-    digest: "sha512:0de9e296153b52c021b1c7e63c9c62151d7a0ac03f23ce6e9f772c1b0eb783f6acdd81cc4567bfe4128a6f64968c2cfc8eff40b36229cba7425349f7d637c654"
+  # Upstream tag releases/gcc-15.3.0
+  - name: gcc-15.3.0
+    kind: git
+    digest: sha512:35e488746783b8313c77b97e1a177ba202cd406d81bd4b2fcb4a962b76c1b8f5a19bfc2896ce79526fb1bcd1e623446f522fbb0779827ef22dbda62ad5cc4868
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/gcc/gcc-15.3.0/gcc-15.3.0.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/gcc/gcc-15.3.0/gcc-15.3.0.tar.xz
+      - kind: git
+        url: https://github.com/gcc-mirror/gcc.git
+        commit: 4db0e8df15bef836558857c291c323add11d035c
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 patches:
