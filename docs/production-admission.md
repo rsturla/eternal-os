@@ -36,7 +36,7 @@ the GitHub merge queue.
 
 1. Record the original PR head. Confirm that the controller has accepted
    the combined tree against the new main SHA. Save that tree ID.
-2. Have p5 post `/land <original-head-sha>`. The writer asks GitHub to
+2. Have p5 post `/land` as a new PR comment. The writer asks GitHub to
    rebase the PR branch. If the result is uncertain, inspect the branch
    and the writer logs before sending another command.
 3. Fetch both branches. Check that main stayed at the recorded base and
@@ -44,16 +44,19 @@ the GitHub merge queue.
    tree with the saved tree ID. Stop if the trees differ. If main moved
    again, check the preparation against the latest base.
 4. Wait for all four checks and a new preparation for the rewritten head.
-   The original command cannot authorize that head. Use its new SHA in
-   the direct landing procedure.
+   The original command cannot authorize that head. Post a new `/land`
+   comment for the direct landing.
 
 ## Verify a direct landing in active mode
 
 1. Leave GitHub auto-merge off and keep the PR out of the GitHub merge queue.
    Confirm the four checks and the preparation still match the current head.
-2. Have p5 post `/land <full-head-sha>` as a new PR comment. Substitute the
-   40-character commit ID. The scheduler checks the latest comment each
-   minute. The request expires after 30 minutes.
+2. Have p5 post a new PR comment containing only `/land`. Do not edit it.
+   The scheduler checks the latest comment each minute. The request expires
+   after 30 minutes. GitHub must show that the last branch update set the
+   current head before the comment. If that history is unavailable or the
+   timestamps match, use `/land <full-head-sha>` with the 40-character
+   commit ID. A new push requires a new command.
 3. Check that main advanced to the exact PR head. If the result is uncertain,
    inspect the writer's pending intent and allow reconciliation to finish.
    Do not send another request or use the GitHub queue to force a result.

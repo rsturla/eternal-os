@@ -48,6 +48,59 @@ const intent = z.object({
   errors: z.array(z.never()).optional(),
 });
 
+// The scheduler can first see a comment after another push. Use GitHub's
+// ref history, never contributor-controlled Git dates, to bind a bare /land.
+// Equal timestamps are ambiguous because GitHub reports whole seconds.
+const branchActivity = z
+  .array(
+    z.object({
+      ref: z.string(),
+      after: sha,
+      timestamp: z.iso.datetime(),
+      activity_type: z.enum(["push", "force_push", "branch_creation"]),
+    }),
+  )
+  .length(1);
+
+async function headPredatesCommand(
+  token: string,
+  branch: string,
+  head: string,
+  created: number,
+  request: typeof fetch,
+) {
+  const ref = "refs/heads/" + branch;
+  const url = new URL(
+    "https://api.github.com/repos/rsturla/eternal-os/activity",
+  );
+  url.search = new URLSearchParams({
+    ref,
+    direction: "desc",
+    per_page: "1",
+  }).toString();
+  try {
+    const response = await request(url.toString(), {
+      redirect: "manual",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "User-Agent": "eternal-pipeline",
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return false;
+    const parsed = branchActivity.safeParse(await response.json());
+    const latest = parsed.success && parsed.data[0];
+    return (
+      !!latest &&
+      latest.ref === ref &&
+      latest.after === head &&
+      Date.parse(latest.timestamp) < created
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function command(
   token: string,
   pr: number,
@@ -79,13 +132,30 @@ async function command(
   if (!parsed.success) return null;
   const pull = parsed.data.data.repository.pullRequest;
   const comment = pull.comments.nodes[0]!;
-  const age = Date.now() - Date.parse(comment.createdAt);
-  return pull.number === pr &&
-    pull.headRefOid === head &&
-    pull.baseRef.target.oid === parent &&
-    comment.body === "/land " + head &&
-    age >= 0 &&
-    age < 1800000
+  const created = Date.parse(comment.createdAt);
+  const age = Date.now() - created;
+  if (
+    pull.number !== pr ||
+    pull.headRefOid !== head ||
+    pull.baseRef.target.oid !== parent ||
+    !(age >= 0 && age < 1800000)
+  )
+    return null;
+  if (comment.body === "/land " + head) return pull;
+  if (
+    comment.body !== "/land" ||
+    pull.headRepository?.id !== rpmRepository ||
+    !pull.headRefName ||
+    !safeBranch(pull.headRefName)
+  )
+    return null;
+  return (await headPredatesCommand(
+    token,
+    pull.headRefName,
+    head,
+    created,
+    request,
+  ))
     ? pull
     : null;
 }

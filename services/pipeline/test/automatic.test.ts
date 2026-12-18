@@ -220,3 +220,138 @@ test("withdrawn or changed commands and moved branches stop before the mutation"
     assert.equal(calls, 1);
   }
 });
+
+const activity = {
+  ref: "refs/heads/feature/example",
+  activity_type: "push",
+  after: head,
+  timestamp: new Date(Date.parse(comment.createdAt) - 1000).toISOString(),
+};
+function bare(
+  events: unknown,
+  fields = {},
+  note = {},
+  status = 200,
+): typeof fetch {
+  return async (url, init) => {
+    if (String(url).endsWith("/graphql"))
+      return reply(
+        { ...branch, ...fields },
+        { id: target.comment, body: "/land", ...note },
+      )(url, init);
+    assert.equal(
+      String(url),
+      "https://api.github.com/repos/rsturla/eternal-os/activity?ref=refs%2Fheads%2Ffeature%2Fexample&direction=desc&per_page=1",
+    );
+    assert.equal(init?.redirect, "manual");
+    assert.equal(
+      new Headers(init?.headers).get("authorization"),
+      "Bearer test",
+    );
+    assert.ok(init?.signal);
+    return Response.json(events, { status });
+  };
+}
+test("bare /land requires a matching branch update strictly before the comment", async () => {
+  const check = (request: typeof fetch) =>
+    requested("test", 3, head, base, request);
+  for (const activity_type of ["branch_creation", "push", "force_push"]) {
+    assert.equal(await check(bare([{ ...activity, activity_type }])), true);
+  }
+  for (const events of [
+    [],
+    null,
+    [activity, activity],
+    [{}],
+    [{ ...activity, after: base }],
+    [{ ...activity, ref: "refs/heads/elsewhere" }],
+    [{ ...activity, activity_type: "branch_deletion" }],
+    [{ ...activity, timestamp: comment.createdAt }],
+    [
+      {
+        ...activity,
+        timestamp: new Date(Date.parse(comment.createdAt) + 1000).toISOString(),
+      },
+    ],
+  ]) {
+    assert.equal(await check(bare(events)), false);
+  }
+  for (const fields of [
+    { headRepository: null },
+    { headRepository: { id: "other" } },
+    { headRefName: "../main" },
+    { headRefOid: base },
+  ])
+    assert.equal(await check(bare([activity], fields)), false);
+  for (const note of [
+    { body: "/land " },
+    { body: "/land\nplease" },
+    { lastEditedAt: comment.createdAt },
+    { authorAssociation: "NONE" },
+    { author: { __typename: "User", databaseId: 42 } },
+  ])
+    assert.equal(await check(bare([activity], {}, note)), false);
+  for (const status of [302, 403, 503])
+    assert.equal(await check(bare([activity], {}, {}, status)), false);
+  assert.equal(
+    await check(async (url, init) => {
+      if (String(url).endsWith("/graphql")) return bare([activity])(url, init);
+      throw Error("offline");
+    }),
+    false,
+  );
+});
+
+test("a bare refresh cannot carry over to the rewritten head", async () => {
+  const request: typeof fetch = async (url, init) =>
+    String(url).includes("/compare/")
+      ? behind()(url, init)
+      : bare([activity])(url, init);
+  assert.deepEqual(
+    await selectPrepared(
+      { state: record },
+      "active",
+      async () => "test",
+      request,
+    ),
+    { refresh: target },
+  );
+  let mutations = 0;
+  await refreshBranch(target, "test", async (url, init) => {
+    if (String(init?.body).includes("mutation(")) {
+      mutations++;
+      const { variables } = JSON.parse(String(init?.body));
+      assert.equal(variables.input.expectedHeadOid, head);
+      return Response.json({
+        data: {
+          updatePullRequestBranch: {
+            clientMutationId: target.comment,
+            pullRequest: { id: branch.id },
+          },
+        },
+      });
+    }
+    return request(url, init);
+  });
+  assert.equal(mutations, 1);
+  const rewritten = {
+    ...activity,
+    after: ancestor,
+    activity_type: "force_push",
+    timestamp: new Date(Date.parse(comment.createdAt) + 1000).toISOString(),
+  };
+  assert.equal(
+    await requested(
+      "test",
+      3,
+      ancestor,
+      base,
+      bare([rewritten], { headRefOid: ancestor }),
+    ),
+    false,
+  );
+  await assert.rejects(
+    refreshBranch(target, "test", bare([rewritten])),
+    /stale rebase/,
+  );
+});

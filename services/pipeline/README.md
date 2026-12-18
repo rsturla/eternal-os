@@ -1057,9 +1057,15 @@ the signatures. It cannot stage records or push. The event
 
 In `active` mode the scheduler requires an explicit request. For a linear
 series based on the current main tip, p5 (GitHub user ID 46304672)
-can leave a new PR comment containing only `/land <full-head-sha>`.
-Use the 40 lowercase hexadecimal characters of the commit ID. The
-comment must be the latest PR comment, unedited, less than 30 minutes
+can leave a new PR comment containing only `/land`. For a branch in this
+repository, the writer checks GitHub's most recent branch activity. The
+update must point to the prepared head and predate the comment. A push
+or rebase after the comment requires a new command. If GitHub cannot
+confirm the order, including events in the same second, the writer skips
+the request. To specify the head directly, use `/land <full-head-sha>`
+with the 40 lowercase hexadecimal characters of the commit ID.
+
+The comment must be the latest PR comment, unedited, less than 30 minutes
 old, and from an owner, member or collaborator. GitHub auto-merge and
 merge queue entries exclude the PR. Another comment withdraws the
 request while it remains the latest. Deleting that newer comment can
@@ -1114,7 +1120,7 @@ changes until they have an equivalent preparation path.
 
 ### Refresh a branch behind main
 
-For a PR with a current, accepted preparation, `/land <head-sha>` can
+For a PR with a current, accepted preparation, `/land` can
 request a rebase if main has advanced. The scheduler checks each link
 from the common ancestor to the old head. It accepts only a linear series
 in this repository. Conflicting changes need manual resolution. The
