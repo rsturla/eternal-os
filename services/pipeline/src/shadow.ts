@@ -18,7 +18,7 @@ const query = `query Shadow($after:String) {
   pullRequests(states:OPEN,baseRefName:"main",first:20,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){
     pageInfo{hasNextPage endCursor}
     nodes{ number baseRefOid headRepository{id}
-      commits(last:1){ totalCount nodes{commit{statusCheckRollup{
+      commits(last:1){ totalCount nodes{commit{parents(first:2){nodes{oid}} statusCheckRollup{
         state contexts(first:100){nodes{... on StatusContext{
           creator{__typename ... on Bot{id}} targetUrl description
         }}}
@@ -57,6 +57,9 @@ const page = z.object({
                       commit: z
                         .object({
                           oid: sha,
+                          parents: z.object({
+                            nodes: z.array(z.object({ oid: sha })).max(2),
+                          }),
                           statusCheckRollup: z
                             .object({ state: z.string() })
                             .loose()
@@ -225,7 +228,11 @@ async function correlate(
   return { ...info, source: "correlated", event, phase, conclusion, job };
 }
 
-function observe(pr: Page["nodes"][number], required: RequiredCheck[]) {
+function observe(
+  pr: Page["nodes"][number],
+  required: RequiredCheck[],
+  main: string,
+) {
   const head = pr.headRefOid;
   const commit = pr.commits.nodes[0]!.commit;
   requireState(commit.oid === head, "head changed during observation");
@@ -238,6 +245,13 @@ function observe(pr: Page["nodes"][number], required: RequiredCheck[]) {
     head,
     commits: pr.commits.totalCount,
   });
+  const parents = commit.parents.nodes;
+  const preparation =
+    pr.baseRefOid !== main
+      ? "stale-base"
+      : parents.length === 1 && parents[0]?.oid === main
+        ? "direct-child"
+        : "needs-preparation";
   const evidence = pr as PullRequest;
   const review = reviewVerdict("admission", branch, head, evidence);
   const checks = checkVerdict(required, head, evidence);
@@ -245,6 +259,7 @@ function observe(pr: Page["nodes"][number], required: RequiredCheck[]) {
     pr: pr.number,
     head,
     base: pr.baseRefOid,
+    preparation,
     exclusion,
     ci: commit.statusCheckRollup?.state ?? "NONE",
     review,
@@ -259,7 +274,11 @@ function observe(pr: Page["nodes"][number], required: RequiredCheck[]) {
     missingEvidence: required
       .filter((c) => checkVerdict([c], head, evidence) === "unavailable")
       .map((c) => c.name),
-    wouldPass: !exclusion && checks === "approved" && review === "approved",
+    wouldPass:
+      !exclusion &&
+      preparation === "direct-child" &&
+      checks === "approved" &&
+      review === "approved",
   };
 }
 
@@ -284,6 +303,7 @@ export async function sample(token: string, request: typeof fetch = fetch) {
   const protection = z
     .object({
       protected: z.literal(true),
+      commit: z.object({ sha }),
       protection: z.object({
         required_status_checks: z.object({ checks: z.array(check).min(1) }),
       }),
@@ -306,7 +326,7 @@ export async function sample(token: string, request: typeof fetch = fetch) {
     ).data.repository.pullRequests;
     for (const pr of result.nodes) {
       requireState(!rows.has(pr.number), "duplicate PR during pagination");
-      const row = observe(pr, required);
+      const row = observe(pr, required, protection.commit.sha);
       if (row.exclusion) rows.set(pr.number, row);
       else {
         const rpmTransaction = await correlate(
@@ -326,6 +346,7 @@ export async function sample(token: string, request: typeof fetch = fetch) {
     if (!result.pageInfo.hasNextPage)
       return {
         at: new Date().toISOString(),
+        main: protection.commit.sha,
         required,
         rows: [...rows.values()],
       };
