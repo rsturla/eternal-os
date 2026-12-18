@@ -5,7 +5,7 @@ import {
   preparedRelease,
   statement,
 } from "../src/prepared-release.ts";
-import { verifyRelease } from "../src/release-evidence.ts";
+import { linearCommits, verifyRelease } from "../src/release-evidence.ts";
 
 const base = "a".repeat(40),
   head = "b".repeat(40),
@@ -111,6 +111,7 @@ test("reject stale attempts, unrelated heads, unconfirmed releases and caller di
 });
 function github(
   change: (data: Record<string, unknown>) => void = () => {},
+  chain = [head],
 ): typeof fetch {
   return async (url, init) => {
     assert.equal(init?.redirect, "manual");
@@ -121,14 +122,29 @@ function github(
     const path = String(url).split("eternal-os/")[1]!;
     const id = Number(path.split("/")[2]);
     let data: Record<string, unknown>;
-    if (path.startsWith("git/commits/")) {
+    if (path.startsWith("compare/")) {
+      assert.equal(path, "compare/" + base + "..." + head);
+      data = {
+        status: "ahead",
+        behind_by: 0,
+        ahead_by: chain.length,
+        total_commits: chain.length,
+        merge_base_commit: { sha: base },
+        commits: chain.map((sha, i) => ({
+          sha,
+          parents: [{ sha: chain[i - 1] ?? base }],
+        })),
+      };
+    } else if (path.startsWith("git/commits/")) {
       const sha = path.split("/")[2];
       data = {
         sha,
         tree: { sha: tree },
-        parents: (sha === source ? [base, head] : [base]).map((sha) => ({
-          sha,
-        })),
+        parents: (sha === source ? [base, head] : [chain.at(-2) ?? base]).map(
+          (sha) => ({
+            sha,
+          }),
+        ),
       };
     } else if (path.includes("/artifacts?")) {
       const release = id === 7;
@@ -249,4 +265,76 @@ test("the release receipt requires a current verified admission and unchanged pr
     {} as never,
   );
   assert.equal(denied.status, 403);
+});
+
+test("only the tip of the verified linear series can receive a release receipt", async () => {
+  const { confirmed } = await import("../src/confirmed.ts");
+  const first = "f".repeat(40);
+  const commits = [first, head];
+  const change = preparedRelease({ ...input, commits }, { state });
+  await verifyRelease(change, "test", github(undefined, commits));
+  await assert.rejects(
+    verifyRelease(change, "test", github(undefined, [tree, head])),
+    /wrong signed history/,
+  );
+  await assert.rejects(
+    verifyRelease(prepared, "test", github(undefined, commits)),
+    /parents/,
+  );
+  const gate = {
+    releaseState: async () => ({ firstOpen: 2, confirmed: 1, blocked: false }),
+    eligible: () => statement(change),
+  };
+  const current = async () => Response.json({ state });
+  assert.deepEqual(await confirmed({ pr: 1, commit: head }, gate, current), {
+    pr: 1,
+    commit: head,
+    ready,
+  });
+  await assert.rejects(
+    confirmed({ pr: 1, commit: first }, gate, current),
+    /wrong landing/,
+  );
+});
+test("reject incomplete comparisons, divergent histories, merges and repeated commits", async () => {
+  const first = "f".repeat(40);
+  const link = { sha: first, parents: [{ sha: base }] };
+  for (const edit of [
+    { status: "diverged" },
+    { behind_by: 1 },
+    { merge_base_commit: { sha: tree } },
+    { total_commits: 3 },
+    { ahead_by: 1 },
+    { commits: [link, { sha: head, parents: [{ sha: base }] }] },
+    {
+      commits: [link, { sha: head, parents: [{ sha: first }, { sha: base }] }],
+    },
+  ]) {
+    await assert.rejects(
+      linearCommits(
+        base,
+        head,
+        "test",
+        github((data) => Object.assign(data, edit), [first, head]),
+      ),
+    );
+  }
+  for (const chain of [
+    [first],
+    [base, head],
+    [first, first, head],
+    [
+      ...Array.from({ length: 128 }, (_, i) =>
+        i.toString(16).padStart(40, "0"),
+      ),
+      head,
+    ],
+  ]) {
+    await assert.rejects(
+      linearCommits(base, head, "test", github(undefined, chain)),
+    );
+    assert.throws(() =>
+      preparedRelease({ ...input, commits: chain }, { state }),
+    );
+  }
 });

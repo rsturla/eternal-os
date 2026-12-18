@@ -1,14 +1,7 @@
-import { requireState } from "./evidence.ts";
+import { proposal, requireState, sha } from "./evidence.ts";
 import type { Prepared } from "./prepared-release.ts";
 
-// The controller has already verified both architectures and the sealed input
-// set. Recheck the immutable identities against GitHub at signature time.
-export async function verifyRelease(
-  { ready, source, ref }: Prepared,
-  token: string,
-  request: typeof fetch = fetch,
-) {
-  const signal = AbortSignal.timeout(12000);
+function reader(token: string, request: typeof fetch, signal: AbortSignal) {
   async function get(path: string) {
     const response = await request(
       "https://api.github.com/repos/rsturla/eternal-os/" + path,
@@ -24,6 +17,56 @@ export async function verifyRelease(
     requireState(response.ok, "release evidence unavailable");
     return (await response.json()) as Record<string, any>;
   }
+  return get;
+}
+
+// Require every edge, including the first link to the published base.
+// A successful comparison alone can include merge commits or omit pages.
+export async function linearCommits(
+  base: string,
+  head: string,
+  token: string,
+  request: typeof fetch = fetch,
+  signal = AbortSignal.timeout(12000),
+) {
+  const get = reader(token, request, signal);
+  const data = await get(
+    "compare/" + sha.parse(base) + "..." + sha.parse(head),
+  );
+  requireState(
+    data.status === "ahead" &&
+      data.behind_by === 0 &&
+      data.merge_base_commit?.sha === base &&
+      Array.isArray(data.commits) &&
+      data.total_commits === data.commits.length &&
+      data.ahead_by === data.total_commits,
+    "incomplete comparison",
+  );
+  const commits = proposal.shape.commits.parse(
+    data.commits.map((c: { sha: string }) => c.sha),
+  );
+  requireState(
+    commits.at(-1) === head &&
+      new Set([base, ...commits]).size === commits.length + 1 &&
+      commits.every(
+        (_, i) =>
+          data.commits[i].parents?.length === 1 &&
+          data.commits[i].parents[0].sha === (i === 0 ? base : commits[i - 1]),
+      ),
+    "nonlinear history",
+  );
+  return commits;
+}
+
+// The controller has already verified both architectures and the sealed input
+// set. Recheck the immutable identities against GitHub at signature time.
+export async function verifyRelease(
+  { ready, source, ref, change }: Prepared,
+  token: string,
+  request: typeof fetch = fetch,
+) {
+  const signal = AbortSignal.timeout(12000);
+  const get = reader(token, request, signal);
   async function commit(oid: string, parents: string[]) {
     const data = await get("git/commits/" + oid);
     requireState(
@@ -72,8 +115,23 @@ export async function verifyRelease(
       "wrong prepared artifact",
     );
   }
+  const { commits } = change;
+  if (commits.length > 1) {
+    const actual = await linearCommits(
+      ready.base,
+      ready.head,
+      token,
+      request,
+      signal,
+    );
+    requireState(
+      actual.length === commits.length &&
+        actual.every((oid, i) => oid === commits[i]),
+      "wrong signed history",
+    );
+  }
   await Promise.all([
-    commit(ready.head, [ready.base]),
+    commit(ready.head, [commits.at(-2) ?? ready.base]),
     commit(source, [ready.base, ready.head]),
     run(ready.lint),
   ]);

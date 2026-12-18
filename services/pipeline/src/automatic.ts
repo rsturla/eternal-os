@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { positiveInteger, requireState, sha } from "./evidence.ts";
 import { rpmRepository } from "./rpm-workflow.ts";
+import { linearCommits } from "./release-evidence.ts";
 import { githubRpmRun } from "./approvals.ts";
 
 // Never accept a command from the PR description, an edited comment, or an
@@ -113,7 +114,8 @@ export async function selectPrepared(
     )
       continue;
     const rpmRun = await githubRpmRun(token, request)(pr, r.head);
-    return { pr, head: r.head, base: r.base, rpmRun };
+    const commits = await linearCommits(r.base, r.head, token, request);
+    return { pr, head: r.head, base: r.base, rpmRun, commits };
   }
   return null;
 }
