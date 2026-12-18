@@ -144,6 +144,33 @@ def verified_result(attempt, state):
     return result
 
 
+def prepare_infrastructure(state, number, head, tree, statuses):
+    """Use the head's own empty PR run. Never dispatch infrastructure on a privileged rebuild ref."""
+    base = state['commit']
+    if git('diff', '--no-renames', '--name-only', '-z', base, tree, '--', 'packages', '.rpmx-revision'):
+        raise ValueError('separate infrastructure changes from RPM inputs')
+    status = next(s for s in statuses if s['context'] == 'RPM transaction')
+    prefix = 'https://github.com/rsturla/eternal-os/actions/runs/'
+    link = status.get('target_url') or ''
+    if (status.get('description') != 'No RPM changes' or not link.startswith(prefix)
+            or not link[len(prefix):].isdigit()):
+        raise ValueError('expected an empty RPM transaction from PR CI')
+    run_id = int(link[len(prefix):])
+    run = github.api(f'actions/runs/{run_id}')
+    if (run['id'] != run_id or run['repository']['id'] != 1449535699 or run['workflow_id'] != 410486119
+            or run['path'] != '.github/workflows/ci.yml' or run['event'] != 'pull_request'
+            or run['head_sha'] != head or run['run_attempt'] != 1 or run['conclusion'] != 'success'):
+        raise ValueError('missing successful infrastructure PR workflow')
+    jobs = github.api(f'actions/runs/{run_id}/jobs')['jobs']
+    if not any(j['name'] == 'Lint / Lint' and j['conclusion'] == 'success' and j['head_sha'] == head for j in jobs):
+        raise ValueError('missing infrastructure lint')
+    # An empty ref owns no branch. A behind head can request a refresh only.
+    state['attempts'][number] = dict(head=head, base=base, generation=state['generation'], tree=tree,
+                                     source=head, ref='', run=run_id, accepted=True)
+    state['ready'][number] = dict(head=head, base=base, tree=tree, lint=run_id,
+                                  parent=state['generation'], candidate=None)
+
+
 def prepare(state, pull):
     """Prepare one independent candidate against confirmed main."""
     number, head = str(pull['number']), pull['head']['sha']
@@ -153,7 +180,7 @@ def prepare(state, pull):
         attempt = {}
     elif attempt.get('conflict'):
         return  # Both inputs are immutable until the PR or main changes.
-    elif not attempt.get('ref', '').startswith('ci/rebuild/'):
+    elif not attempt.get('ref', '').startswith('ci/rebuild/') and attempt.get('ref') != '':
         attempt = {}
     ready = state['ready'].get(number)
     if ready and attempt and ready['head'] == head:
@@ -186,7 +213,7 @@ def prepare(state, pull):
                                              conflict=True, blocked='Rebase conflicting changes')
             return
         if not production.eligible(base, tree):
-            raise ValueError('automatic preparation only supports packages, documentation and eligible Worker files')
+            return prepare_infrastructure(state, number, head, tree, statuses)
         source = git('-c', 'user.name=Queue preparation', '-c', 'user.email=queue@users.noreply.github.com',
                      'commit-tree', tree, '-p', base, '-p', head, '-m', f'Prepare #{number} on {generation}')
         revision = production.tool_revision(base, tree)

@@ -35,6 +35,14 @@ def eligible(base, tree):
                    ':(exclude,glob)docs/**/*.md', ':(exclude)README.md')
 
 
+def direct_infrastructure(state, commit, tree):
+    """Release only the exact empty admission. The caller still checks the writer receipt."""
+    return any(a['head'] == commit and a['tree'] == tree and a['base'] == state['commit']
+               and a['parent'] == state['generation'] and a['candidate'] is None
+               for a in state['ready'].values()) and not git(
+                   'diff', '--no-renames', '--name-only', '-z', state['commit'], tree, '--', 'packages', '.rpmx-revision')
+
+
 def initial(pin, url, main):
     """Allow an explicitly pinned main tip ahead of rolling only for non-build changes."""
     if pin['main'] != main:
@@ -71,7 +79,7 @@ def advance(state, main, url, merged):
     tree = git('rev-parse', main + '^{tree}')
     base = state['commit']
     git('merge-base', '--is-ancestor', base, main)
-    if eligible(base, tree):
+    if eligible(base, tree) or direct_infrastructure(state, main, tree):
         confirmed = integration.confirm(state, main, merged)
         pending = confirmed['unpublished']
         if bool(pending) != bool(pin):

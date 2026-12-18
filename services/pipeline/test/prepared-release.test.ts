@@ -338,3 +338,29 @@ test("reject incomplete comparisons, divergent histories, merges and repeated co
     );
   }
 });
+
+test("direct infrastructure requires the head's own empty PR transaction", async () => {
+  const direct = (edit = {}, result = {}) =>
+    preparedRelease(input, {
+      state: {
+        ...state,
+        ready: { 1: { ...ready, candidate: null, lint: 5, ...result } },
+        attempts: { 1: { ...attempt, ref: "", source: head, run: 5, ...edit } },
+      },
+    });
+  const pr = direct();
+  assert.throws(() => direct({ source }));
+  assert.throws(() => direct({ run: 6 }, { lint: 6 }));
+  assert.throws(() =>
+    direct({}, { candidate: { ...candidate, source: head } }),
+  );
+  const workflow = (event: string) =>
+    github((data) => {
+      if (data.workflow_id)
+        Object.assign(data, { event, head_sha: head, head_branch: "feature" });
+    });
+  await verifyRelease(pr, "test", workflow("pull_request"));
+  await assert.rejects(
+    verifyRelease(pr, "test", workflow("workflow_dispatch")),
+  );
+});

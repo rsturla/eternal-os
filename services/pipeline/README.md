@@ -1101,9 +1101,16 @@ Deploy the receipt Worker first, then the Git Worker and finally the writer.
 The controller accepts changes under `packages/` and `services/pipeline/`,
 `services/coordinator/src/`, `services/coordinator/test/`, Markdown under
 `docs/`, and the top-level README. Separate PR workflows test the Workers.
-Landing a change does not deploy a Worker. Keep coordinator deployment
-settings, dependency manifests, queue scripts, build scripts and workflow
-changes on the GitHub merge queue.
+Landing a change does not deploy a Worker.
+
+For infrastructure changes, the controller uses the PR's own successful
+CI run with an empty RPM transaction and successful lint. It creates no
+rebuild ref and dispatches no workflow from the proposed tree. The verifier
+checks the run against the signed head and verifies the exact tree on
+current main. Release requires a writer receipt for that head before it
+can skip publication. Split package and rpmx revision changes from
+infrastructure changes. Keep the GitHub queue available for RPM toolchain
+changes until they have an equivalent preparation path.
 
 ### Refresh a branch behind main
 
