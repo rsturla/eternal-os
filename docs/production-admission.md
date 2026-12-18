@@ -10,7 +10,7 @@ the same repository.
    Each line must show a commit and exactly one parent. The first parent
    must be the recorded main SHA. Each subsequent parent must be the
    preceding commit. The last commit must match the PR head. If main moves,
-   rebase and repeat the checks.
+   follow the branch refresh procedure below.
 2. Check Commits, Lint / Lint, RPM freshness and RPM transaction. Record the
    workflow run linked by RPM transaction. A green status alone does not
    identify the tested inputs.
@@ -27,6 +27,25 @@ the same repository.
 2. Check that changing the workflow run ID blocks verification. If a check
    fails, inspect the preparation and the service bindings before retrying.
    Never push a test commit directly to main to simulate a landing.
+
+## Verify a branch refresh
+
+Use a same-repository PR on an unprotected feature branch. Let an
+unrelated change land on main. Keep auto-merge off and the PR out of
+the GitHub merge queue.
+
+1. Record the original PR head. Confirm that the controller has accepted
+   the combined tree against the new main SHA. Save that tree ID.
+2. Have p5 post `/land <original-head-sha>`. The writer asks GitHub to
+   rebase the PR branch. If the result is uncertain, inspect the branch
+   and the writer logs before sending another command.
+3. Fetch both branches. Check that main stayed at the recorded base and
+   the PR head changed. Verify the parent chain and compare the new head
+   tree with the saved tree ID. Stop if the trees differ. If main moved
+   again, check the preparation against the latest base.
+4. Wait for all four checks and a new preparation for the rewritten head.
+   The original command cannot authorize that head. Use its new SHA in
+   the direct landing procedure.
 
 ## Verify a direct landing in active mode
 
