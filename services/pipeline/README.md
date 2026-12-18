@@ -19,8 +19,13 @@ head. `exclusion` explains why a PR is outside single-change intake.
 same evidence rules used during admission. `classicStatuses` identifies
 matching names reported as commit statuses. `missingEvidence` also
 includes pending, ambiguous and incomplete results. `wouldPass` covers
-only these metadata checks. It cannot authorize a merge or establish
-ancestry, reproducibility, recipe test results or publication readiness.
+only these metadata checks and direct parentage. The sampler records
+the protected branch tip as `main`. A PR whose advertised base differs
+is `stale-base`. With a matching base, the head must have that tip as its
+only parent to count as `direct-child`. Otherwise it `needs-preparation`.
+The selector still compares the original PR inputs for diagnosis.
+A sample cannot authorize a merge or establish reproducibility, recipe
+test results or publication readiness.
 
 For eligible PRs, `rpmTransaction` compares the classic status with its
 linked Actions run. Grant Actions, Checks and Contents read access. It looks up a

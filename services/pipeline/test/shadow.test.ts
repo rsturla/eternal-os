@@ -7,6 +7,7 @@ const id = "R_kgDOVmYo0w";
 const head = "a".repeat(40);
 const checks = {
   protected: true,
+  commit: { sha: "b".repeat(40) },
   protection: {
     required_status_checks: { checks: [{ context: "build", app_id: 42 }] },
   },
@@ -48,6 +49,7 @@ function pr(number: number, classic = false) {
         {
           commit: {
             oid: head,
+            parents: { nodes: [{ oid: "b".repeat(40) }] },
             statusCheckRollup: {
               state: "SUCCESS",
               contexts: { pageInfo: complete, nodes: [context] },
@@ -184,6 +186,7 @@ async function trial(
     if (String(url).endsWith("/branches/main"))
       return Response.json({
         protected: true,
+        commit: { sha: "b".repeat(40) },
         protection: {
           required_status_checks: {
             checks: [{ context: rpm.context, app_id: 15368 }],
@@ -466,5 +469,27 @@ test("selection compares work independently of CI success and cannot change admi
   assert.equal(
     compareSelection(draft, () => assert.fail()),
     draft,
+  );
+});
+
+test("green reviews and checks do not qualify a stale base or a non-direct child", async () => {
+  const stale = { ...pr(1), baseRefOid: "c".repeat(40) };
+  const behind = pr(2);
+  behind.commits.nodes[0]!.commit.parents.nodes[0]!.oid = "c".repeat(40);
+  const merge = pr(3);
+  merge.commits.nodes[0]!.commit.parents.nodes.push({ oid: "c".repeat(40) });
+  const report = await sample("dummy", async (_, init) =>
+    Response.json(
+      init?.method === "GET" ? checks : response([stale, behind, merge, pr(4)]),
+    ),
+  );
+  assert.deepEqual(
+    report.rows.map((r) => [r.preparation, r.wouldPass]),
+    [
+      ["stale-base", false],
+      ["needs-preparation", false],
+      ["needs-preparation", false],
+      ["direct-child", true],
+    ],
   );
 });
