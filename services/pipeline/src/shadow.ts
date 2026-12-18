@@ -19,7 +19,7 @@ const query = `query Shadow($after:String) {
     nodes{ number baseRefOid headRepository{id}
       commits(last:1){ totalCount nodes{commit{statusCheckRollup{
         state contexts(first:100){nodes{... on StatusContext{
-          creator{__typename ... on Bot{id}} targetUrl
+          creator{__typename ... on Bot{id}} targetUrl description
         }}}
       }}} }
       ${approvalFields}
@@ -86,6 +86,7 @@ const contexts = z.object({
 });
 const rpmStatus = z.object({
   state: z.enum(["SUCCESS", "FAILURE", "ERROR", "PENDING", "EXPECTED"]),
+  description: z.string().nullish(),
   creator: z.object({
     __typename: z.literal("Bot"),
     id: z.literal("MDM6Qm90NDE4OTgyODI="),
@@ -100,11 +101,95 @@ const workflow = z.object({
   id: positiveInteger,
   repository: z.object({ node_id: z.literal(repositoryId) }),
   head_sha: sha,
+  workflow_id: z.literal(410486119),
+  check_suite_id: positiveInteger,
+  run_attempt: positiveInteger,
   path: z.literal(".github/workflows/ci.yml"),
   event: z.enum(["pull_request", "workflow_dispatch"]),
   status: z.string(),
   conclusion: z.string().nullable(),
 });
+
+const suitePage = z.object({
+  total_count: z.int().nonnegative(),
+  check_runs: z
+    .array(
+      z.object({
+        id: positiveInteger,
+        name: z.string(),
+        head_sha: sha,
+        check_suite: z.object({ id: positiveInteger }),
+        app: z.object({ id: positiveInteger }),
+        status: z.string(),
+        conclusion: z.string().nullable(),
+        details_url: z.string().nullable(),
+      }),
+    )
+    .max(100),
+});
+
+// A successful dispatch can start asynchronous work. Only the export job
+// witnesses acceptance. A successful failure reporter witnesses a failure.
+async function jobEvidence(
+  status: z.infer<typeof rpmStatus>,
+  run: z.infer<typeof workflow>,
+  read: (path: string) => Promise<unknown>,
+) {
+  if (run.run_attempt !== 1 || run.status !== "completed") return "incomplete";
+  const page = suitePage.safeParse(
+    await read(
+      "repos/rsturla/eternal-os/check-suites/" +
+        run.check_suite_id +
+        "/check-runs?filter=all&per_page=100",
+    ),
+  );
+  if (!page.success || page.data.total_count !== page.data.check_runs.length)
+    return "incomplete";
+  const jobs = page.data.check_runs;
+  if (
+    !jobs.every(
+      (j) =>
+        j.head_sha === run.head_sha &&
+        j.check_suite.id === run.check_suite_id &&
+        j.app.id === 15368 &&
+        j.details_url === status.targetUrl + "/job/" + j.id &&
+        j.status === "completed",
+    )
+  )
+    return "mismatch";
+  function outcome(name: string) {
+    const matches = jobs.filter((j) => j.name === name);
+    return matches.length === 1 ? matches[0]!.conclusion : null;
+  }
+  const exported = outcome("RPM wave / Export accepted transaction");
+  const failed = outcome("RPM wave / Report transaction failure");
+  if (run.event === "workflow_dispatch") {
+    if (
+      status.state === "SUCCESS" &&
+      status.description === "RPM closure and acceptance passed" &&
+      run.conclusion === "success" &&
+      exported === "success" &&
+      failed === "skipped"
+    )
+      return "exported";
+    if (
+      status.state === "FAILURE" &&
+      run.conclusion === "failure" &&
+      failed === "success" &&
+      exported !== "success"
+    )
+      return "failure-reported";
+  }
+  if (
+    run.event === "pull_request" &&
+    status.state === "SUCCESS" &&
+    status.description === "No RPM changes" &&
+    run.conclusion === "success" &&
+    outcome("Start RPM transaction / Dispatch verified plan") === "success"
+  )
+    return "dispatch-only";
+  return "inconclusive";
+}
 
 async function correlate(
   raw: unknown,
@@ -133,7 +218,8 @@ async function correlate(
   )
     return { ...info, source: "mismatch" };
   const { event, status: phase, conclusion } = result.data;
-  return { ...info, source: "correlated", event, phase, conclusion };
+  const job = await jobEvidence(status.data, result.data, read);
+  return { ...info, source: "correlated", event, phase, conclusion, job };
 }
 
 function observe(pr: Page["nodes"][number], required: RequiredCheck[]) {
@@ -208,7 +294,7 @@ export async function sample(token: string, request: typeof fetch = fetch) {
       rpmTransaction?: Awaited<ReturnType<typeof correlate>>;
     }
   >();
-  let remainingRuns = 20;
+  let remainingReads = 40;
   let after: string | null = null;
   for (let i = 0; i < 10; i++) {
     const result: Page = page.parse(
@@ -224,7 +310,7 @@ export async function sample(token: string, request: typeof fetch = fetch) {
           row.head,
           (path) => {
             requireState(
-              remainingRuns-- > 0,
+              remainingReads-- > 0,
               "trial workflow read limit exceeded",
             );
             return get(path);
