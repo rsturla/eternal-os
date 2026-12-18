@@ -1205,17 +1205,19 @@ GitHub credential and does not replace those tests.
 Run `npm run audit-branch -- OWNER/REPO BRANCH WRITER_APP_SLUG [SAMPLE_SHA]`
 with the GitHub CLI authenticated for branch protection, rules and checks
 read access. Choose a representative PR head with completed CI. Without a
-SHA the command samples the branch tip. It uses GET requests only and
-exits nonzero on gaps or unavailable evidence.
+SHA the command samples the branch tip. For production, use an exact PR
+head that landed through the writer. A GitHub queue rebase can change
+the commit ID and prevent sample identification.
 
-The audit compares classic protection with the intended writer restrictions
-and review settings. It flags an active GitHub merge queue and reports
-other rulesets for manual review. It looks for an app-owned check run for
-each protected context on the sample. A classic commit status with the
-same name cannot establish the App identity required by the reader.
-Resolve that mismatch before cutover. Do not drop an app binding just
-to pass the audit. This check does not evaluate CI conclusions, ruleset
-bypasses or the deployed policy. A clean result cannot authorize writes.
+The audit reads branch protection and active rules. It reports extra
+writers and an active GitHub queue. Each required check must retain
+its App binding. For production main, the audit identifies one PR and
+the latest RPM transaction run from the sample. It uses the writer's
+read-only GraphQL confirmation check to verify the exact head, workflow,
+jobs and required checks. The status URL alone cannot satisfy the audit.
+A missing or ambiguous sample leaves a gap.
+
+The audit does not evaluate ruleset bypasses or grant write authority.
 
 ### Production blockers in order
 

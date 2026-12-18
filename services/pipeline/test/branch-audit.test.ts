@@ -1,6 +1,7 @@
+import type { Approvals } from "../src/approvals.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchAudit } from "../src/branch-audit.ts";
+import { branchAudit, productionSample } from "../src/branch-audit.ts";
 
 const base = {
   enforce_admins: { enabled: true },
@@ -64,15 +65,23 @@ test("production zero-approval audit still detects policy drift and missing chec
       checks: names.map((context) => ({ context, app_id: 15368 })),
     },
   };
-  const audit = () =>
+  const audit = (evidence: Approvals = "approved") =>
     branchAudit(
       target,
       [],
       names.map((name) => ({ name, app: { id: 15368 } })),
       "writer",
       true,
+      evidence,
     );
   assert.deepEqual(audit(), []);
+  for (const value of ["unavailable", "rejected", "expired"] as const)
+    assert.deepEqual(audit(value), [
+      "production workflow evidence not verified",
+    ]);
+  target.required_status_checks.checks[3]!.app_id = 42;
+  assert.ok(audit().includes("missing production checks"));
+  target.required_status_checks.checks[3]!.app_id = 15368;
   target.required_status_checks.checks.pop();
   assert.deepEqual(audit(), ["missing production checks"]);
   target.required_pull_request_reviews.required_approving_review_count = 1;
@@ -80,4 +89,34 @@ test("production zero-approval audit still detects policy drift and missing chec
     "production approval policy changed",
     "missing production checks",
   ]);
+});
+
+test("sample discovery requires one exact PR head and the latest RPM workflow URL", () => {
+  const head = "a".repeat(40);
+  const pull = { number: 12, head: { sha: head }, base: { ref: "main" } };
+  const status = {
+    context: "RPM transaction",
+    target_url: "https://github.com/rsturla/eternal-os/actions/runs/47",
+  };
+  assert.deepEqual(productionSample(head, [pull], [status]), {
+    pr: 12,
+    head,
+    rpmRun: 47,
+  });
+  for (const pulls of [
+    [],
+    [pull, pull],
+    [{ ...pull, base: { ref: "other" } }],
+    [{ ...pull, head: { sha: "b".repeat(40) } }],
+  ])
+    assert.equal(productionSample(head, pulls, [status]), null);
+  for (const url of [
+    null,
+    status.target_url + "/jobs/1",
+    status.target_url.replace("rsturla", "other"),
+  ])
+    assert.equal(
+      productionSample(head, [pull], [{ ...status, target_url: url }, status]),
+      null,
+    );
 });

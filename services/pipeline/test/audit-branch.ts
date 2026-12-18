@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { branchAudit } from "../src/branch-audit.ts";
+import { checkApprovals } from "../src/approvals.ts";
+import { rpmCheck, rpmRepository } from "../src/rpm-workflow.ts";
+import { branchAudit, productionSample } from "../src/branch-audit.ts";
 import { safeRepository, safeBranch } from "../src/git-contract.ts";
 import { sha, requireState } from "../src/evidence.ts";
 
@@ -36,6 +38,40 @@ requireState(
   "unexpected branch response",
 );
 const commit = sha.parse(sample ?? head.commit.sha);
+const production = repo === "rsturla/eternal-os" && branch === "main";
+const candidate = production
+  ? productionSample(
+      commit,
+      read("commits/" + commit + "/pulls?per_page=100", true).flat(),
+      read("commits/" + commit + "/statuses?per_page=100", true).flat(),
+    )
+  : null;
+const evidence = candidate
+  ? await checkApprovals(
+      {
+        repository: repo,
+        branch,
+        repositoryId: rpmRepository,
+        requiredApprovals: 0,
+        requiredChecks: [
+          ...["Commits", "Lint / Lint", "RPM freshness"].map((name) => ({
+            name,
+            appId: rpmCheck.appId,
+          })),
+          rpmCheck,
+        ],
+        token: execFileSync(
+          "gh",
+          ["auth", "token", "--hostname", "github.com"],
+          { encoding: "utf8" },
+        ).trim(),
+      },
+      [candidate],
+      Date.now() + 15000,
+      fetch,
+      "confirmation",
+    )
+  : undefined;
 const gaps = branchAudit(
   head.protected ? read(ref + "/protection") : null,
   read("rules/" + ref, true).flat(),
@@ -43,7 +79,14 @@ const gaps = branchAudit(
     (page: { check_runs: unknown[] }) => page.check_runs,
   ),
   writer,
-  repo === "rsturla/eternal-os" && branch === "main",
+  production,
+  evidence,
 );
-console.log(JSON.stringify({ repo, branch, commit, writer, gaps }, null, 2));
+console.log(
+  JSON.stringify(
+    { repo, branch, commit, writer, candidate, evidence, gaps },
+    null,
+    2,
+  ),
+);
 if (gaps.length) process.exitCode = 1;

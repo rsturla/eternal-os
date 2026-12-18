@@ -1,4 +1,6 @@
-import { productionChecks } from "./approvals.ts";
+import { rpmCheck } from "./rpm-workflow.ts";
+import { positiveInteger, sha } from "./evidence.ts";
+import { productionChecks, type Approvals } from "./approvals.ts";
 import { z } from "zod";
 
 const protection = z.object({
@@ -32,6 +34,38 @@ const run = z.object({
   app: z.object({ id: z.int() }).nullable(),
 });
 
+// REST identifies the sample only. The writer's independent GraphQL
+// confirmation must verify the workflow, its jobs and the exact PR head.
+export function productionSample(
+  commit: string,
+  pulls: unknown,
+  statuses: unknown,
+) {
+  const head = sha.parse(commit);
+  const matches = z
+    .array(
+      z.object({
+        number: positiveInteger,
+        head: z.object({ sha }),
+        base: z.object({ ref: z.string() }),
+      }),
+    )
+    .parse(pulls)
+    .filter((p) => p.head.sha === head && p.base.ref === "main");
+  if (matches.length !== 1) return null;
+  const status = z
+    .array(z.object({ context: z.string(), target_url: z.string().nullish() }))
+    .parse(statuses)
+    .find((s) => s.context === rpmCheck.name);
+  const id = status?.target_url?.match(
+    /^https:\/\/github\.com\/rsturla\/eternal-os\/actions\/runs\/([1-9][0-9]*)$/,
+  )?.[1];
+  const run = positiveInteger.safeParse(Number(id));
+  return run.success
+    ? { pr: matches[0]!.number, head, rpmRun: run.data }
+    : null;
+}
+
 // Advisory only. Report gaps in classic protection and evidence shape.
 // Never infer that rulesets or a successful audit grant write authority.
 export function branchAudit(
@@ -40,6 +74,7 @@ export function branchAudit(
   runs: unknown,
   writer: string,
   zeroApprovals = false,
+  productionEvidence?: Approvals,
 ) {
   const active = z.array(z.object({ type: z.string() })).parse(rules);
   const sample = z.array(run).parse(runs);
@@ -89,6 +124,13 @@ export function branchAudit(
     if (!app_id || app_id < 1)
       gaps.push("check lacks an app binding: " + context);
     else if (
+      zeroApprovals &&
+      context === rpmCheck.name &&
+      app_id === rpmCheck.appId
+    ) {
+      if (productionEvidence !== "approved")
+        gaps.push("production workflow evidence not verified");
+    } else if (
       !sample.some((item) => item.name === context && item.app?.id === app_id)
     )
       gaps.push("no matching app-owned check run on sample: " + context);
