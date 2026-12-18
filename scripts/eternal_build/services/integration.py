@@ -176,7 +176,11 @@ def baseline(url, base, destination):
 def lint_run(state, base, tree):
     """The exact Git tree includes lint inputs, scripts and the workflow itself."""
     if state and state['commit'] == base:
-        for ready in state['ready'].values():
+        for number, ready in state['ready'].items():
+            # Direct PR lint covers the head only. A behind head can have a
+            # different tree from the proposed merge, so lint the group again.
+            if state.get('attempts', {}).get(number, {}).get('ref') == '':
+                continue
             if ready['base'] == base and ready['tree'] == tree and ready['parent'] == state['generation']:
                 return ready.get('lint')
     return None
