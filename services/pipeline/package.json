@@ -10,6 +10,7 @@
     "rehearse": "bash test/rehearse.sh",
     "stage-preview": "bash test/rehearse.sh stage-preview",
     "check-admission": "bash test/rehearse.sh check-admission",
+    "audit-branch": "node test/audit-branch.ts",
     "sandbox": "bash test/rehearse.sh sandbox",
     "restore-preview": "bash test/rehearse.sh restore-preview",
     "verify-preview": "bash test/rehearse.sh verify-preview",

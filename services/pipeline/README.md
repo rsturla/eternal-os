@@ -830,6 +830,23 @@ reply. Keep force pushes and deletion blocked even for the writer App.
 
 ## Before deployment
 
+### Audit a branch before cutover
+
+Run `npm run audit-branch -- OWNER/REPO BRANCH WRITER_APP_SLUG [SAMPLE_SHA]`
+with the GitHub CLI authenticated for branch protection, rules and checks
+read access. Choose a representative PR head with completed CI. Without a
+SHA the command samples the branch tip. It uses GET requests only and
+exits nonzero on gaps or unavailable evidence.
+
+The audit compares classic protection with the intended writer restrictions
+and review settings. It flags an active GitHub merge queue and reports
+other rulesets for manual review. It looks for an app-owned check run for
+each protected context on the sample. A classic commit status with the
+same name cannot establish the App identity required by the reader.
+Resolve that mismatch before cutover. Do not drop an app binding just
+to pass the audit. This check does not evaluate CI conclusions, ruleset
+bypasses or the deployed policy. A clean result cannot authorize writes.
+
 ### Production blockers in order
 
 Start with a private staging rehearsal. Keep production writes disabled
@@ -837,7 +854,7 @@ until the complete path passes the [launch tests](../../docs/pipeline/implementa
 
 | Blocker | Evidence needed to proceed |
 | --- | --- |
-| Private writer connection unverified in staging | Run the Node adapter with a trusted bare repository behind a writer-only connection. Prove an unrelated service cannot invoke the writer or reach Git through the adapter. Rotate the installation token during a pending push and confirm recovery without another push. |
+| Private writer connection unverified in staging | Exercise the private Git Worker from the deployed writer. Prove an unrelated service cannot invoke the writer or reach Git through the binding. Rotate the installation token during a pending push and confirm recovery without another push. |
 | Branch rules and live approval | In the private sandbox, land an independently approved PR. Reject a stale head, a withdrawn review and a direct update by another identity. Measure dispatch against the two-second deadline. |
 | No production source of signed candidates | Feed a real PR through planning, isolated builds and independent verification. Restore the exact inputs, outputs and signed evidence after losing either store. |
 | No release or operational proof | Publish only a confirmed tip. Rehearse rollback, alert on a stalled or frozen branch and pass the mixed-load tests with both architectures. |
@@ -859,7 +876,7 @@ verify that `status().intent` is absent before switching versions.
 
 Before enabling a deployment, verify all of the following.
 
-- Only the writer can reach the Node handler through an authenticated
+- Only the writer can reach the Git Worker through an authenticated
   private binding. Requests from other services must fail.
 - Branch rules require approvals, dismiss stale reviews and enforce owner
   requirements. Only the writer can advance the branch. Test that even
