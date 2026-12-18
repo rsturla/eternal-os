@@ -182,7 +182,7 @@ def replay(number, base, head, tree):
     lines = git('rev-list', '--reverse', '--parents', '--max-count=129', f'{ancestor}..{head}').splitlines()
     if not 1 <= len(lines) <= 128:
         raise ValueError('expected 1 to 128 commits')
-    result = []
+    result: list[str] = []
     previous = ancestor
     for line in lines:
         original, *parents = line.split()
