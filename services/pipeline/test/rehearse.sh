@@ -13,7 +13,8 @@ if [[ "$root" != /* || ! -x "$RPMX" || ! -f "$root/binary.sha256" ]] ||
   exit 1
 fi
 # The second line is the binary digest checked above.
-export RPMX_SHA256="$(awk 'NR==2 {print $1}' "$root/binary.sha256")"
+RPMX_SHA256="$(awk 'NR==2 {print $1}' "$root/binary.sha256")"
+export RPMX_SHA256
 if [[ ${1:-} == restore-preview || ${1:-} == verify-preview ]]; then
   exec node test/restore-preview.ts "$1"
 fi
