@@ -32,6 +32,10 @@ sources:
     digest: sha512:bde4dd5449613dafb71d470b0ee29a7e9b865a123fb5ece114516a511fcd7ee2b21861feb516d6f9b7b33cea17ec2dd4b739be1054a96084a7f6a784a1915beb
     locators:
       - kind: git
+        url: https://github.com/GitMirroring/texinfo.git
+        ref: refs/tags/texinfo-7.3
+        commit: 3fa5d8f7081ab2e38c5590ef852e0732a858bc3f
+      - kind: git
         url: https://https.git.savannah.gnu.org/git/texinfo.git
         commit: 3fa5d8f7081ab2e38c5590ef852e0732a858bc3f
     extract:

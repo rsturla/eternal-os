@@ -24,6 +24,10 @@ sources:
     digest: sha512:57f7e38d652663e37196f7d6f812ef99017994673a10b8b76ea98843f75c3a0652ddffe3ce7fc18c5d02d17a959c765b25ade6110c91fbee13d659e1a39bdd39
     locators:
       - kind: git
+        url: https://github.com/GitMirroring/tar.git
+        ref: refs/tags/v1.35
+        commit: e545d446dfe6564265cdf4186641ee76f4acc7fa
+      - kind: git
         url: https://git.savannah.gnu.org/git/tar.git
         commit: e545d446dfe6564265cdf4186641ee76f4acc7fa
     extract:
@@ -34,6 +38,9 @@ sources:
     kind: git
     digest: sha512:59745f0ad699070869194f020c007036625dcc08f030d8a799d175beb5eda1704776d296e2166953eeb82544d3b874869befa76dea6cbc8b1b05b55711853a7c
     locators:
+      - kind: git
+        url: https://github.com/coreutils/gnulib.git
+        commit: 46f9c21a08245fe224fd975de8632b04a0256387
       - kind: git
         url: https://git.savannah.gnu.org/git/gnulib.git
         commit: 46f9c21a08245fe224fd975de8632b04a0256387
@@ -46,6 +53,9 @@ sources:
     kind: git
     digest: sha512:4e96812dcd5cba283f5397ced718b6f2af19966b529f9641213610e1219bcc502e2f6fe84ca70b47f6ca31d93ac2c58cded3a0289133b9204b005fe6789a44e4
     locators:
+      - kind: git
+        url: https://github.com/GitMirroring/paxutils.git
+        commit: 481bae11050fcbdca67a66eb57390267b280a312
       - kind: git
         url: https://git.savannah.gnu.org/git/paxutils.git
         commit: 481bae11050fcbdca67a66eb57390267b280a312
