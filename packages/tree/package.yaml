@@ -5,7 +5,7 @@ schema: 2
 package:
   name: tree
   version: "2.3.2"
-  release: 1
+  release: 2
   summary: Recursive directory listing utility
   description: List directories as a tree with filters, depth limits and JSON output.
   license: GPL-2.0-or-later
