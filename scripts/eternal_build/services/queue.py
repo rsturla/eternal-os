@@ -47,8 +47,16 @@ def writer_confirmed(number, admission, commit):
     request = dict(pr=int(number), commit=commit)
     body = integration.canonical(request)
     url = 'https://eternal-pipeline-confirmed-production.robertsturla.workers.dev/confirmed'
-    result = github.coordinator_post(url, 'urn:eternal:confirmed:' + integration.digest(body), body)
-    return result == dict(request, ready=admission)
+    audience = 'urn:eternal:confirmed:' + integration.digest(body)
+    # The push can start Release before the writer finishes its post-push
+    # checks. Retry only this read, always for the original commit and PR.
+    for delay in (1, 2, 4, 8, 15, None):
+        try:
+            return github.coordinator_post(url, audience, body) == dict(request, ready=admission)
+        except github.CoordinatorConflict:
+            if delay is None:
+                raise
+            time.sleep(delay)
 
 
 def outcome(attempt):
