@@ -737,3 +737,96 @@ test("only confirmation accepts an auto-merged PR with unchanged evidence", asyn
   );
   assert.equal(await confirm(commitEvidence([])), "unavailable");
 });
+
+test("zero approvals only applies to production with the full app-bound check set", async () => {
+  const requiredChecks = [
+    "Commits",
+    "Lint / Lint",
+    "RPM freshness",
+    "RPM transaction",
+  ].map((name) => ({ name, appId: 15368 }));
+  const target: RepositoryConfig = {
+    repository: "rsturla/eternal-os",
+    repositoryId: "R_kgDOVmYo0w",
+    branch: "main",
+    token: "dummy",
+    requiredChecks,
+    requiredApprovals: 0,
+  };
+  const runs = requiredChecks.map((c) => checkRun(c.name, c.appId));
+  const reviews = { pageInfo: { hasNextPage: false }, nodes: [] };
+  const probe = (
+    patch: Record<string, unknown> = {},
+    cfg = target,
+    phase: "admission" | "confirmation" = "admission",
+  ) =>
+    checkApprovals(
+      cfg,
+      heads(),
+      Date.now() + 5000,
+      async () =>
+        json({
+          data: {
+            repository: {
+              id: target.repositoryId,
+              p0: prNode(
+                { reviewDecision: null, latestOpinionatedReviews: reviews },
+                commitEvidence(runs),
+                patch,
+              ),
+            },
+          },
+        }),
+      phase,
+    );
+  assert.equal(await probe(), "approved");
+  assert.equal(
+    await probe({ state: "MERGED" }, target, "confirmation"),
+    "approved",
+  );
+  assert.equal(
+    await probe({}, { ...target, requiredApprovals: 1 }),
+    "rejected",
+  );
+  for (const patch of [
+    { reviewDecision: "CHANGES_REQUESTED" },
+    { reviewDecision: "REVIEW_REQUIRED" },
+    { reviewDecision: undefined },
+    {
+      latestOpinionatedReviews: {
+        ...reviews,
+        nodes: [{ state: "CHANGES_REQUESTED" }],
+      },
+    },
+    { isDraft: true },
+    { headRefOid: OLD },
+    { state: "MERGED" },
+  ]) {
+    assert.equal(await probe(patch), "rejected");
+  }
+  assert.equal(await probe(commitEvidence(runs.slice(1))), "unavailable");
+  assert.equal(
+    await probe(
+      commitEvidence([
+        ...runs.slice(1),
+        checkRun("Commits", 15368, { conclusion: "FAILURE" }),
+      ]),
+    ),
+    "rejected",
+  );
+  await assert.rejects(probe({}, { ...target, branch: "other" }), /target/);
+  await assert.rejects(
+    probe({}, { ...target, requiredChecks: requiredChecks.slice(1) }),
+    /missing production checks/,
+  );
+  await assert.rejects(
+    probe(
+      {},
+      {
+        ...target,
+        requiredChecks: requiredChecks.map((c) => ({ ...c, appId: null })),
+      },
+    ),
+    /missing production checks/,
+  );
+});

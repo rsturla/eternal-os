@@ -43,6 +43,7 @@ const gaps = branchAudit(
     (page: { check_runs: unknown[] }) => page.check_runs,
   ),
   writer,
+  repo === "rsturla/eternal-os" && branch === "main",
 );
 console.log(JSON.stringify({ repo, branch, commit, writer, gaps }, null, 2));
 if (gaps.length) process.exitCode = 1;

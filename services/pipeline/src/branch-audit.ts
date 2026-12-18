@@ -1,3 +1,4 @@
+import { productionChecks } from "./approvals.ts";
 import { z } from "zod";
 
 const protection = z.object({
@@ -38,6 +39,7 @@ export function branchAudit(
   rules: unknown,
   runs: unknown,
   writer: string,
+  zeroApprovals = false,
 ) {
   const active = z.array(z.object({ type: z.string() })).parse(rules);
   const sample = z.array(run).parse(runs);
@@ -52,10 +54,26 @@ export function branchAudit(
   if (policy.allow_deletions.enabled) gaps.push("branch deletion allowed");
   if (policy.allow_force_pushes.enabled) gaps.push("force pushes allowed");
   const review = policy.required_pull_request_reviews;
-  if (!review?.required_approving_review_count)
+  if (zeroApprovals) {
+    if (
+      review?.required_approving_review_count !== 0 ||
+      review.require_code_owner_reviews
+    )
+      gaps.push("production approval policy changed");
+    if (
+      !productionChecks(
+        (policy.required_status_checks?.checks ?? []).map((c) => ({
+          name: c.context,
+          appId: c.app_id,
+        })),
+      )
+    )
+      gaps.push("missing production checks");
+  } else if (!review?.required_approving_review_count)
     gaps.push("no required approval");
   if (!review?.dismiss_stale_reviews) gaps.push("stale reviews retained");
-  if (!review?.require_code_owner_reviews) gaps.push("owner review optional");
+  if (!zeroApprovals && !review?.require_code_owner_reviews)
+    gaps.push("owner review optional");
   const allowed = policy.restrictions;
   if (
     !allowed ||

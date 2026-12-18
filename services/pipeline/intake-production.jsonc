@@ -1,0 +1,38 @@
+{
+  "name": "eternal-pipeline-intake-production",
+  "main": "src/intake.ts",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PREVIEWS",
+        "class_name": "Preview"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Preview"
+      ]
+    }
+  ],
+  "secrets": {
+    "required": [
+      "GITHUB_WEBHOOK_SECRET",
+      "GITHUB_READ_TOKEN"
+    ]
+  },
+  "vars": {
+    "GITHUB_REPOSITORY": "rsturla/eternal-os",
+    "GITHUB_REPOSITORY_ID": "1449535699",
+    "GITHUB_BRANCH": "main",
+    "POLICY": "3cd56ba113061bab3e78a5a1740005ff9d5f94fa41953d28d9d27f5a1223f7c5"
+  },
+  "observability": {
+    "enabled": true
+  }
+}
