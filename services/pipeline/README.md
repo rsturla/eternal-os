@@ -846,7 +846,7 @@ whose outcome is unknown.
 
 ### Rehearse the Worker
 
-Use `git-worker.jsonc` for the private service. The development writer
+Use `git-worker.jsonc` for the private development service. The development writer
 configuration binds `GIT` to that Worker alongside `VALIDATOR`.
 Keep both Workers private and give only the writer access.
 Supply non-secret settings through Wrangler deployment variables.
@@ -864,6 +864,16 @@ Keep it out of source control, the writer and the validator. Limit the App
 installation to the sandbox and grant contents write plus read access to
 pull requests, checks and statuses. The private key can mint tokens for
 other installations of the same App, so use a dedicated staging App.
+
+The [production Git configuration](git-production.jsonc) pins the existing
+`eternal-os-build-staging` App installation to `rsturla/eternal-os` and
+`main`. Keep its Worker private. Set a fresh `GIT_SECRET` and provision
+`GITHUB_APP_PRIVATE_KEY` through Wrangler secrets. The App also needs
+Actions read access for RPM evidence. Verify the installation grant and
+compare the authenticated branch read with GitHub before binding the writer.
+All active keys of this App can request the expanded permissions, including
+the one on the old staging coordinator. Restrict staging deployment access
+and retire unused keys when the coordinator is decommissioned.
 
 Each authenticated Git request obtains one repository-scoped installation
 token. A push uses the same token for the approval check and conditional
@@ -1087,8 +1097,9 @@ until the complete path passes the [launch tests](../../docs/pipeline/implementa
 | No release or operational proof | Publish only a confirmed tip. Rehearse rollback, alert on a stalled or frozen branch and pass the mixed-load tests with both architectures. |
 
 Local tests do not exercise Cloudflare Tunnel. The checked-in writer
-configuration selects the private Git Worker for development. No production
-configuration is enabled.
+configuration selects the private Git Worker for development. The production
+intake and Git configurations
+do not connect the writer or replace the release workflow.
 
 ### Deployment checks
 

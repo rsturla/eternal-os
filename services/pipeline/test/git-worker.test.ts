@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { productionChecks } from "../src/approvals.ts";
 import assert from "node:assert/strict";
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
@@ -497,5 +499,36 @@ test("the RPM workflow policy requires Actions read access", () => {
   assert.throws(() => parseGitWorkerConfig(env), /Actions read/);
   assert.doesNotThrow(() =>
     parseGitWorkerConfig({ ...env, GITHUB_ACTIONS_READ: "true" }),
+  );
+});
+
+test("production Git stays private and pins the main repository and checks", () => {
+  const config = JSON.parse(
+    readFileSync(import.meta.dirname + "/../git-production.jsonc", "utf8"),
+  );
+  assert.equal(config.workers_dev, false);
+  assert.equal(config.preview_urls, false);
+  assert.equal(config.routes, undefined);
+  assert.equal(config.route, undefined);
+  assert.deepEqual(config.secrets.required, [
+    "GIT_SECRET",
+    "GITHUB_APP_PRIVATE_KEY",
+  ]);
+  for (const name of config.secrets.required)
+    assert.equal(config.vars[name], undefined);
+  const env = parseGitWorkerConfig({
+    ...config.vars,
+    GIT_SECRET: secret,
+    GITHUB_APP_PRIVATE_KEY: privateKey,
+  });
+  assert.equal(env.GITHUB_REPOSITORY, "rsturla/eternal-os");
+  assert.equal(env.GITHUB_REPOSITORY_ID, 1449535699);
+  assert.equal(env.GITHUB_REPOSITORY_NODE_ID, "R_kgDOVmYo0w");
+  assert.equal(env.GITHUB_BRANCH, "main");
+  assert.equal(env.REQUIRED_APPROVALS, "0");
+  assert.ok(productionChecks(env.requiredChecks));
+  assert.deepEqual(
+    env.requiredChecks.filter((check) => check.evidence),
+    [{ name: "RPM transaction", appId: 15368, evidence: "rpm-workflow" }],
   );
 });
