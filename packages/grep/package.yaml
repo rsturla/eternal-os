@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
 # GNU grep pattern matcher. Part of the minimal Eternal userland and the
-# bootstrap tool set. The source is the upstream release tarball.
+# bootstrap tool set.
 schema: 2
 
 package:
@@ -18,25 +18,34 @@ package:
     product: grep
 
 sources:
-  - name: grep-3.12.tar.xz
-    kind: archive
-    digest: "sha512:c54b4db5a8b9afe098c088decd94977746305284d716666a60bac82b4edc0fae4acf828970b5b6fc7d58ecd549f638e17e6958f33a71fedcc7d7415b9228b161"
+  # Upstream tag v3.12
+  - name: grep-3.12
+    kind: git
+    digest: sha512:466bf1520d29b4ffaef0824ef93f19b1ab6c2a9e2b8a82df8e3493eed62dac8bac493d4f846cdf5300de36a576af5f2b5b53ae53ef2b84d34b5ba9e1a0280e5f
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/grep/grep-3.12.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/grep/grep-3.12.tar.xz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/grep.git
+        commit: 3f8c09ec197a2ced82855f9ecd2cbc83874379ab
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils, pkgconf]
+  packages: [gnulib, gperf, gcc, make, bash, coreutils, pkgconf, autoconf, automake, perl, python3, gettext, texinfo, xz, tar, gzip, pkgconf-devel]
   sysroot: [pcre2-devel]
   pipeline:
+    - runs: |
+        sed -i '/^wget /d' bootstrap.conf
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: 3773db653242ab7165cd300295c27405e4f9cc79
+        tarball-version: ${package.version}
+        bootstrap-args: [--no-git, --skip-po, --no-bootstrap-sync]
     - uses: autotools/configure
+      with:
+        args: [--disable-nls]
     - uses: make/build
     - uses: make/install
     - runs: |

@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://example.org/rpmx/package.schema.json
 #
 # GNU stream editor. Part of the minimal Eternal userland and the
-# bootstrap tool set. The source is the upstream release tarball.
+# bootstrap tool set.
 schema: 2
 
 package:
@@ -18,24 +18,33 @@ package:
     product: sed
 
 sources:
-  - name: sed-4.10.tar.xz
-    kind: archive
-    digest: "sha512:20224df834b363ca1357024234bb93df3929c252c40c7ef3d23e78fc05177c7986e3145a5049d63db746a4dc2c97befb0324a87ea081507292ff6cd5383ee9db"
+  # Upstream tag v4.10
+  - name: sed-4.10
+    kind: git
+    digest: sha512:448da558873ff38da4ffa46ec37a2697fe1ae2a0935136ade5891d9352a06b7de8966e89b17468f17792848311e36e06ece513570e33d75cd40d86945fa2d1b2
     locators:
-      - kind: https
-        url: https://ftp.gnu.org/gnu/sed/sed-4.10.tar.xz
-      - kind: https
-        url: https://mirrors.kernel.org/gnu/sed/sed-4.10.tar.xz
+      - kind: git
+        url: https://https.git.savannah.gnu.org/git/sed.git
+        commit: 89b7a2224d4faa9d8baf76094b1232ad1477ef3e
     extract:
-      format: tar.xz
+      format: tar.gz
       strip-components: 1
 
 build:
   root:
     profile: ../../profiles/native.profile.yaml
-  packages: [gcc, make, bash, coreutils]
+  packages: [gnulib, gcc, make, bash, coreutils, autoconf, automake, perl, python3, gettext, texinfo, xz, tar, gzip]
   pipeline:
+    - runs: |
+        sed -i '/^wget /d' bootstrap.conf
+    - uses: git/gnulib-bootstrap
+      with:
+        gnulib-commit: 15211966deb52d4cae425c655177a815a88d3fc0
+        tarball-version: ${package.version}
+        bootstrap-args: [--no-git, --skip-po, --no-bootstrap-sync]
     - uses: autotools/configure
+      with:
+        args: [--disable-nls]
     - uses: make/build
     - uses: make/install
     - runs: |
