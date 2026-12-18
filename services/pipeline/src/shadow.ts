@@ -1,3 +1,4 @@
+import { dispatcher, emptyEvidence } from "./shadow-empty.ts";
 import { z } from "zod";
 import {
   approvalFields,
@@ -101,6 +102,7 @@ const workflow = z.object({
   id: positiveInteger,
   repository: z.object({ node_id: z.literal(repositoryId) }),
   head_sha: sha,
+  pull_requests: z.unknown().optional(),
   workflow_id: z.literal(410486119),
   check_suite_id: positiveInteger,
   run_attempt: positiveInteger,
@@ -131,6 +133,7 @@ const suitePage = z.object({
 // A successful dispatch can start asynchronous work. Only the export job
 // witnesses acceptance. A successful failure reporter witnesses a failure.
 async function jobEvidence(
+  target: Pick<ReturnType<typeof observe>, "pr" | "base" | "head">,
   status: z.infer<typeof rpmStatus>,
   run: z.infer<typeof workflow>,
   read: (path: string) => Promise<unknown>,
@@ -185,15 +188,15 @@ async function jobEvidence(
     status.state === "SUCCESS" &&
     status.description === "No RPM changes" &&
     run.conclusion === "success" &&
-    outcome("Start RPM transaction / Dispatch verified plan") === "success"
+    outcome(dispatcher) === "success"
   )
-    return "dispatch-only";
+    return emptyEvidence(target, run.id, run.pull_requests, jobs, read);
   return "inconclusive";
 }
 
 async function correlate(
   raw: unknown,
-  head: string,
+  target: Pick<ReturnType<typeof observe>, "pr" | "base" | "head">,
   read: (path: string) => Promise<unknown>,
 ) {
   const parsed = contexts.safeParse(raw);
@@ -214,11 +217,11 @@ async function correlate(
   if (
     !result.success ||
     result.data.id !== run ||
-    result.data.head_sha !== head
+    result.data.head_sha !== target.head
   )
     return { ...info, source: "mismatch" };
   const { event, status: phase, conclusion } = result.data;
-  const job = await jobEvidence(status.data, result.data, read);
+  const job = await jobEvidence(target, status.data, result.data, read);
   return { ...info, source: "correlated", event, phase, conclusion, job };
 }
 
@@ -275,6 +278,7 @@ export async function sample(token: string, request: typeof fetch = fetch) {
       signal: AbortSignal.timeout(15000),
     });
     requireState(r.ok, "GitHub read failed: " + r.status);
+    if (path.includes("/commits/") && r.headers.has("link")) return null;
     return r.json();
   }
   const protection = z
@@ -307,7 +311,7 @@ export async function sample(token: string, request: typeof fetch = fetch) {
       else {
         const rpmTransaction = await correlate(
           pr.commits.nodes[0]!.commit.statusCheckRollup?.contexts,
-          row.head,
+          row,
           (path) => {
             requireState(
               remainingReads-- > 0,

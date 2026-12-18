@@ -23,7 +23,7 @@ only these metadata checks. It cannot authorize a merge or establish
 ancestry, reproducibility, recipe test results or publication readiness.
 
 For eligible PRs, `rpmTransaction` compares the classic status with its
-linked Actions run. Grant Actions and Checks read access. It looks up a
+linked Actions run. Grant Actions, Checks and Contents read access. It looks up a
 run only for a single GitHub Actions bot status with an exact repository
 run URL. It builds the API path from the numeric ID and never follows
 the supplied URL. `correlated` means the run ID, repository, PR head,
@@ -34,14 +34,27 @@ never changes `checks` or `wouldPass`.
 
 The `job` field checks the linked workflow's suite against the exact
 head, run URL and GitHub Actions app ID. `exported` requires the successful
-acceptance export job and a skipped failure reporter. `dispatch-only`
-means the plan dispatcher succeeded and the status claims no RPM changes.
-That job can also launch more work, so it cannot prove a no-op.
+acceptance export job and a skipped failure reporter.
 `failure-reported` means the reporter succeeded on a failed run.
 Reruns and suites with more than 100 checks yield `incomplete`.
 These observations do not verify the workflow contents or artifact bytes.
 
-The sampler stops on more than 40 combined run and suite lookups,
+For a reported no-op, `dispatch-only` means the dispatcher succeeded
+but the trial could not establish an empty selection. The trial matches
+the run to the sampled PR, head and base, then checks the first attempt's
+planner and dispatcher steps against the Actions check IDs. It requires
+successful preflight and confirmation, with restore, planning, checkpoint
+upload, download and wave dispatch skipped. Confirmation alone can also
+mean reuse of an earlier transaction.
+
+The sampler reads the head commit and requires the sampled base as its
+only parent. It labels the result `empty-docs` when all changes are to
+`README.md` or simple Markdown filenames directly under `docs/`.
+Other paths yield `empty-preflight`. Renames, paginated diffs and diffs
+of 100 or more files are inconclusive. These labels describe observed CI
+behavior. They cannot replace running a trusted planner or grant admission.
+
+The sampler stops on more than 40 combined run, suite, job and commit lookups,
 failed requests, GraphQL errors, duplicate PRs,
 inconsistent head IDs or more than 200 PRs. No partial report is emitted.
 Each page is a separate observation. A missing interval is a monitoring
