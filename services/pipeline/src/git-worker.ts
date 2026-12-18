@@ -19,9 +19,11 @@ const checks = z.array(
   z.strictObject({
     name: z.string().trim().min(1),
     appId: z.int().positive().nullable(),
+    evidence: z.literal("rpm-workflow").optional(),
   }),
 );
 const credentialConfig = z.object({
+  GITHUB_ACTIONS_READ: z.literal("true").optional(),
   GITHUB_REPOSITORY_NODE_ID: z.string().trim().min(1),
   GITHUB_APP_CLIENT_ID: z.string().trim().min(1),
   GITHUB_INSTALLATION_ID: positiveId(),
@@ -79,12 +81,16 @@ function unavailable(path: string) {
 
 export function parseGitWorkerConfig(env: GitWorkerEnv): ParsedGitWorkerEnv {
   const value = environment.parse(env);
+  const requiredChecks = checks.parse(JSON.parse(value.REQUIRED_CHECKS));
+  if (
+    requiredChecks.some((c) => c.evidence === "rpm-workflow") &&
+    value.GITHUB_ACTIONS_READ !== "true"
+  )
+    throw new Error("RPM workflow checks require Actions read access");
   return {
     ...value,
     CREDENTIAL: env.CREDENTIAL,
-    requiredChecks: checks.parse(
-      JSON.parse(value.REQUIRED_CHECKS),
-    ) as readonly RequiredCheck[],
+    requiredChecks,
   };
 }
 
@@ -101,6 +107,7 @@ export function credentialStub(
     Number(env.GITHUB_INSTALLATION_ID),
     Number(env.GITHUB_REPOSITORY_ID),
     env.GITHUB_REPOSITORY_NODE_ID,
+    ...(env.GITHUB_ACTIONS_READ === "true" ? ["actions:read"] : []),
   ]);
   return env.CREDENTIAL.get(env.CREDENTIAL.idFromName(name));
 }

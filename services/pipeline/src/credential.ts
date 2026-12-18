@@ -3,6 +3,7 @@ import { installationToken, type InstallationToken } from "./github-app.ts";
 
 export interface CredentialEnv {
   GITHUB_APP_CLIENT_ID: string;
+  GITHUB_ACTIONS_READ?: string;
   GITHUB_INSTALLATION_ID: string;
   GITHUB_REPOSITORY_ID: string;
   GITHUB_APP_PRIVATE_KEY: string;
@@ -33,6 +34,7 @@ export class Credential extends DurableObject<CredentialEnv> {
   async #renew(): Promise<void> {
     try {
       const token = await installationToken({
+        actionsRead: this.env.GITHUB_ACTIONS_READ === "true",
         clientId: this.env.GITHUB_APP_CLIENT_ID,
         installationId: Number(this.env.GITHUB_INSTALLATION_ID),
         repositoryId: Number(this.env.GITHUB_REPOSITORY_ID),

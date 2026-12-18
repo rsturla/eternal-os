@@ -6,6 +6,7 @@ export interface GithubAppConfig {
   installationId: number;
   repositoryId: number;
   privateKey: string;
+  actionsRead?: boolean;
 }
 
 const TOKEN_ENDPOINT = "https://api.github.com/app/installations/";
@@ -54,6 +55,7 @@ export async function installationToken(
           pull_requests: "read",
           checks: "read",
           statuses: "read",
+          ...(config.actionsRead === true ? { actions: "read" } : {}),
         },
       }),
       redirect: "manual",

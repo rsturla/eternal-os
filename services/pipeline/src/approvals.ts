@@ -1,3 +1,9 @@
+import {
+  rpmVerdict,
+  rpmCheck,
+  rpmFields,
+  rpmRepository,
+} from "./rpm-workflow.ts";
 import { requireState, type Candidate } from "./evidence.ts";
 
 const ENDPOINT = "https://api.github.com/graphql";
@@ -8,7 +14,11 @@ export type Approvals = "approved" | "rejected" | "unavailable" | "expired";
 // A required GitHub check. An appId binds a check run to the GitHub App
 // that must own it. A null appId means a classic status context, where the
 // context name alone is trusted.
-export type RequiredCheck = { name: string; appId: number | null };
+export type RequiredCheck = {
+  name: string;
+  appId: number | null;
+  evidence?: "rpm-workflow" | undefined;
+};
 
 export interface RepositoryConfig {
   repository: string;
@@ -65,6 +75,7 @@ interface Repository {
 }
 
 interface CommitEvidence {
+  checkSuites?: unknown;
   oid?: string;
   statusCheckRollup?: {
     contexts?: {
@@ -100,12 +111,13 @@ export const approvalFields =
   "... on StatusContext { context state } } } } } } }";
 
 // Safe aliases: each alias is index-generated, so input cannot inject.
-export function buildQuery(count: number) {
+export function buildQuery(count: number, rpm = false) {
   const names = Array.from({ length: count }, (_, i) => `p${i}`);
   const params = names.map((name) => `$${name}: Int!`).join(", ");
   const aliases = names
     .map(
-      (name) => `${name}: pullRequest(number: $${name}) { ${approvalFields} }`,
+      (name) =>
+        `${name}: pullRequest(number: $${name}) { ${approvalFields} ${rpm ? rpmFields : ""} }`,
     )
     .join(" ");
   return (
@@ -150,6 +162,7 @@ export function checkVerdict(
   required: readonly RequiredCheck[],
   head: string,
   pr: PullRequest | null | undefined,
+  prNumber?: number,
 ): Exclude<Approvals, "expired"> {
   if (required.length === 0) return "approved";
   if (!pr) return "unavailable";
@@ -165,6 +178,19 @@ export function checkVerdict(
   if (contexts.pageInfo.hasNextPage !== false) return "unavailable";
   let incomplete = false;
   for (const need of required) {
+    if (need.evidence === "rpm-workflow") {
+      if (need.name !== rpmCheck.name || need.appId !== rpmCheck.appId)
+        return "unavailable";
+      const result = rpmVerdict(
+        head,
+        commit.checkSuites,
+        contexts.nodes,
+        prNumber,
+      );
+      if (result === "rejected") return result;
+      if (result === "unavailable") incomplete = true;
+      continue;
+    }
     const outcomes = new Set(
       contexts.nodes.filter((node) => matches(need, node)).map(outcomeOf),
     );
@@ -224,6 +250,10 @@ export async function checkApprovals(
         typeof need === "object" &&
         typeof need.name === "string" &&
         need.name.trim() !== "" &&
+        (need.evidence === undefined ||
+          (need.evidence === "rpm-workflow" &&
+            need.name === rpmCheck.name &&
+            need.appId === rpmCheck.appId)) &&
         (need.appId === null ||
           (typeof need.appId === "number" &&
             Number.isSafeInteger(need.appId) &&
@@ -231,6 +261,15 @@ export async function checkApprovals(
       "invalid requiredChecks",
     );
   }
+  const rpm = config.requiredChecks.some((c) => c.evidence === "rpm-workflow");
+  if (rpm)
+    requireState(
+      config.repositoryId === rpmRepository &&
+        config.repository === "rsturla/eternal-os" &&
+        config.branch === "main",
+      "invalid RPM workflow target",
+    );
+  if (rpm && heads.length !== 1) return "unavailable";
   const [owner, name, extra] = config.repository.split("/");
   requireState(
     extra === undefined &&
@@ -259,7 +298,7 @@ export async function checkApprovals(
         "X-GitHub-Api-Version": "2022-11-28",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ query: buildQuery(heads.length), variables }),
+      body: JSON.stringify({ query: buildQuery(heads.length, rpm), variables }),
     });
     if (!response.ok) return "unavailable";
     const payload = (await response.json()) as {
@@ -280,7 +319,7 @@ export async function checkApprovals(
     for (const [i, h] of heads.entries()) {
       const pr = repository[`p${i}`] as PullRequest | null | undefined;
       const approval = reviewVerdict(phase, config.branch, h.head, pr);
-      const checks = checkVerdict(config.requiredChecks, h.head, pr);
+      const checks = checkVerdict(config.requiredChecks, h.head, pr, h.pr);
       if (approval === "rejected" || checks === "rejected") return "rejected";
       if (approval !== "approved" || checks !== "approved") incomplete = true;
     }

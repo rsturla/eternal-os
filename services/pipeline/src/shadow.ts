@@ -1,7 +1,9 @@
+import { rpmCheck, rpmRepository } from "./rpm-workflow.ts";
 import { dispatcher, emptyEvidence } from "./shadow-empty.ts";
 import { z } from "zod";
 import {
   approvalFields,
+  buildQuery,
   checkVerdict,
   reviewVerdict,
   type PullRequest,
@@ -10,7 +12,7 @@ import {
 import { previewExclusion } from "./pull-request.ts";
 import { positiveInteger, sha, requireState } from "./evidence.ts";
 
-const repositoryId = "R_kgDOVmYo0w";
+const repositoryId = rpmRepository;
 const branch = "main";
 const query = `query Shadow($after:String) {
  repository(owner:"rsturla",name:"eternal-os"){
@@ -315,6 +317,8 @@ export async function sample(token: string, request: typeof fetch = fetch) {
   const rows = new Map<
     number,
     ReturnType<typeof observe> & {
+      workflowChecks?: ReturnType<typeof checkVerdict>;
+      workflowReadMs?: number;
       rpmTransaction?: Awaited<ReturnType<typeof correlate>>;
     }
   >();
@@ -340,7 +344,53 @@ export async function sample(token: string, request: typeof fetch = fetch) {
             return get(path);
           },
         );
-        rows.set(pr.number, { ...row, rpmTransaction });
+        // Exercise the one-PR admission query separately. Expanding all
+        // suites for a page of unrelated PRs can exceed GitHub's timeout.
+        if (
+          rpmTransaction.source === "correlated" &&
+          required.some(
+            (c) => c.name === rpmCheck.name && c.appId === rpmCheck.appId,
+          )
+        ) {
+          requireState(
+            remainingReads-- > 0,
+            "trial workflow read limit exceeded",
+          );
+          const start = Date.now();
+          const reply = (await get(
+            "graphql",
+            JSON.stringify({
+              query: buildQuery(1, true),
+              variables: { owner: "rsturla", name: "eternal-os", p0: row.pr },
+            }),
+          )) as {
+            errors?: unknown[];
+            data?: { repository?: { id: string; p0?: PullRequest } };
+          };
+          const repository = reply.data?.repository;
+          requireState(
+            !reply.errors?.length &&
+              repository?.id === repositoryId &&
+              repository.p0?.headRefOid === row.head,
+            "workflow sample changed",
+          );
+          const workflowChecks = checkVerdict(
+            required.map((c) =>
+              c.name === rpmCheck.name && c.appId === rpmCheck.appId
+                ? rpmCheck
+                : c,
+            ),
+            row.head,
+            repository.p0,
+            row.pr,
+          );
+          rows.set(pr.number, {
+            ...row,
+            rpmTransaction,
+            workflowChecks,
+            workflowReadMs: Date.now() - start,
+          });
+        } else rows.set(pr.number, { ...row, rpmTransaction });
       }
     }
     if (!result.pageInfo.hasNextPage)

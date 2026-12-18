@@ -498,3 +498,19 @@ test("workerd schedules renewal and serves every route with the current token", 
   await worker.scheduled({ scheduledTime: new Date(), cron: "* * * * *" });
   assert.equal(calls.filter((call) => call === "token").length, 1);
 });
+
+test("the RPM workflow policy requires its own Actions read credential", () => {
+  const binding = credentialBinding();
+  const env = {
+    ...environment(binding),
+    REQUIRED_CHECKS: JSON.stringify([
+      { name: "RPM transaction", appId: 15368, evidence: "rpm-workflow" },
+    ]),
+  };
+  assert.throws(() => parseGitWorkerConfig(env), /Actions read/);
+  credentialStub(parseGitWorkerConfig({ ...env, GITHUB_ACTIONS_READ: "true" }));
+  assert.equal(
+    binding.name(),
+    '["Iv1.testclient",42,907,"R_exact","actions:read"]',
+  );
+});
