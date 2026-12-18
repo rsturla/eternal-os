@@ -113,7 +113,7 @@ export async function selectPrepared(
     )
       continue;
     const rpmRun = await githubRpmRun(token, request)(pr, r.head);
-    return { pr, head: r.head, rpmRun };
+    return { pr, head: r.head, base: r.base, rpmRun };
   }
   return null;
 }

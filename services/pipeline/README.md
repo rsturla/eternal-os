@@ -1010,7 +1010,7 @@ reply. Keep force pushes and deletion blocked even for the writer App.
 
 ## Verify the production writer connection
 
-[Production writer](writer-production.jsonc) starts in `observe` mode.
+[Production writer](writer-production.jsonc) uses `active` mode for prepared direct landings.
 Use the private `branchTip()` RPC to compare GitHub's main tip with the
 writer's authenticated read. This call leaves queue storage untouched.
 There is no public route. Keep the Git Worker service binding and shared
@@ -1019,9 +1019,10 @@ secret exclusive to the writer.
 Only `WRITER_MODE=active` enables queue access through the writer. A missing
 or invalid value blocks initialization and admission. Changing the mode
 cannot cancel an update already sent. Keep the queue under observation
-until all pending updates settle. The production configuration
-connects the validator and keeps admission disabled. Initialize against
-the current tip only after the previous writer stops.
+until all pending updates settle. Before the first admission, wait for the coordinator and GitHub to agree
+on main with no unpublished work. Call the private `initialize()` once,
+then check `status().base` against both sources. Never reset an existing
+queue during deployment.
 
 ### Validate a prepared production release
 
@@ -1066,9 +1067,18 @@ expose the previous command again. Delete the command itself to revoke
 it. The review signer checks again before signing. A change after that
 check cannot cancel an in-flight push.
 
-Keep the scheduler in observation mode until the App can update main
-under the required checks, competing writers are fenced and the queue
-is initialized on the confirmed base. A pending or frozen intent stops
+The App has exceptions for the PR and merge queue requirements. The four
+required checks still apply. These exceptions cover all App keys, including
+the key available to staging. Do not add other rules to the queue ruleset
+without reviewing the exception.
+
+After GitHub lands a change, the scheduler can adopt the coordinator's
+published base for the next selected request. It requires an idle queue,
+an unchanged queue version and the exact same tip from GitHub. This
+preserves attempt numbers and clears the old publication receipt. It
+does not create a receipt for the external merge.
+
+A pending or frozen intent stops
 new admissions. A definite pre-dispatch outage discards the automatic
 proposal so the next tick can collect fresh evidence. If a crash leaves
 an unsent proposal in the queue, inspect it before invalidating it.
