@@ -103,11 +103,89 @@ outputs:
       provides:
         - lua = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: default-command
+        packages: [bash-binsh, coreutils]
         script: |
-          lua -e 'print("lua 5.4 ok")' | grep -Fx 'lua 5.4 ok'
-          lua5.4 -e 'print("lua 5.4 ok")' | grep -Fx 'lua 5.4 ok'
+          lua -e "assert(_VERSION == 'Lua 5.4')"
+      - name: sorting
+        packages: [bash-binsh, coreutils]
+        script: |
+          lua5.4 - <<'LUA'
+          local values = {3, 1, 2}
+          table.sort(values)
+          assert(table.concat(values, ',') == '1,2,3')
+          LUA
+      - name: pattern
+        packages: [bash-binsh, coreutils]
+        script: |
+          lua5.4 - <<'LUA'
+          assert(('hello 42'):match('%d+') == '42')
+          LUA
+      - name: utf8
+        packages: [bash-binsh, coreutils]
+        script: |
+          lua5.4 - <<'LUA'
+          assert(utf8.len('é☃') == 2)
+          LUA
+      - name: coroutine
+        packages: [bash-binsh, coreutils]
+        script: |
+          lua5.4 - <<'LUA'
+          local co = coroutine.create(function(x)
+              coroutine.yield(x + 1)
+              return x + 2
+          end)
+          local ok, value = coroutine.resume(co, 40)
+          assert(ok and value == 41)
+          ok, value = coroutine.resume(co)
+          assert(ok and value == 42)
+          LUA
+      - name: metatable
+        packages: [bash-binsh, coreutils]
+        script: |
+          lua5.4 - <<'LUA'
+          local mt = {__add = function(a, b) return a.v + b.v end}
+          assert(setmetatable({v = 20}, mt) + setmetatable({v = 22}, mt) == 42)
+          LUA
+      - name: protected-call
+        packages: [bash-binsh, coreutils]
+        script: |
+          lua5.4 - <<'LUA'
+          local succeeded, message = pcall(function() error('expected') end)
+          assert(not succeeded and message:match('expected'))
+          LUA
+      - name: dump-function
+        packages: [bash-binsh, coreutils]
+        script: |
+          lua5.4 - <<'LUA'
+          local fn = assert(load(string.dump(function(x) return x * 2 end)))
+          assert(fn(21) == 42)
+          LUA
+      - name: binary-file
+        packages: [bash-binsh, coreutils]
+        script: |
+          lua5.4 - <<'LUA'
+          local file = assert(io.open('payload', 'wb'))
+          assert(file:write('binary\0payload'))
+          assert(file:close())
+          file = assert(io.open('payload', 'rb'))
+          assert(file:read('a') == 'binary\0payload')
+          assert(file:close())
+          assert(os.remove('payload'))
+          collectgarbage('collect')
+          LUA
+      - name: bytecode
+        packages: [bash-binsh, coreutils]
+        files: tests
+        script: |
+          luac -o runtime.luac "$TEST_FILES/runtime.lua"
+          lua5.4 runtime.luac
+      - name: syntax-error
+        packages: [bash-binsh, coreutils]
+        script: |
+          status=0
+          lua5.4 -e 'function broken(' >out 2>err || status=$?
+          [[ $status == 1 && ! -s out && $(<err) == *expected* ]]
 
   - name: lua-5.4-libs
     summary: Lua 5.4 runtime library
@@ -121,13 +199,23 @@ outputs:
       provides:
         - lua-libs = ${package.version}-${package.release}
     tests:
-      - name: installed
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: runtime-closure
+        pipeline:
+          - uses: test/runtime-linkage
+            with:
+              libraries: ["liblua5.4.so.[0-9]*"]
+      - name: state-lifetime
+        packages: [bash-binsh, python3]
         script: |
-          for lib in /usr/lib64/liblua5.4.so.* /usr/lib/liblua5.4.so.*; do
-            test -e "$lib" && exit 0
-          done
-          exit 1
+          python3 -I - <<'PY'
+          import ctypes, glob
+          lib = ctypes.CDLL(glob.glob('/usr/lib*/liblua5.4.so.*')[0])
+          lib.luaL_newstate.restype = ctypes.c_void_p
+          lib.lua_close.argtypes = [ctypes.c_void_p]
+          state = lib.luaL_newstate()
+          assert state
+          lib.lua_close(state)
+          PY
 
   - name: lua-5.4-devel
     summary: Development files for Lua 5.4
@@ -143,12 +231,12 @@ outputs:
       provides:
         - lua-devel = ${package.version}-${package.release}
     tests:
-      - name: link
-        packages: [bash-binsh, coreutils, gcc, pkgconf, grep]
+      - name: embed
+        packages: [bash-binsh, coreutils, gcc, glibc-devel, pkgconf]
+        files: tests
         script: |
-          printf '#include <lua.h>\nint main(void){return 0;}\n' > /tmp/lua-test.c
-          gcc /tmp/lua-test.c $(pkg-config --cflags --libs lua5.4) -o /tmp/lua-test
-          /tmp/lua-test
+          gcc -Wall -Wextra -Werror "$TEST_FILES/embed.c" $(pkg-config --cflags --libs lua5.4) -o probe
+          ./probe
 
   - name: lua-5.4-doc
     summary: Documentation for Lua 5.4

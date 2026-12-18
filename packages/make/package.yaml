@@ -31,10 +31,16 @@ sources:
     digest: sha512:0bc72c9b70e7c92e15508578d0d1ac152bfc051d445c31cc20391b5cbe63fdddf56294f6d5f3e66875de2568f9b7c3ae1631877fec3a6960ce39bc0ee736bed0
     locators:
       - kind: git
+        url: https://github.com/GitMirroring/make.git
+        ref: refs/tags/4.4.1
+        commit: d66a65ad5a0e31b287f53930b0f09e31801f1613
+      - kind: git
         url: https://https.git.savannah.gnu.org/git/make.git
+        ref: refs/tags/4.4.1
         commit: d66a65ad5a0e31b287f53930b0f09e31801f1613
       - kind: git
         url: https://git.savannah.gnu.org/git/make.git
+        ref: refs/tags/4.4.1
         commit: d66a65ad5a0e31b287f53930b0f09e31801f1613
     extract:
       format: tar.gz
