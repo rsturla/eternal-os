@@ -381,6 +381,39 @@ class Integration(unittest.TestCase):
         self.assertEqual(after['commit'], head)
         self.assertEqual(after['published'], self.pin)
 
+    def test_rebased_infrastructure_requires_new_ci_even_for_the_same_tree(self):
+        git('remote', 'add', 'origin', '.')
+        pull = self.queue_head(7, 'scripts/build.py')
+        original = pull['head']['sha']
+        base = self.commit('docs/advance.md')
+        self.state.update(commit=base, tree=self.tree())
+
+        def prepare(head, run_id):
+            status = dict(context='RPM transaction', state='success', description='No RPM changes',
+                          target_url=f'https://github.com/rsturla/eternal-os/actions/runs/{run_id}')
+            run = dict(id=run_id, repository=dict(id=1449535699), workflow_id=410486119,
+                       path='.github/workflows/ci.yml', event='pull_request', head_sha=head,
+                       run_attempt=1, conclusion='success')
+            jobs = dict(jobs=[dict(name='Lint / Lint', head_sha=head, conclusion='success')])
+            with patch.object(github, 'api', side_effect=[dict(statuses=[status]), run, jobs]):
+                queue.prepare(self.state, pull)
+
+        prepare(original, 42)
+        tree = self.state['ready']['7']['tree']
+        self.assertNotEqual(tree, git('rev-parse', original + '^{tree}'))
+        self.assertIsNone(integration.lint_run(self.state, base, tree))
+        rebased = git('commit-tree', tree, '-p', base, '-m', 'Rebase infrastructure')
+        git('update-ref', 'refs/pull/7/head', rebased, original)
+        pull['head']['sha'] = rebased
+        self.assertFalse(production.direct_infrastructure(self.state, rebased, tree))
+        with self.assertRaisesRegex(ValueError, 'infrastructure PR workflow'):
+            prepare(original, 42)
+        self.assertNotIn('7', self.state['ready'])
+        prepare(rebased, 43)
+        self.assertTrue(production.direct_infrastructure(self.state, rebased, tree))
+        self.assertEqual(self.state['ready']['7']['lint'], 43)
+        self.assertEqual(queue.all_references(self.state), set())
+
     def test_infrastructure_release_needs_writer_confirmation(self):
         from types import SimpleNamespace
         head = self.commit('scripts/build.py')
