@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { gitEnv } from "../src/git.ts";
+import { prepareCandidate } from "../src/prepare-candidate.ts";
 import { execFileSync } from "node:child_process";
-import { resolve } from "node:path";
+import { resolve, join, isAbsolute } from "node:path";
 import { z } from "zod";
 import { sha } from "../src/evidence.ts";
 import type { sample } from "../src/shadow.ts";
@@ -70,5 +74,49 @@ export function compareSelection(row: Row, select = selectPackages) {
     return { ...row, selection: { packages, observed, comparison } };
   } catch {
     return { ...row, selection: { observed, comparison: "unavailable" } };
+  }
+}
+
+// A trial must never create refs or objects in the operator's checkout.
+export function trialCandidate(
+  main: string,
+  head: string,
+  repo = process.env.SHADOW_REPOSITORY ?? root,
+) {
+  const scratch = mkdtempSync(join(tmpdir(), "trial-candidate-"));
+  try {
+    const env = gitEnv();
+    const objects = execFileSync(
+      "git",
+      [
+        "-C",
+        repo,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
+      ],
+      { env, stdio: "pipe", encoding: "utf8", timeout: 5000 },
+    ).trimEnd();
+    if (!isAbsolute(objects) || /[\r\n]/.test(objects))
+      throw new Error("invalid object store");
+    execFileSync("git", ["init", "--bare", "--template=", scratch], {
+      env,
+      stdio: "pipe",
+      timeout: 5000,
+    });
+    writeFileSync(join(scratch, "objects/info/alternates"), objects + "\n");
+    const tip = prepareCandidate(scratch, main, head);
+    return {
+      state: tip === head ? "direct" : "prepared",
+      tip,
+      packages: selectPackages(main, tip, scratch),
+    };
+  } catch (e) {
+    if (e instanceof Error && e.message === "overlapping recipe changes")
+      return { state: "recipe-overlap" };
+    return { state: "unavailable" };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 }

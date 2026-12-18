@@ -11,13 +11,20 @@ import { pinRepository, fileDigest } from "../src/channel.ts";
 import { intakeRuntime, pullRequest } from "./intake-runtime.ts";
 import { rehearsalRuntime, repositoryFiles } from "./rehearsal-runtime.ts";
 import { buildReleasePreview } from "./pr-rpm.ts";
-import { buildRpm, rpmRoot, stageRpm } from "./local-rpm.ts";
+import { prepareCandidate } from "../src/prepare-candidate.ts";
+import { verifyReleaseChange } from "./release-change.ts";
+import { acceptRpm, buildRpm, rpmRoot, stageRpm } from "./local-rpm.ts";
 import { runChange } from "../src/one-change.ts";
 import { previewBuilder } from "../src/preview-build.ts";
 import { pullPreview } from "../src/pull-preview.ts";
 import { releaseStore } from "./release-store.ts";
 
-async function sandbox(repo: string, withdraw: boolean, emptyLicense = false) {
+async function sandbox(
+  repo: string,
+  withdraw: boolean,
+  emptyLicense = false,
+  advance = false,
+) {
   const git = (...args: string[]) =>
     execFileSync("git", args, {
       cwd: repo,
@@ -49,6 +56,14 @@ async function sandbox(repo: string, withdraw: boolean, emptyLicense = false) {
   const head = git("rev-parse", "HEAD");
   git("update-ref", "refs/pull/1/head", head);
   const main = () => git("rev-parse", "refs/heads/main");
+  if (advance) {
+    git("switch", "-q", "main");
+    await writeFile(join(repo, "README.md"), "unrelated main change");
+    git("add", "README.md");
+    git("commit", "-qm", "advance main");
+  }
+  const base = main();
+  const expected = advance ? prepareCandidate(repo, base, head) : head;
   let pushes = 0;
   const github = async (request: Request) => {
     if (request.url.startsWith("https://api.github.com/app/installations/"))
@@ -102,12 +117,12 @@ async function sandbox(repo: string, withdraw: boolean, emptyLicense = false) {
       assert.deepEqual(refUpdates, [
         {
           name: "refs/heads/main",
-          beforeOid: parent,
-          afterOid: head,
+          beforeOid: base,
+          afterOid: expected,
           force: false,
         },
       ]);
-      git("update-ref", "refs/heads/main", head, parent);
+      git("update-ref", "refs/heads/main", expected, base);
       return Response.json({ data: { updateRefs: { clientMutationId } } });
     }
     return Response.json({
@@ -120,6 +135,8 @@ async function sandbox(repo: string, withdraw: boolean, emptyLicense = false) {
   };
   return {
     github,
+    base,
+    expected,
     main,
     parent,
     head,
@@ -567,4 +584,68 @@ test("a forged receipt or a valid signature on the wrong RPM stops admission", a
     assert.equal(status.intent, undefined);
     assert.equal(main(), parent);
   }
+});
+
+test("a behind PR lands and publishes the rebuilt candidate with the original review", async (t) => {
+  const repo = await mkdtemp(join(tmpdir(), "prepared-release-"));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const { github, base, expected, parent, head, main } = await sandbox(
+    repo,
+    false,
+    false,
+    true,
+  );
+  assert.notEqual(expected, head);
+  const runtime = await rehearsalRuntime(github);
+  t.after(() => runtime.dispose());
+  await runtime.writer.initialize();
+  const outcome = await runChange(
+    { pr: 1, head, parent, policy: "a".repeat(64) },
+    {
+      writer: runtime.writer,
+      validator: runtime.validator,
+      sign: runtime.sign,
+      prepare: async (current, reviewed) =>
+        prepareCandidate(repo, current, reviewed),
+      build: async (candidate) => {
+        assert.deepEqual(candidate.heads, [{ pr: 1, head }]);
+        assert.deepEqual(candidate.commits, [expected]);
+        assert.equal(candidate.parent, base);
+        verifyReleaseChange(repo, base, expected, repo, parent);
+        async function build(dir: string) {
+          const work = join(repo, dir);
+          await mkdir(work);
+          return buildRpm(repo, expected, work, { repo, commit: parent });
+        }
+        const first = await build("first");
+        const second = await build("second");
+        assert.equal(first.root, rpmRoot(expected, parent));
+        assert.equal(first.root, second.root);
+        assert.deepEqual(await readFile(first.rpm), await readFile(second.rpm));
+        await acceptRpm(join(repo, "second"), second.rpm);
+        return first;
+      },
+      prepareRelease: async (admission, rpm) => {
+        const destination = join(repo, "release");
+        await stageRpm(rpm, admission.snapshot, destination);
+        await runtime.channel.stage(
+          admission.attempt,
+          admission.snapshot,
+          await repositoryFiles(destination),
+        );
+      },
+      reconcile: runtime.channel.reconcile,
+    },
+  );
+  assert.equal(outcome, "landed");
+  assert.equal(main(), expected);
+  assert.equal((await runtime.writer.status()).base, expected);
+  assert.deepEqual(
+    await runtime.record(expected),
+    await runtime.validator.ready(1),
+  );
+  assert.equal(
+    (await pinRepository(runtime.reader, runtime.releaseKey, "test", 1)).tip,
+    expected,
+  );
 });
