@@ -10,7 +10,7 @@ import {
   type Candidate,
   type Admission,
 } from "./evidence.ts";
-import type { EvidenceReader } from "./production-git.ts";
+import type { EvidenceReader, BranchUpdater } from "./production-git.ts";
 import type Validator from "./validator.ts";
 import { gitHttpOrigin, result, type Send } from "./git-contract.ts";
 import { verifyRecovery, type Recovery } from "./recovery.ts";
@@ -55,6 +55,7 @@ type Env = Trust & {
   GIT_SECRET: string;
   RECOVERY_KEY?: string;
   WRITER_MODE?: string;
+  UPDATER?: Service<BranchUpdater>;
   EVIDENCE?: Service<EvidenceReader>;
 };
 
@@ -169,6 +170,21 @@ export class MergeQueue extends DurableObject<Env> {
   initialize(base: string) {
     requireState(!this.ctx.storage.kv.get("branch"), "already initialized");
     this.#save({ version: 0, last: 0, base: sha.parse(base) });
+  }
+  // Spend the command before I/O. A lost reply must not repeat a rewrite.
+  reserveRefresh(version: number, pr: number, comment: string) {
+    const state = this.#state();
+    const key = "refresh:" + pr + ":" + comment;
+    if (
+      state.version !== version ||
+      state.intent ||
+      state.frozen ||
+      this.#head() ||
+      this.ctx.storage.kv.get(key)
+    )
+      return false;
+    this.ctx.storage.kv.put(key, true);
+    return true;
   }
   // The scheduler supplies the published base selected by EvidenceReader.
   // Never advance past an in-flight proposal or mint a landing receipt for
@@ -561,6 +577,18 @@ export default class Writer extends WorkerEntrypoint<
     if (state?.intent || state?.frozen || state?.head) return;
     const next = await EVIDENCE.next(mode);
     if (!next) return;
+    if (next.refresh) {
+      const { pr, head, comment } = next.refresh;
+      requireState(
+        mode === "active" && state && this.env.UPDATER,
+        "branch refresh disabled",
+      );
+      if (!(await this.#queue.reserveRefresh(state.version, pr, comment)))
+        return;
+      await this.env.UPDATER.refresh(next.refresh);
+      console.info(JSON.stringify({ event: "branch-refresh", pr, head }));
+      return;
+    }
     const { pr, head, rpmRun } = next;
     let outcome: Outcome | "rehearsed";
     if (mode === "observe") {

@@ -15,10 +15,13 @@ files under `services/pipeline/`, Markdown under `docs/` and the top-level
 README. The writer requires all four checks, an accepted preparation and
 an explicit request from p5 for the exact PR head.
 
-Use the GitHub merge queue for other changes or if the branch is behind
-main. To use the writer instead for an eligible change, rebase onto current
-main and wait for fresh checks and preparation. Keep auto-merge off and
+Use the GitHub merge queue for other changes. Keep auto-merge off and
 stay out of the GitHub queue when requesting a direct landing.
+
+If an eligible branch is behind main, the writer can ask GitHub to rebase
+it. This rewrites the PR branch and changes commit IDs. Resolve conflicts
+manually. After a rebase, wait for fresh checks and preparation. Request
+a direct landing again with the new head SHA.
 
 ## Commit messages
 

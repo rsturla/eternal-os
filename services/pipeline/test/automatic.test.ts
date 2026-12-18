@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { requested, selectPrepared } from "../src/automatic.ts";
+import { refreshBranch, requested, selectPrepared } from "../src/automatic.ts";
 const head = "b".repeat(40),
   base = "a".repeat(40);
 const record = { commit: base, unpublished: [], ready: { 3: { base, head } } };
@@ -85,4 +85,125 @@ test("idle, stale and unpublished records skip credentials, and readiness grants
     ),
     null,
   );
+});
+
+const branch = {
+  id: "PR_3",
+  headRefName: "feature/example",
+  headRepository: { id: "R_kgDOVmYo0w" },
+  headRef: { branchProtectionRule: null },
+};
+const target = {
+  pr: 3,
+  base,
+  head,
+  comment: "C_1",
+  pullId: branch.id,
+  branch: branch.headRefName,
+};
+const ancestor = "c".repeat(40);
+function behind(fields = {}, comparison = {}): typeof fetch {
+  return async (url, init) => {
+    if (String(url).endsWith("/graphql"))
+      return reply({ ...branch, ...fields }, { id: target.comment })(url, init);
+    assert.equal(
+      String(url),
+      "https://api.github.com/repos/rsturla/eternal-os/compare/" +
+        base +
+        "..." +
+        head,
+    );
+    return Response.json({
+      status: "diverged",
+      behind_by: 2,
+      ahead_by: 1,
+      total_commits: 1,
+      merge_base_commit: { sha: ancestor },
+      commits: [{ sha: head, parents: [{ sha: ancestor }] }],
+      ...comparison,
+    });
+  };
+}
+test("only active mode can select a prepared, linear, same-repository branch for refresh", async () => {
+  const select = (
+    request: typeof fetch,
+    mode: "active" | "observe" = "active",
+  ) => selectPrepared({ state: record }, mode, async () => "test", request);
+  assert.deepEqual(await select(behind()), { refresh: target });
+  assert.equal(await select(behind(), "observe"), null);
+  for (const fields of [
+    { headRepository: { id: "other" } },
+    { headRefName: "main" },
+    { headRefName: "ci/rebuild/42" },
+    { headRefName: "gh-readonly-queue/main" },
+    { headRefName: "release/v1" },
+    { autoMergeRequest: {} },
+    { mergeQueueEntry: {} },
+  ]) {
+    assert.equal(await select(behind(fields)), null);
+  }
+  for (const edit of [
+    { behind_by: 0 },
+    { total_commits: 2 },
+    { commits: [{ sha: head, parents: [{ sha: ancestor }, { sha: base }] }] },
+  ])
+    await assert.rejects(select(behind({}, edit)));
+});
+test("a fresh exact command authorizes one expected-head rebase and never a merge", async () => {
+  for (const outcome of ["ok", "error", "lost"]) {
+    let calls = 0;
+    const result = refreshBranch(target, "write", async (url, init) => {
+      assert.equal(url, "https://api.github.com/graphql");
+      assert.equal(init?.redirect, "manual");
+      const body = JSON.parse(String(init?.body));
+      if (++calls === 1) return behind()(url, init);
+      assert.match(body.query, /updatePullRequestBranch/);
+      assert.deepEqual(body.variables, {
+        input: {
+          pullRequestId: "PR_3",
+          expectedHeadOid: head,
+          updateMethod: "REBASE",
+          clientMutationId: "C_1",
+        },
+      });
+      if (outcome === "lost") throw Error("lost");
+      return Response.json(
+        outcome === "error"
+          ? { errors: [{}] }
+          : {
+              data: {
+                updatePullRequestBranch: {
+                  clientMutationId: "C_1",
+                  pullRequest: { id: "PR_3" },
+                },
+              },
+            },
+      );
+    });
+    if (outcome === "ok") await result;
+    else await assert.rejects(result);
+    assert.equal(calls, 2);
+  }
+});
+test("withdrawn or changed commands and moved branches stop before the mutation", async () => {
+  for (const fields of [
+    { headRefOid: base },
+    { baseRefOid: head },
+    { headRef: null },
+    { headRef: { branchProtectionRule: { id: "rule" } } },
+    { id: "other" },
+    { headRefName: "new" },
+    { comments: { nodes: [{ ...comment, id: "other" }] } },
+    { comments: { nodes: [] } },
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      refreshBranch(target, "test", async (...args) => {
+        calls++;
+        return behind(fields)(...args);
+      }),
+      /stale rebase/,
+    );
+    assert.equal(calls, 1);
+  }
 });

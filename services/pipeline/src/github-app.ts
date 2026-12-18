@@ -8,6 +8,7 @@ export interface GithubAppConfig {
   privateKey: string;
   actionsRead?: boolean;
   readOnly?: boolean;
+  rebase?: boolean;
 }
 
 const TOKEN_ENDPOINT = "https://api.github.com/app/installations/";
@@ -27,6 +28,8 @@ export async function installationToken(
   if (!Number.isSafeInteger(config.repositoryId) || config.repositoryId < 1) {
     throw new Error("invalid repository id");
   }
+  if (config.readOnly && config.rebase)
+    throw new Error("incompatible token permissions");
   if (config.clientId === "" || config.privateKey === "") {
     throw new Error("invalid github app credentials");
   }
@@ -51,13 +54,15 @@ export async function installationToken(
       },
       body: JSON.stringify({
         repository_ids: [config.repositoryId],
-        permissions: {
-          contents: config.readOnly ? "read" : "write",
-          pull_requests: "read",
-          checks: "read",
-          statuses: "read",
-          ...(config.actionsRead === true ? { actions: "read" } : {}),
-        },
+        permissions: config.rebase
+          ? { contents: "write", pull_requests: "write" }
+          : {
+              contents: config.readOnly ? "read" : "write",
+              pull_requests: "read",
+              checks: "read",
+              statuses: "read",
+              ...(config.actionsRead === true ? { actions: "read" } : {}),
+            },
       }),
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),

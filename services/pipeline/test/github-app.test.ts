@@ -208,3 +208,20 @@ test("production evidence reads request no write permission", async () => {
     },
   );
 });
+
+test("only the branch updater asks for pull request write access", async () => {
+  await installationToken(config({ rebase: true }), async (_, init) => {
+    const payload = JSON.parse(String(init?.body));
+    assert.deepEqual(payload, {
+      repository_ids: [907],
+      permissions: { contents: "write", pull_requests: "write" },
+    });
+    return Response.json({ token: "test", expires_at });
+  });
+  await assert.rejects(
+    installationToken(config({ rebase: true, readOnly: true }), async () =>
+      assert.fail(),
+    ),
+    /incompatible/,
+  );
+});

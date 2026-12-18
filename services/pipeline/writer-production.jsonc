@@ -14,6 +14,11 @@
   "triggers": { "crons": ["* * * * *"] },
   "services": [
     {
+      "binding": "UPDATER",
+      "service": "eternal-pipeline-git-production",
+      "entrypoint": "BranchUpdater"
+    },
+    {
       "binding": "EVIDENCE",
       "service": "eternal-pipeline-git-production",
       "entrypoint": "EvidenceReader"

@@ -1095,14 +1095,39 @@ landing accepts one PR with 1 to 128 commits. The scheduler reads the
 ordered commits from GitHub. The verifier independently checks each
 parent link from the published base to the tested head. Both signatures
 cover the full list. Only the final commit can receive a release receipt.
-Keep branches with merge commits or an outdated base on the GitHub queue.
+Keep branches with merge commits on the GitHub queue.
 Deploy the receipt Worker first, then the Git Worker and finally the writer.
 
 The controller accepts changes under `packages/` and `services/pipeline/`,
 Markdown under `docs/`, and the top-level README. The pipeline PR workflow
 tests Worker changes separately. Landing a change does not deploy a Worker.
-Keep rebased changes, controller code, build scripts and workflow changes
+Keep controller code, build scripts and workflow changes
 on the GitHub merge queue.
+
+### Refresh a branch behind main
+
+For a PR with a current, accepted preparation, `/land <head-sha>` can
+request a rebase if main has advanced. The scheduler checks each link
+from the common ancestor to the old head. It accepts only a linear series
+in this repository. Conflicting changes need manual resolution. The
+updater excludes main, release branches, CI and GitHub queue refs, and
+branches with a branch protection rule. GitHub also enforces rulesets.
+
+Deploy the Git Worker before the writer. Bind `UPDATER` only to the writer.
+The App installation needs Pull requests and Contents write access. Only
+the private `BranchUpdater` asks for both permissions on its token.
+The scheduler records the comment ID before calling the updater. The
+updater checks the command, PR, base and head again and requests
+`updatePullRequestBranch` with `REBASE` and the expected head ID.
+GitHub chooses the current base at execution time. A concurrent main
+update can require another preparation.
+
+A successful response logs `branch-refresh`. Check the actual PR head
+before proceeding. If the response is lost or GitHub refuses the update,
+inspect the branch and workflow before issuing a new command. The writer
+never repeats a refresh for the same comment. No landing attempt or
+release receipt is created by this operation. Wait for all four checks
+and a fresh preparation before posting `/land` for the new SHA.
 
 The validator archives each accepted proof under
 `landings/<scope>/<commit>/<attempt>` in both buckets. Use the attempt ID

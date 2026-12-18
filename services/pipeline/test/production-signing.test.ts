@@ -36,6 +36,7 @@ test("private rehearsal verifies both signers without staging or issuing usable 
   let reads = 0;
   let pushes = 0,
     remote = "a".repeat(40);
+  let refreshes = 0;
   const mf = new Miniflare({
     ...convertV4MiniflareOptions({
       log: new Log(LogLevel.NONE),
@@ -104,6 +105,7 @@ test("private rehearsal verifies both signers without staging or issuing usable 
           serviceBindings: {
             VALIDATOR: "validator",
             EVIDENCE: "evidence",
+            UPDATER: { name: "updater" },
             GIT: async (req: Request) => {
               switch (new URL(req.url).pathname) {
                 case "/read":
@@ -157,10 +159,22 @@ test("private rehearsal verifies both signers without staging or issuing usable 
         })),
         {
           ...common,
+          name: "updater",
+          serviceBindings: {
+            COUNT: async () => {
+              refreshes++;
+              return new Response();
+            },
+          },
+          script: `import {WorkerEntrypoint} from "cloudflare:workers";
+          export default class Updater extends WorkerEntrypoint{async refresh(){await this.env.COUNT.fetch("https://test/count")}}`,
+        },
+        {
+          ...common,
           name: "evidence",
           script: `import {WorkerEntrypoint} from "cloudflare:workers";
- export default class Evidence extends WorkerEntrypoint{
- async next(mode){if(mode!=="observe"&&mode!=="active")throw Error();return {pr:3,head:"b".repeat(40),base:"c".repeat(40),rpmRun:4,commits:["f".repeat(40),"b".repeat(40)]}}
+ globalThis.updates=0;export default class Evidence extends WorkerEntrypoint{
+ async next(mode){if(mode==="active"&&globalThis.updates++<2)return {refresh:{pr:3,head:"f".repeat(40),comment:"cmd"}};if(mode!=="observe"&&mode!=="active")throw Error();return {pr:3,head:"b".repeat(40),base:"c".repeat(40),rpmRun:4,commits:["f".repeat(40),"b".repeat(40)]}}
  async check(input,role,rehearsal){return {...input,attempt:input.attempt===3?4:input.attempt,root:"a".repeat(64),snapshot:(input.attempt===2&&role==="review"&&rehearsal?"e":"d").repeat(64)}}
  }`,
         },
@@ -216,6 +230,11 @@ test("private rehearsal verifies both signers without staging or issuing usable 
       0,
     );
   assert.equal((await call("initialize")).status, 200);
+  await scheduled("active");
+  await scheduled("active");
+  assert.equal(refreshes, 1);
+  assert.equal(pushes, 0);
+  assert.equal((await call("ready")).status, 409);
   remote = "c".repeat(40); // A GitHub queue release advanced the confirmed base.
   await scheduled("active");
   assert.equal(pushes, 1);

@@ -20,9 +20,9 @@ function reader(token: string, request: typeof fetch, signal: AbortSignal) {
   return get;
 }
 
-// Require every edge, including the first link to the published base.
+// Require every edge, including the first link to the common ancestor.
 // A successful comparison alone can include merge commits or omit pages.
-export async function linearCommits(
+export async function compareHistory(
   base: string,
   head: string,
   token: string,
@@ -33,10 +33,14 @@ export async function linearCommits(
   const data = await get(
     "compare/" + sha.parse(base) + "..." + sha.parse(head),
   );
+  const ancestor = sha.parse(data.merge_base_commit?.sha);
+  const behind = ancestor !== base;
   requireState(
-    data.status === "ahead" &&
-      data.behind_by === 0 &&
-      data.merge_base_commit?.sha === base &&
+    (behind
+      ? data.status === "diverged" &&
+        Number.isSafeInteger(data.behind_by) &&
+        data.behind_by > 0
+      : data.status === "ahead" && data.behind_by === 0) &&
       Array.isArray(data.commits) &&
       data.total_commits === data.commits.length &&
       data.ahead_by === data.total_commits,
@@ -47,14 +51,24 @@ export async function linearCommits(
   );
   requireState(
     commits.at(-1) === head &&
-      new Set([base, ...commits]).size === commits.length + 1 &&
+      !commits.includes(base) &&
+      new Set([ancestor, ...commits]).size === commits.length + 1 &&
       commits.every(
         (_, i) =>
           data.commits[i].parents?.length === 1 &&
-          data.commits[i].parents[0].sha === (i === 0 ? base : commits[i - 1]),
+          data.commits[i].parents[0].sha ===
+            (i === 0 ? ancestor : commits[i - 1]),
       ),
     "nonlinear history",
   );
+  return { commits, behind };
+}
+
+export async function linearCommits(
+  ...args: Parameters<typeof compareHistory>
+) {
+  const { commits, behind } = await compareHistory(...args);
+  requireState(!behind, "branch behind main");
   return commits;
 }
 
