@@ -33,9 +33,13 @@ def merged(number, admission, commit):
       }
     }''', owner=owner, repo=repo, number=int(number))
     pull = result['repository']['pullRequest']
-    return bool(pull and pull['merged'] and pull['mergeCommit'] and pull['mergeCommit']['oid'] == commit
-                and pull['baseRefName'] == 'main' and pull['headRefOid'] == admission['head']
-                and (github.queued_source(admission['tree']) or writer_confirmed(number, admission, commit)))
+    if not (pull and pull['merged'] and pull['mergeCommit'] and pull['mergeCommit']['oid'] == commit
+            and pull['baseRefName'] == 'main' and pull['headRefOid'] == admission['head']):
+        return False
+    # A previous merge group can have the same tree as a direct landing.
+    if commit == admission['head'] and os.environ['GITHUB_REPOSITORY'] == 'rsturla/eternal-os':
+        return writer_confirmed(number, admission, commit)
+    return bool(github.queued_source(admission['tree'], admission['base'], int(number)))
 
 
 def writer_confirmed(number, admission, commit):

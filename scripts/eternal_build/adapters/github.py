@@ -363,7 +363,7 @@ def restore(args):
     outputs({'restored': False})
 
 
-def queued_source(tree: str, base: str | None = None) -> str | None:
+def queued_source(tree: str, base: str | None = None, pr: int | None = None) -> str | None:
     """Find the queue SHA even after GitHub rebases and deletes its temporary ref."""
     name = f'queued-tree-{tree}'
     markers = api(f'actions/artifacts?name={name}&per_page=100')['artifacts']
@@ -371,7 +371,10 @@ def queued_source(tree: str, base: str | None = None) -> str | None:
         if marker['expired'] or marker['name'] != name:
             continue
         run = api(f"actions/runs/{marker['workflow_run']['id']}")
-        if base and not re.fullmatch(r'gh-readonly-queue/main/pr-[1-9][0-9]*-' + re.escape(base), run['head_branch']):
+        if pr is not None:
+            if not base or run['head_branch'] != f'gh-readonly-queue/main/pr-{pr}-{base}':
+                continue
+        elif base and not re.fullmatch(r'gh-readonly-queue/main/pr-[1-9][0-9]*-' + re.escape(base), run['head_branch']):
             from eternal_build.services import release_recovery
             if not release_recovery.authorized(base, run['head_branch'], tree):
                 continue
