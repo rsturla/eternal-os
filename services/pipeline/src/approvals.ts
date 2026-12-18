@@ -87,7 +87,7 @@ interface ContextNode {
 }
 
 // Safe aliases: each alias is index-generated, so input cannot inject.
-function buildQuery(count: number) {
+export function buildQuery(count: number) {
   const fields =
     "state isDraft baseRefName headRefOid reviewDecision " +
     "author { login } " +

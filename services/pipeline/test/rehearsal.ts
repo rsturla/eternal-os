@@ -3,21 +3,13 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import {
-  cp,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { verifyPointer } from "../src/channel.ts";
 import { intakeRuntime, pullRequest } from "./intake-runtime.ts";
-import { rehearsalRuntime } from "./rehearsal-runtime.ts";
+import { rehearsalRuntime, repositoryFiles } from "./rehearsal-runtime.ts";
 import { buildReleasePreview } from "./pr-rpm.ts";
 import { buildRpm, rpmRoot, stageRpm } from "./local-rpm.ts";
 import { runChange } from "../src/one-change.ts";
@@ -208,17 +200,7 @@ for (const scenario of ["immediate", "missed", "withdrawn"]) {
           /RPM digest mismatch/,
         );
         await stageRpm(rpm, admission.snapshot, destination);
-        const files = await Promise.all(
-          (await readdir(destination, { recursive: true, withFileTypes: true }))
-            .filter((f) => f.isFile())
-            .map(async (f) => {
-              const file = join(f.parentPath, f.name);
-              return {
-                path: file.slice(destination.length + 1),
-                body: (await readFile(file)).toString("base64"),
-              };
-            }),
-        );
+        const files = await repositoryFiles(destination);
         await runtime.channel.stage(
           admission.attempt,
           admission.snapshot,

@@ -17,6 +17,9 @@ export RPMX_SHA256="$(awk 'NR==2 {print $1}' "$root/binary.sha256")"
 if [[ ${1:-} == restore-preview || ${1:-} == verify-preview ]]; then
   exec node test/restore-preview.ts "$1"
 fi
+if [[ ${1:-} == check-admission ]]; then
+  exec node test/check-admission.ts
+fi
 if [[ ${1:-} == stage-preview ]]; then
   # The lease covers replication only. Verification starts after acknowledgement.
   : "${PREVIEW_R2_PRIMARY:?missing preview buckets}" "${PREVIEW_PUBLIC_KEY_FILE:?missing receipt public key}"

@@ -133,6 +133,32 @@ after acknowledgement, the replicas remain available for diagnosis.
 delivery. It does not check whether the PR is still eligible. Neither
 command admits changes, moves a Git branch or publishes a release.
 
+### Check that an unapproved staging PR cannot publish
+
+Run `npm run check-admission` against an open, single-commit sandbox PR
+with no approval after `stage-preview` has stored both copies. Supply the
+same repository, branch, PR number, base, head, fixture and policy pins.
+Set `GITHUB_REPOSITORY_NODE_ID` to the repository's GraphQL ID and use
+a `GITHUB_READ_TOKEN` with contents and PR read access. The runner needs
+the preview R2 settings with read access to both buckets, the pinned
+`PREVIEW_PUBLIC_KEY_FILE` and the same native test setup. It needs no
+queue token, builder private key or GitHub App key.
+
+The command restores into an empty directory, rebuilds the RPM, runs
+the recipe tests and stages the indexed repository locally. It checks
+the live PR before and after verification. GitHub supplies the branch
+and approval decision. The Git Worker receives a dummy credential.
+The host forwards only the two expected GraphQL queries. Any attempt
+to update a ref fails the rehearsal, even if the PR becomes approved.
+This probe uses an empty required-check list to isolate review policy.
+
+The writer, validator, Git Worker and publisher run locally with temporary
+keys and storage. The command reports `unapproved-release-blocked` only
+after an explicit rejection, queue cleanup, evidence comparison and a
+publisher tick that leaves the channel empty. A timeout or an unavailable
+GitHub response fails the check. A successful run still leaves live App
+authorization, approved landing and channel publication to be tested.
+
 ### Verify a staging delivery
 
 Use a dedicated sandbox Worker and a separate deployment configuration.
