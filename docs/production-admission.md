@@ -44,6 +44,10 @@ the same repository.
    After Release succeeds, verify that the controller records the new
    main tip and closes the PR. The PR branch must still name the original
    head. GitHub reports a closed PR because the replay created new IDs.
+5. Check the final commit with `git log -1 --format=%B <internal-tip>`.
+   Its `Reviewed-PR` trailer must name the PR number and original head.
+   Use the trailer to find the review. Use the writer receipt to verify
+   the landing, even if the controller has deleted the internal ref.
 
 Conflicts and overlapping recipe changes require a manual update.
 Infrastructure changes outside the allowlist require a current head.
