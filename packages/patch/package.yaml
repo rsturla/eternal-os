@@ -24,6 +24,9 @@ sources:
     digest: sha512:f6e4bbb3897ebe505ccef506ad8c289d252615c89fc71a10e9551da3c7ab762f24e67edbffdb66f5fd820c530d05ffb46aa0d9f0450520330c8f9495cdd5dc6d
     locators:
       - kind: git
+        url: https://github.com/GitMirroring/patch.git
+        commit: c2910144fe782b76222a694e59ae3d3fb94bca70
+      - kind: git
         url: https://https.git.savannah.gnu.org/git/patch.git
         commit: c2910144fe782b76222a694e59ae3d3fb94bca70
       - kind: git
