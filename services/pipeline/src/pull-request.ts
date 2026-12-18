@@ -122,15 +122,17 @@ export async function readChange(
   );
 
   if (
-    current.state === "closed" ||
-    current.draft ||
-    current.base.ref !== env.GITHUB_BRANCH ||
-    current.head.repo?.id !== current.base.repo.id ||
-    current.base.sha === current.head.sha ||
-    current.commits !== 1
-  ) {
+    previewExclusion({
+      open: current.state === "open",
+      draft: current.draft,
+      target: current.base.ref === env.GITHUB_BRANCH,
+      sameRepo: current.head.repo?.id === current.base.repo.id,
+      parent: current.base.sha,
+      head: current.head.sha,
+      commits: current.commits,
+    })
+  )
     return null;
-  }
 
   return {
     pr: current.number,
@@ -138,4 +140,21 @@ export async function readChange(
     parent: current.base.sha,
     policy: env.POLICY,
   };
+}
+
+export function previewExclusion(pr: {
+  open: boolean;
+  draft: boolean;
+  target: boolean;
+  sameRepo: boolean;
+  parent: string;
+  head: string;
+  commits: number;
+}) {
+  if (!pr.open || !pr.target) return "wrong-target";
+  if (pr.draft) return "draft";
+  if (!pr.sameRepo) return "fork-or-deleted";
+  if (pr.parent === pr.head) return "empty";
+  if (pr.commits !== 1) return "commit-count";
+  return null;
 }

@@ -43,7 +43,7 @@ interface Review {
   commit?: { oid?: string };
   author?: { __typename?: string; login?: string };
 }
-interface PullRequest {
+export interface PullRequest {
   state?: string;
   isDraft?: boolean;
   baseRefName?: string;
@@ -86,24 +86,27 @@ interface ContextNode {
   state?: string;
 }
 
+export const approvalFields =
+  "state isDraft baseRefName headRefOid reviewDecision " +
+  "author { login } " +
+  "latestOpinionatedReviews(first: 100) { " +
+  "pageInfo { hasNextPage } " +
+  "nodes { state commit { oid } author { __typename login } } } " +
+  "commits(last: 1) { nodes { commit { oid " +
+  "statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } " +
+  "nodes { __typename " +
+  "... on CheckRun { name status conclusion " +
+  "checkSuite { app { databaseId } } } " +
+  "... on StatusContext { context state } } } } } } }";
+
 // Safe aliases: each alias is index-generated, so input cannot inject.
 export function buildQuery(count: number) {
-  const fields =
-    "state isDraft baseRefName headRefOid reviewDecision " +
-    "author { login } " +
-    "latestOpinionatedReviews(first: 100) { " +
-    "pageInfo { hasNextPage } " +
-    "nodes { state commit { oid } author { __typename login } } } " +
-    "commits(last: 1) { nodes { commit { oid " +
-    "statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } " +
-    "nodes { __typename " +
-    "... on CheckRun { name status conclusion " +
-    "checkSuite { app { databaseId } } } " +
-    "... on StatusContext { context state } } } } } } }";
   const names = Array.from({ length: count }, (_, i) => `p${i}`);
   const params = names.map((name) => `$${name}: Int!`).join(", ");
   const aliases = names
-    .map((name) => `${name}: pullRequest(number: $${name}) { ${fields} }`)
+    .map(
+      (name) => `${name}: pullRequest(number: $${name}) { ${approvalFields} }`,
+    )
     .join(" ");
   return (
     `query Approvals($owner: String!, $name: String!, ${params}) ` +
@@ -143,7 +146,7 @@ function outcomeOf(node: ContextNode): "success" | "failure" | "pending" {
 // Required checks are verified against the exact frozen head commit only.
 // The evidence must be complete, unambiguous and not truncated. The
 // aggregate rollup state is never trusted.
-function checkVerdict(
+export function checkVerdict(
   required: readonly RequiredCheck[],
   head: string,
   pr: PullRequest | null | undefined,
@@ -171,7 +174,7 @@ function checkVerdict(
   return incomplete ? "unavailable" : "approved";
 }
 
-function verdict(
+export function reviewVerdict(
   phase: Phase,
   branch: string,
   head: string,
@@ -276,7 +279,7 @@ export async function checkApprovals(
     let incomplete = false;
     for (const [i, h] of heads.entries()) {
       const pr = repository[`p${i}`] as PullRequest | null | undefined;
-      const approval = verdict(phase, config.branch, h.head, pr);
+      const approval = reviewVerdict(phase, config.branch, h.head, pr);
       const checks = checkVerdict(config.requiredChecks, h.head, pr);
       if (approval === "rejected" || checks === "rejected") return "rejected";
       if (approval !== "approved" || checks !== "approved") incomplete = true;
