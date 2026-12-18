@@ -22,7 +22,17 @@ includes pending, ambiguous and incomplete results. `wouldPass` covers
 only these metadata checks. It cannot authorize a merge or establish
 ancestry, reproducibility, recipe test results or publication readiness.
 
-The sampler stops on failed requests, GraphQL errors, duplicate PRs,
+For eligible PRs, `rpmTransaction` compares the classic status with its
+linked Actions run. Give the sampler Actions read access. It looks up a
+run only for a single GitHub Actions bot status with an exact repository
+run URL. It builds the API path from the numeric ID and never follows
+the supplied URL. `correlated` means the run ID, repository, PR head,
+CI workflow and trigger matched. Compare `state` with the run's `phase`
+and `conclusion` separately. A run can include unrelated failures or
+reruns. This comparison cannot prove which app posted the status and
+never changes `checks` or `wouldPass`.
+
+The sampler stops on more than 20 workflow lookups, failed requests, GraphQL errors, duplicate PRs,
 inconsistent head IDs or more than 200 PRs. No partial report is emitted.
 Each page is a separate observation. A missing interval is a monitoring
 gap. For recurring trials, run a fixed copy under a time-limited local
