@@ -36,6 +36,8 @@ export interface ValidatorService {
 
 export interface ChangeServices {
   writer: WriterService;
+  // Trusted preparer must bind the reviewed head to the current base.
+  prepare?: (base: string, head: string) => Promise<string>;
   validator: ValidatorService;
   sign: (admission: Admission) => Promise<Proof>;
   build: (candidate: Candidate) => Promise<BuildResult>;
@@ -49,15 +51,32 @@ export async function runChange(
   change: Change,
   services: ChangeServices,
 ): Promise<Outcome> {
-  const initial = await services.writer.status();
-  if (initial.head || initial.intent !== undefined || initial.frozen) {
-    throw new Error("one-change coordinator requires an idle queue");
+  const idle = async () => {
+    const state = await services.writer.status();
+    if (state.head || state.intent !== undefined || state.frozen) {
+      throw new Error("one-change coordinator requires an idle queue");
+    }
+    return state;
+  };
+  let initial = await idle();
+  let prepared = change.head;
+  if (services.prepare) {
+    prepared = await services.prepare(initial.base, change.head);
+    // A predecessor may have landed while Git was preparing the tree.
+    // Recompute once before reserving. The proposal version fences any
+    // further race. Never retry a proposal or an uncertain admission.
+    const current = await idle();
+    if (current.base !== initial.base) {
+      prepared = await services.prepare(current.base, change.head);
+    }
+    initial = current;
+  } else if (change.parent !== initial.base) {
+    throw new Error("stale parent");
   }
-  if (change.parent !== initial.base) throw new Error("stale parent");
 
   const proposal = {
-    parent: change.parent,
-    commits: [change.head],
+    parent: initial.base,
+    commits: [prepared],
     heads: [{ pr: change.pr, head: change.head }],
     policy: change.policy,
   };
@@ -91,7 +110,7 @@ export async function runChange(
   if (outcome !== "landed") return outcome;
 
   const final = await services.writer.status();
-  if (final.base !== change.head || final.frozen || final.intent !== undefined)
+  if (final.base !== prepared || final.frozen || final.intent !== undefined)
     throw new Error("landing no longer current");
   // A lost notification is recoverable from the staged files and confirmed writer state.
   await services.reconcile();

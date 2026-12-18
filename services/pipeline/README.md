@@ -24,6 +24,12 @@ the protected branch tip as `main`. A PR whose advertised base differs
 is `stale-base`. With a matching base, the head must have that tip as its
 only parent to count as `direct-child`. Otherwise it `needs-preparation`.
 The selector still compares the original PR inputs for diagnosis.
+The separate `candidate` field records preparation against sampled `main`,
+including the resulting tip and selected packages. The trial uses a
+disposable bare Git repository that reads local objects and discards all
+new objects after selection. A missing object or unsuccessful merge gives
+`unavailable`. An overlapping recipe gives `recipe-overlap`. A successful
+replay does not transfer the original CI results to the prepared tip.
 A sample cannot authorize a merge or establish reproducibility, recipe
 test results or publication readiness.
 
@@ -421,6 +427,33 @@ before signing. Both runners use the same pinned tool and recipe. This
 checks reproducibility and still relies on the trusted toolchain. Production
 needs separate hosts, independent admission signers and a retention policy.
 
+## Prepare a single change on the queue base
+
+A native coordinator with a trusted Git object store can supply
+`prepare: async (base, head) => prepareCandidate(repo, base, head)`
+to `runChange`. Use a dedicated repository with the full histories of
+the reviewed head and queue base, Git supporting `merge-tree --write-tree`,
+and no untrusted config, attributes drivers or hooks. A shallow preview
+fetch alone may lack the merge base. The caller must keep the prepared
+object available to the builder and verifier throughout the attempt.
+
+A direct child keeps its ID. For a behind branch the preparer requires
+exactly one commit after the common ancestor. It rejects overlapping
+recipe changes, merge conflicts and empty results. It creates a commit
+with only the current queue base as parent, retaining the original author
+and message with a fixed pipeline committer and the author timestamp.
+The PR branch stays unchanged. If the idle queue advances during preparation,
+the coordinator recomputes once before reservation. Further movement is
+fenced by the queue version. No uncertain send is retried.
+
+Review checks use the original PR head. Build, verification, landing and
+publication use the prepared commit. The signed admission covers both.
+A preview of the old head cannot certify a different tip. The existing
+sandbox receipt probe still accepts only direct children. For a live
+Workers-only landing, a trusted runner must first make the exact object
+available on GitHub. The local preparer never pushes it. A rewritten
+commit may leave its PR open after landing.
+
 ## Rehearse one RPM change
 
 Pipeline CI runs the unit tests and bundle checks. Run this separate rehearsal
@@ -481,12 +514,16 @@ with the build callback disabled. It must return the same digest. The
 test also checks that corrupted RPMs and stale PRs cannot be reused.
 Neither test needs a live queue.
 
-The final test presents an untrusted signature, then a valid builder signature
+A negative test presents an untrusted signature, then a valid builder signature
 over the previous release. Both attempts must stop before admission signing
 and leave the test branch unchanged.
 
 An empty license in a temporary fixture makes the recipe's `license` test
 fail even when both builds match. Admission stops before staging the release.
+
+The behind-branch test advances main with an unrelated file, prepares the
+reviewed release bump on that base, builds it twice, runs the recipe
+tests, and checks the published pointer against the new commit.
 
 This exercises one prepared, single-commit change. The staged build skips
 build-root provisioning. The local signers share a test process. Production still needs independent signers and isolated native

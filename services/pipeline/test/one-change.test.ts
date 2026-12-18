@@ -275,3 +275,57 @@ test("a failed repository handoff prevents signing and admission", async () => {
   );
   assert.deepEqual(f.calls, ["status", "propose", "build", "invalidate"]);
 });
+
+test("base movement before reservation reprepares only the candidate, once", async () => {
+  const { services, calls } = fixture();
+  const status = services.writer.status;
+  const prepared: string[] = [];
+  const reviewed = "6".repeat(40);
+  services.writer.status = async () => {
+    const state = await status();
+    return prepared.length ? state : { ...state, base: otherHead };
+  };
+  services.prepare = async (base, original) => {
+    assert.equal(original, reviewed);
+    prepared.push(base);
+    return base === parent ? head : "5".repeat(40);
+  };
+  const check = (candidate: Candidate) => {
+    assert.equal(candidate.parent, parent);
+    assert.deepEqual(candidate.commits, [head]);
+    assert.deepEqual(candidate.heads, [{ pr: 1, head: reviewed }]);
+  };
+  services.build = async (c) => {
+    check(c);
+    return { root, snapshot, rpm };
+  };
+  services.sign = async (a) => {
+    check(a);
+    return proof;
+  };
+  assert.equal(
+    await runChange(
+      { pr: 1, head: reviewed, parent: otherHead, policy },
+      services,
+    ),
+    "landed",
+  );
+  assert.deepEqual(prepared, [otherHead, parent]);
+  assert.equal(calls.filter((c) => c === "admit").length, 1);
+  assert.equal(calls.at(-1), "publish");
+});
+test("a preparation conflict or busy queue never reserves an attempt", async () => {
+  const { services, calls } = fixture();
+  const change = { pr: 1, head, parent: otherHead, policy };
+  services.prepare = async () => {
+    throw new Error("conflict");
+  };
+  await assert.rejects(runChange(change, services), /conflict/);
+  const status = services.writer.status;
+  services.prepare = async () => {
+    services.writer.status = async () => ({ ...(await status()), intent: 2 });
+    return head;
+  };
+  await assert.rejects(runChange(change, services), /idle queue/);
+  assert.deepEqual(calls, ["status", "status", "status"]);
+});

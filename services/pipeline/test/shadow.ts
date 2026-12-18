@@ -1,4 +1,4 @@
-import { compareSelection } from "./shadow-selection.ts";
+import { compareSelection, trialCandidate } from "./shadow-selection.ts";
 import { execFileSync } from "node:child_process";
 import { sample } from "../src/shadow.ts";
 try {
@@ -12,7 +12,14 @@ try {
   console.log(
     JSON.stringify({
       ...report,
-      rows: report.rows.map((row) => compareSelection(row)),
+      rows: report.rows.map((row) =>
+        row.exclusion
+          ? row
+          : {
+              ...compareSelection(row),
+              candidate: trialCandidate(report.main, row.head),
+            },
+      ),
     }),
   );
 } catch {
