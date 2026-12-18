@@ -51,10 +51,8 @@ const prepared = preparedRelease(input, { state });
 
 test("admission is derived from the confirmed base and exact sealed snapshot", async () => {
   const loaded = await currentPreparation(input, async (url, init) => {
-    assert.equal(
-      url,
-      "https://eternal-build-production.robertsturla.workers.dev/integration",
-    );
+    assert.equal(url, "https://preparations.internal/integration");
+    assert.equal(init?.method, "GET");
     assert.equal(init?.redirect, "manual");
     return Response.json({ state });
   });

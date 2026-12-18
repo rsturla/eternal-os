@@ -14,7 +14,7 @@ import type { Git } from "../src/git.ts";
 import type Validator from "../src/validator.ts";
 import type Writer from "../src/writer.ts";
 import type { MergeQueue } from "../src/writer.ts";
-import type { Admission, Candidate } from "../src/evidence.ts";
+import { recordKey, type Admission, type Candidate } from "../src/evidence.ts";
 
 const scope = "test/eternal/main",
   policy = "a".repeat(64);
@@ -374,15 +374,25 @@ test("admission expires without a push, and a fresh check can succeed", async (t
   for (const name of ["PRIMARY", "MIRROR"]) {
     const stored = await (
       await mf.getR2Bucket(name, "validator")
-    ).get("landings/" + scope + "/" + a.commits[0]);
+    ).get(recordKey({ SCOPE: scope }, a.commits[0]!, a.attempt));
     assert.ok(stored);
   }
   await assert.rejects(call("prepare", 1, Date.now() - 2001), /deadline/);
   assert.equal((await call("status")).intent, undefined);
   const status = await call("status");
   assert.equal(status.head, undefined);
-  const retry = await call("propose", status.version, proposed(2));
-  await call("stage", retry.attempt, await proof(retry));
+  const retry = await call("propose", status.version, proposed(1));
+  const fresh = await proof(retry);
+  await call("stage", retry.attempt, fresh);
+  for (const name of ["PRIMARY", "MIRROR"]) {
+    const bucket = await mf.getR2Bucket(name, "validator");
+    const key = (id: number) => recordKey({ SCOPE: scope }, a.commits[0]!, id);
+    assert.ok(await bucket.get(key(a.attempt)));
+    assert.deepEqual(
+      await (await bucket.get(key(retry.attempt)))?.json(),
+      fresh,
+    );
+  }
   const start = Date.now();
   const intent = await call("prepare", retry.attempt, start);
   assert.equal(intent.sendBefore, start + 2000);
@@ -484,7 +494,7 @@ test("reject forged, expired and mismatched signatures and conflicting replicas"
   );
   await (
     await mf.getR2Bucket("MIRROR", "validator")
-  ).put("landings/" + scope + "/" + a.commits[0]!, "wrong");
+  ).put(recordKey({ SCOPE: scope }, a.commits[0]!, a.attempt), "wrong");
   await assert.rejects(call("stage", 1, tokens), /conflicting/);
   await assert.rejects(call("prepare", 1, Date.now()), /not ready/);
   assert.equal((await call("status")).intent, undefined);

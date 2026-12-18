@@ -564,6 +564,26 @@ export default class Writer extends WorkerEntrypoint<
   async reconcile() {
     return this.#queue.reconcile();
   }
+  // Use the live base without initializing, reserving or staging an attempt.
+  async rehearsePrepared(pr: number, head: string, rpmRun: number) {
+    requireState(this.env.WRITER_MODE === "observe", "rehearsal disabled");
+    const parent = await this.branchTip();
+    const input = proposal.parse({
+      parent,
+      policy: this.env.POLICY,
+      commits: [head],
+      heads: [{ pr, head, rpmRun }],
+    });
+    const evidence = await this.env.VALIDATOR.rehearse({
+      ...input,
+      attempt: 1,
+    });
+    requireState(
+      (await this.branchTip()) === parent,
+      "main moved during rehearsal",
+    );
+    return { parent, ...evidence };
+  }
   // Only a private controller may select a prepared PR. It cannot supply
   // the artifact digest or select the policy, base or attempt number.
   async landPrepared(

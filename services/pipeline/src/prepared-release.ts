@@ -52,6 +52,10 @@ export function preparedRelease(input: unknown, record: unknown) {
       }),
     })
     .parse(record);
+  requireState(
+    state.ready[pr.pr] && state.attempts[pr.pr],
+    "no current preparation",
+  );
   const ready = preparation.parse(state.ready[pr.pr]);
   const attempt = z
     .object({
@@ -115,16 +119,13 @@ export async function statement(input: Prepared): Promise<Admission> {
 
 export async function currentPreparation(
   input: unknown,
-  request: typeof fetch = fetch,
+  request: typeof fetch,
 ) {
-  const response = await request(
-    "https://eternal-build-production.robertsturla.workers.dev/integration",
-    {
-      redirect: "manual",
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
-    },
-  );
+  const response = await request("https://preparations.internal/integration", {
+    redirect: "manual",
+    method: "GET",
+    signal: AbortSignal.timeout(5000),
+  });
   requireState(response.ok, "cannot read preparation");
   return preparedRelease(input, await response.json());
 }

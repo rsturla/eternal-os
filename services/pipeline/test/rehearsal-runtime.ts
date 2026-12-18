@@ -185,8 +185,8 @@ export async function rehearsalRuntime(
       verification: await signed(admission, "verifier", verifier.privateKey),
     });
 
-    async function record(commit: string): Promise<Proof> {
-      const key = recordKey(trust, commit);
+    async function record(commit: string, attempt = 1): Promise<Proof> {
+      const key = recordKey(trust, commit, attempt);
       const [primary, mirror] = await Promise.all([
         (await mf!.getR2Bucket("PRIMARY", "validator")).get(key),
         (await mf!.getR2Bucket("MIRROR", "validator")).get(key),

@@ -23,5 +23,11 @@
     "REQUIRED_APPROVALS": "0",
     "GITHUB_ACTIONS_READ": "true",
     "REQUIRED_CHECKS": "[{\"name\":\"Commits\",\"appId\":15368},{\"name\":\"Lint / Lint\",\"appId\":15368},{\"name\":\"RPM freshness\",\"appId\":15368},{\"name\":\"RPM transaction\",\"appId\":15368,\"evidence\":\"rpm-workflow\"}]"
-  }
+  },
+  "services": [
+    {
+      "binding": "PREPARATIONS",
+      "service": "eternal-build-production"
+    }
+  ]
 }
