@@ -1,3 +1,4 @@
+import type { InstallationToken } from "./github-app.ts";
 import { gitOrigin, pushRequest, verifyRequest } from "./git-contract.ts";
 import type { Candidate } from "./evidence.ts";
 import type { Approvals, Phase } from "./approvals.ts";
@@ -13,7 +14,10 @@ type Check = (
 
 // Only expose this handler through an authenticated private transport.
 export function gitService(git: Git, check: Check) {
-  return async (request: Request): Promise<Response> => {
+  return async (
+    request: Request,
+    receivedAt = Date.now(),
+  ): Promise<Response> => {
     if (request.method !== "POST") return new Response(null, { status: 405 });
     if (request.url === gitOrigin + "/read")
       return Response.json(await git.read());
@@ -38,7 +42,8 @@ export function gitService(git: Git, check: Check) {
     );
     if (!parsed.success) return new Response(null, { status: 400 });
     const { heads, ...intent } = parsed.data;
-    if (Date.now() >= intent.sendBefore) return Response.json("expired");
+    if (receivedAt >= intent.sendBefore) return Response.json("expired");
+    if (Date.now() >= intent.sendBefore) return Response.json("unavailable");
     const decision = await check(heads, intent.sendBefore, "admission");
     // A slow approval read sent nothing. Retry with fresh evidence checks.
     if (decision === "expired" || Date.now() >= intent.sendBefore)
@@ -51,3 +56,27 @@ export function gitService(git: Git, check: Check) {
 }
 
 export type { Git } from "./git-contract.ts";
+
+// Each authenticated request uses one installation token, including both
+// the approval check and the conditional update. Never retry a failed send.
+export function withInstallationToken(
+  load: () => Promise<InstallationToken>,
+  create: (token: InstallationToken) => ReturnType<typeof gitService>,
+) {
+  return async (request: Request) => {
+    const receivedAt = Date.now();
+    const credential = await Promise.resolve()
+      .then(load)
+      .catch(() => null);
+    if (
+      !credential?.token.trim() ||
+      !(credential.expiresAt > Date.now() + 30_000)
+    ) {
+      // A successful unavailable reply tells the writer no push started.
+      return Response.json("unavailable", {
+        status: request.url === gitOrigin + "/push" ? 200 : 503,
+      });
+    }
+    return create(credential)(request, receivedAt);
+  };
+}

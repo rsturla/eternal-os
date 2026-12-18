@@ -1,14 +1,14 @@
 {
   "name": "eternal-pipeline-git-worker-dev",
-  "main": "src/git-entry.ts",
+  "main": "src/git-worker.ts",
   "compatibility_date": "2026-06-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
-  "durable_objects": {
-    "bindings": [{ "name": "CREDENTIAL", "class_name": "Credential" }],
-  },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Credential"] }],
-  "triggers": { "crons": ["* * * * *"] },
+  "triggers": { "crons": [] },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Credential"] },
+    { "tag": "v2", "deleted_classes": ["Credential"] },
+  ],
   "secrets": { "required": ["GIT_SECRET", "GITHUB_APP_PRIVATE_KEY"] },
 }

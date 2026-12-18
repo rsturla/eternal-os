@@ -4,8 +4,6 @@ import { test } from "node:test";
 import type { Intent, Result } from "../src/git-contract.ts";
 import type { InstallationToken } from "../src/github-app.ts";
 import {
-  credentialStub,
-  refreshCredential,
   gitWorker,
   parseGitWorkerConfig,
   type GitWorkerEnv,
@@ -50,25 +48,7 @@ function token(
   return { token: value, expiresAt };
 }
 
-function credentialBinding(credential: InstallationToken | null = token()) {
-  let name = "";
-  const stub = {
-    current: async () => credential,
-    refresh: async () => undefined,
-  };
-  const namespace = {
-    idFromName(id: string) {
-      name = id;
-      return id as unknown as DurableObjectId;
-    },
-    get() {
-      return stub;
-    },
-  } as unknown as GitWorkerEnv["CREDENTIAL"];
-  return { namespace, stub, name: () => name };
-}
-
-function environment(binding = credentialBinding()): GitWorkerEnv {
+function environment(): GitWorkerEnv {
   return {
     GIT_SECRET: secret,
     GITHUB_REPOSITORY: "owner/repo",
@@ -79,7 +59,6 @@ function environment(binding = credentialBinding()): GitWorkerEnv {
     GITHUB_REPOSITORY_ID: "907",
     GITHUB_APP_PRIVATE_KEY: privateKey,
     REQUIRED_CHECKS: JSON.stringify([{ name: "build", appId: 12345 }]),
-    CREDENTIAL: binding.namespace,
   };
 }
 
@@ -146,7 +125,7 @@ function approvalResponse(repositoryId: string) {
 }
 
 test("the private worker accepts only the exact bound origin and bearer", async () => {
-  let currentCalls = 0;
+  let tokenRequests = 0;
   const handle = gitWorker(
     environment(),
     async () => {
@@ -154,7 +133,7 @@ test("the private worker accepts only the exact bound origin and bearer", async 
     },
     makeGit,
     async () => {
-      currentCalls++;
+      tokenRequests++;
       return token();
     },
   );
@@ -181,9 +160,9 @@ test("the private worker accepts only the exact bound origin and bearer", async 
   );
   assert.equal((await handle(request("/read?x=1"))).status, 404);
   assert.equal((await handle(request("/public"))).status, 404);
-  assert.equal(currentCalls, 0);
+  assert.equal(tokenRequests, 0);
   assert.equal(await (await handle(request("/read"))).json(), tip);
-  assert.equal(currentCalls, 1);
+  assert.equal(tokenRequests, 1);
 });
 
 test("an unavailable approval does not dispatch the push", async () => {
@@ -234,8 +213,8 @@ test("approval evidence must identify the configured repository node", async () 
   assert.equal(gitCredentials.at(-1)?.token, "test-token");
 });
 
-test("a missing credential is called once and returns the route-specific status", async () => {
-  let currentCalls = 0;
+test("a near-expiry token fails closed with the route-specific status", async () => {
+  let tokenRequests = 0;
   const handle = gitWorker(
     environment(),
     async () => {
@@ -243,8 +222,8 @@ test("a missing credential is called once and returns the route-specific status"
     },
     makeGit,
     async () => {
-      currentCalls++;
-      return null;
+      tokenRequests++;
+      return token("short", Date.now() + 30_000);
     },
   );
   const push = JSON.stringify({
@@ -262,11 +241,11 @@ test("a missing credential is called once and returns the route-specific status"
     ).status,
     503,
   );
-  assert.equal(currentCalls, 3);
+  assert.equal(tokenRequests, 3);
 });
 
 test("a credential error does not leak or dispatch a mutation", async () => {
-  let currentCalls = 0;
+  let tokenRequests = 0;
   gitCalls.length = 0;
   const handle = gitWorker(
     environment(),
@@ -275,7 +254,7 @@ test("a credential error does not leak or dispatch a mutation", async () => {
     },
     makeGit,
     async () => {
-      currentCalls++;
+      tokenRequests++;
       throw new Error("credential unavailable");
     },
   );
@@ -289,26 +268,45 @@ test("a credential error does not leak or dispatch a mutation", async () => {
     "unavailable",
   );
   assert.equal(await (await handle(request("/read"))).json(), "unavailable");
-  assert.equal(currentCalls, 2);
+  assert.equal(tokenRequests, 2);
   assert.deepEqual(gitCalls, []);
 });
 
-test("invalid request policy blocks dispatch but leaves renewal independent", async () => {
-  const binding = credentialBinding();
-  const env = { ...environment(binding), REQUIRED_CHECKS: "{" };
-  assert.throws(() => gitWorker(env));
-  await refreshCredential(env);
-  assert.equal(binding.name(), '["Iv1.testclient",42,907,"R_exact"]');
-  await assert.rejects(async () =>
-    refreshCredential({ ...env, GITHUB_INSTALLATION_ID: "0" }),
+test("token issuance that consumes the dispatch budget preserves staged work", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const deadline = Date.now() + 2000;
+  let approvals = 0;
+  const handle = gitWorker(
+    environment(),
+    async () => {
+      approvals++;
+      return approvalResponse("R_exact");
+    },
+    makeGit,
+    async () => {
+      t.mock.timers.tick(2000);
+      return token();
+    },
   );
+  const response = await handle(
+    request("/push", {
+      body: JSON.stringify({
+        ...intent,
+        sendBefore: deadline,
+        heads: [{ pr: 101, head }],
+      }),
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(await response.json(), "unavailable");
+  assert.equal(approvals, 0);
 });
 
-test("the durable object is named by the exact credential identity tuple", async () => {
-  const binding = credentialBinding();
-  const stub = credentialStub(parseGitWorkerConfig(environment(binding)));
-  assert.equal(binding.name(), '["Iv1.testclient",42,907,"R_exact"]');
-  assert.deepEqual(await stub.current(), token());
+test("invalid request policy and installation block dispatch", () => {
+  assert.throws(() => gitWorker({ ...environment(), REQUIRED_CHECKS: "{" }));
+  assert.throws(() =>
+    gitWorker({ ...environment(), GITHUB_INSTALLATION_ID: "0" }),
+  );
 });
 
 test("oversized requests and expired tokens cannot reach GitHub", async () => {
@@ -336,11 +334,11 @@ test("oversized requests and expired tokens cannot reach GitHub", async () => {
   assert.equal(requests, 0);
 });
 
-test("workerd schedules renewal and serves every route with the current token", async (t) => {
+test("workerd requests one scoped token per operation and shares it through push", async (t) => {
   const { build } = await import("esbuild");
   const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
   const bundle = await build({
-    entryPoints: ["src/git-entry.ts"],
+    entryPoints: ["src/git-worker.ts"],
     bundle: true,
     write: false,
     format: "esm",
@@ -393,9 +391,6 @@ test("workerd schedules renewal and serves every route with the current token", 
           script: bundle.outputFiles[0]!.text,
           compatibilityDate: "2026-06-01",
           compatibilityFlags: ["nodejs_compat"],
-          durableObjects: {
-            CREDENTIAL: { className: "Credential", useSQLite: true },
-          },
           bindings: {
             GIT_SECRET: secret,
             GITHUB_REPOSITORY: "owner/repo",
@@ -416,7 +411,7 @@ test("workerd schedules renewal and serves every route with the current token", 
               await verifyTokenRequest(request);
               return json(
                 {
-                  token: "ghs_scheduled_token",
+                  token: "ghs_request_token",
                   expires_at: new Date(tokenExpiresAt).toISOString(),
                 },
                 201,
@@ -425,7 +420,7 @@ test("workerd schedules renewal and serves every route with the current token", 
             assert.equal(request.url, "https://api.github.com/graphql");
             assert.equal(
               request.headers.get("Authorization"),
-              "Bearer ghs_scheduled_token",
+              "Bearer ghs_request_token",
             );
             const { query, variables } = (await request.json()) as {
               query: string;
@@ -472,18 +467,6 @@ test("workerd schedules renewal and serves every route with the current token", 
       body: JSON.stringify(body ?? null),
     });
 
-  const unavailable = await post("read", undefined);
-  assert.equal(unavailable.status, 503);
-  assert.equal(await unavailable.json(), "unavailable");
-  assert.deepEqual(calls, []);
-
-  const worker = await mf.getWorker("git");
-  const scheduled = await worker.scheduled({
-    scheduledTime: new Date(),
-    cron: "* * * * *",
-  });
-  assert.equal(scheduled.outcome, "ok");
-
   const heads = [{ pr: 101, head }];
   const pushed = await post("push", {
     ...intent,
@@ -493,24 +476,26 @@ test("workerd schedules renewal and serves every route with the current token", 
   assert.equal(await pushed.json(), "accepted");
   assert.equal(await (await post("read", undefined)).json(), tip);
   assert.equal(await (await post("verify", { heads })).json(), "approved");
-  assert.deepEqual(calls, ["token", "approve", "push", "read", "approve"]);
-
-  await worker.scheduled({ scheduledTime: new Date(), cron: "* * * * *" });
-  assert.equal(calls.filter((call) => call === "token").length, 1);
+  assert.deepEqual(calls, [
+    "token",
+    "approve",
+    "push",
+    "token",
+    "read",
+    "token",
+    "approve",
+  ]);
 });
 
-test("the RPM workflow policy requires its own Actions read credential", () => {
-  const binding = credentialBinding();
+test("the RPM workflow policy requires Actions read access", () => {
   const env = {
-    ...environment(binding),
+    ...environment(),
     REQUIRED_CHECKS: JSON.stringify([
       { name: "RPM transaction", appId: 15368, evidence: "rpm-workflow" },
     ]),
   };
   assert.throws(() => parseGitWorkerConfig(env), /Actions read/);
-  credentialStub(parseGitWorkerConfig({ ...env, GITHUB_ACTIONS_READ: "true" }));
-  assert.equal(
-    binding.name(),
-    '["Iv1.testclient",42,907,"R_exact","actions:read"]',
+  assert.doesNotThrow(() =>
+    parseGitWorkerConfig({ ...env, GITHUB_ACTIONS_READ: "true" }),
   );
 });

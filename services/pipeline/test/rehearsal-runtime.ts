@@ -26,13 +26,6 @@ import type Validator from "../src/validator.ts";
 
 const scope = "test/eternal/main";
 
-type ScheduledWorker = {
-  scheduled(event: {
-    scheduledTime: Date;
-    cron: string;
-  }): Promise<{ outcome: string }>;
-};
-
 type RehearsalWriter = WriterService & {
   initialize(): Promise<void>;
 };
@@ -64,7 +57,7 @@ export async function rehearsalRuntime(
   const [writerBundle, validatorBundle, gitWorkerBundle] = await Promise.all([
     bundle("src/writer.ts"),
     bundle("src/validator.ts"),
-    bundle("src/git-entry.ts", ["cloudflare:workers", "node:crypto"]),
+    bundle("src/git-worker.ts", ["cloudflare:workers", "node:crypto"]),
   ]);
 
   const channel = await channelWorker();
@@ -136,10 +129,6 @@ export async function rehearsalRuntime(
         script: gitWorkerBundle.outputFiles[0]!.text,
         compatibilityDate: "2026-06-01",
         compatibilityFlags: ["nodejs_compat"],
-        cronTriggers: ["* * * * *"],
-        durableObjects: {
-          CREDENTIAL: { className: "Credential", useSQLite: true },
-        },
         bindings: {
           ...trust,
           GIT_SECRET: gitSecret,
@@ -177,12 +166,6 @@ export async function rehearsalRuntime(
       stage: (a, p) => call("stage", a, p),
       ready: (a) => call("ready", a),
     };
-    const gitWorker = (await mf.getWorker("git")) as unknown as ScheduledWorker;
-    await gitWorker.scheduled({
-      scheduledTime: new Date(),
-      cron: "* * * * *",
-    });
-
     async function signed(
       admission: Admission,
       issuer: string,
