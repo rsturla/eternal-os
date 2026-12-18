@@ -247,6 +247,35 @@ class Integration(unittest.TestCase):
             download.side_effect = lambda run, name, dest: (dest / 'pin.json').write_text('{}')
             self.assertEqual(production.receipt(self.base), {})
 
+    def test_pipeline_change_can_prepare_and_confirm_without_package_publication(self):
+        git('remote', 'add', 'origin', '.')
+        pull = self.queue_head(7, 'services/pipeline/src/writer.ts')
+        head = pull['head']['sha']
+        response = dict(statuses=[dict(context='RPM transaction', state='success')],
+                        workflow_runs=[], workflow_run_id=42)
+        with patch.object(github, 'api', return_value=response):
+            queue.prepare(self.state, pull)
+        attempt = self.state['attempts']['7']
+        self.assertEqual(attempt['tree'], git('rev-parse', head + '^{tree}'))
+        git('merge', '--ff-only', head)
+        self.ready(7, head)
+        with patch.object(production, 'receipt', return_value={}), patch.object(github, 'queued_source') as marker:
+            after = production.advance(self.state, head, 'url', lambda n, a, c: n == '7' and a['head'] == c)
+            marker.assert_not_called()
+        self.assertEqual(after['commit'], head)
+        self.assertEqual(after['published'], self.pin)
+
+    def test_pipeline_path_cannot_hide_a_change_to_trusted_inputs(self):
+        self.commit('services/pipeline/src/writer.ts')
+        self.assertTrue(production.eligible(self.base, self.tree()))
+        parent = git('rev-parse', 'HEAD')
+        for path in ['.github/workflows/ci.yml', 'scripts/eternal_build/services/queue.py',
+                     'services/coordinator/staging.json', 'services/pipeline-other/test.ts', '.rpmx-revision']:
+            with self.subTest(path=path):
+                git('checkout', '-q', '--detach', parent)
+                self.commit(path)
+                self.assertFalse(production.eligible(self.base, self.tree()))
+
     def test_production_infrastructure_requires_queue_marker_for_previous_main(self):
         main = self.commit('.github/workflows/ci.yml')
         with patch.object(production, 'receipt', return_value={}), \
