@@ -355,6 +355,7 @@ export async function sample(token: string, request: typeof fetch = fetch) {
         // suites for a page of unrelated PRs can exceed GitHub's timeout.
         if (
           rpmTransaction.source === "correlated" &&
+          "run" in rpmTransaction &&
           required.some(
             (c) => c.name === rpmCheck.name && c.appId === rpmCheck.appId,
           )
@@ -390,6 +391,7 @@ export async function sample(token: string, request: typeof fetch = fetch) {
             row.head,
             repository.p0,
             row.pr,
+            rpmTransaction.run,
           );
           rows.set(pr.number, {
             ...row,

@@ -290,10 +290,15 @@ test("base movement before reservation reprepares only the candidate, once", asy
     prepared.push(base);
     return base === parent ? head : "5".repeat(40);
   };
+  services.resolveRpmRun = async (pr, sha) => {
+    assert.equal(pr, 1);
+    assert.equal(sha, reviewed);
+    return 777;
+  };
   const check = (candidate: Candidate) => {
     assert.equal(candidate.parent, parent);
     assert.deepEqual(candidate.commits, [head]);
-    assert.deepEqual(candidate.heads, [{ pr: 1, head: reviewed }]);
+    assert.deepEqual(candidate.heads, [{ pr: 1, head: reviewed, rpmRun: 777 }]);
   };
   services.build = async (c) => {
     check(c);

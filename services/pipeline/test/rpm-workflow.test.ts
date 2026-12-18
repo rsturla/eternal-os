@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rpmCheck, rpmRepository, rpmVerdict } from "../src/rpm-workflow.ts";
-import { checkApprovals, checkVerdict } from "../src/approvals.ts";
+import {
+  checkApprovals,
+  checkVerdict,
+  githubRpmRun,
+} from "../src/approvals.ts";
 
 const head = "f".repeat(40);
 const complete = { hasNextPage: false };
@@ -207,13 +211,17 @@ test("workflow policy is explicit, scoped and still requires review and other ch
     token: "dummy",
     requiredChecks: [rpmCheck],
   };
-  const heads = [{ pr: 9, head }];
+  const heads = [{ pr: 9, head, rpmRun: 123 }];
   const request: typeof fetch = async (_, init) => {
     assert.match(String(init?.body), /checkSuites/);
     return Response.json({
       data: { repository: { id: rpmRepository, p0: pr } },
     });
   };
+  const resolve = githubRpmRun("dummy", request);
+  assert.equal(await resolve(9, head), 123);
+  await assert.rejects(resolve(10, head), /unverified/);
+  await assert.rejects(resolve(9, "a".repeat(40)), /stale/);
   const deadline = Date.now() + 5000;
   assert.equal(
     checkVerdict([{ name: rpmCheck.name, appId: 15368 }], head, pr),
@@ -245,6 +253,42 @@ test("workflow policy is explicit, scoped and still requires review and other ch
     await checkApprovals(config, [...heads, ...heads], deadline, request),
     "unavailable",
   );
+  assert.equal(
+    await checkApprovals(config, [{ pr: 9, head }], deadline, request),
+    "unavailable",
+  );
+  const association = run.matchingPullRequests;
+  const confirm = async (rpmRun = 123) =>
+    checkApprovals(
+      config,
+      [{ pr: 9, head, rpmRun }],
+      deadline,
+      request,
+      "confirmation",
+    );
+  try {
+    run.matchingPullRequests = { pageInfo: complete, nodes: [] };
+    assert.equal(
+      await checkApprovals(config, heads, deadline, request),
+      "unavailable",
+    );
+    assert.equal(await confirm(), "unavailable");
+    await assert.rejects(resolve(9, head), /unverified/);
+    pr.state = "MERGED";
+    assert.equal(await confirm(), "approved");
+    assert.equal(await confirm(124), "unavailable");
+    assert.equal(
+      await checkApprovals(config, heads, deadline, request),
+      "rejected",
+    );
+    run.matchingPullRequests = { pageInfo: { hasNextPage: true }, nodes: [] };
+    assert.equal(await confirm(), "unavailable");
+    run.matchingPullRequests = { pageInfo: complete, nodes: [{ number: 10 }] };
+    assert.equal(await confirm(), "unavailable");
+  } finally {
+    run.matchingPullRequests = association;
+    pr.state = "OPEN";
+  }
   pr.reviewDecision = "REVIEW_REQUIRED";
   assert.equal(
     await checkApprovals(config, heads, deadline, request),

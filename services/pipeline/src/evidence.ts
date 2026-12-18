@@ -12,7 +12,13 @@ export const proposal = z.strictObject({
   parent: sha,
   commits: z.array(sha).min(1).max(128),
   heads: z
-    .array(z.strictObject({ pr: positiveInteger, head: sha }))
+    .array(
+      z.strictObject({
+        pr: positiveInteger,
+        head: sha,
+        rpmRun: positiveInteger.optional(),
+      }),
+    )
     .min(1)
     .max(64),
   policy: digest,

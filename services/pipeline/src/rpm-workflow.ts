@@ -90,6 +90,8 @@ export function rpmVerdict(
   raw: unknown,
   contexts: unknown[],
   pr: number | undefined,
+  pinnedRun?: number,
+  confirmingMerged = false,
 ): "approved" | "rejected" | "unavailable" {
   const items = contexts.filter((c) => {
     const item = c as { __typename?: string; context?: string; name?: string };
@@ -115,6 +117,7 @@ export function rpmVerdict(
     !run ||
     matches.length !== 1 ||
     run.commit.oid !== head ||
+    (pinnedRun !== undefined && run.workflowRun.databaseId !== pinnedRun) ||
     run.workflowRun.runAttempt !== 1 ||
     run.status !== "COMPLETED" ||
     ci.some(
@@ -127,11 +130,15 @@ export function rpmVerdict(
   const associated = z
     .object({
       pageInfo: complete,
-      nodes: z.tuple([z.object({ number: positiveInteger })]),
+      nodes: z.array(z.object({ number: positiveInteger })).max(1),
     })
     .safeParse(run.matchingPullRequests);
-  if (!associated.success || associated.data.nodes[0].number !== pr)
-    return "unavailable";
+  if (!associated.success || pr === undefined) return "unavailable";
+  // GitHub can drop the PR association after merge. Only the exact run
+  // bound to the signed head and checked before dispatch may survive this.
+  if (associated.data.nodes.length === 0) {
+    if (!confirmingMerged || pinnedRun === undefined) return "unavailable";
+  } else if (associated.data.nodes[0]!.number !== pr) return "unavailable";
   const job = (key: keyof typeof jobs, expected: Record<string, string>) => {
     const parsedJob = single.safeParse(run[key]);
     if (!parsedJob.success) return false;

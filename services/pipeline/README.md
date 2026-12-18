@@ -492,7 +492,8 @@ to use local preparation only.
 
 ```ts
 const prepare = githubPreparer(repo, { repositoryId, nodeId, token });
-await runChange(change, { ...services, prepare });
+const resolveRpmRun = githubRpmRun(readToken);
+await runChange(change, { ...services, prepare, resolveRpmRun });
 ```
 
 Pin the numeric repository ID and GraphQL node ID together. Give the
@@ -1031,6 +1032,22 @@ and confirmation steps with planning and dispatch skipped. A matching
 failed wave with a successful failure reporter rejects the change.
 Missing or ambiguous evidence blocks admission. This path supports one
 PR per admission, up to 16 Actions suites and 24 steps per queried job.
+
+For this policy, supply `githubRpmRun(readToken)` from
+[src/approvals.ts](src/approvals.ts) as the coordinator's `resolveRpmRun`.
+Use a token with Actions, pull requests, checks and status read access.
+Before reservation, the resolver verifies the workflow on the original
+open PR. Both admission signatures bind its numeric run ID in
+`heads[].rpmRun`. Admission independently checks the same run, head
+and PR association. The writer retains this evidence across restarts.
+
+GitHub can return an empty PR list on a workflow suite after merge.
+Confirmation accepts that specific case only when GitHub reports the
+PR merged and the signed run still passes on the exact head. A different
+run, a conflicting association or partial evidence blocks confirmation.
+The same rule applies to publication and recovery. Drain older pending
+attempts before enabling the policy. An attempt without a signed run
+cannot confirm under this policy.
 
 This verifies independent job evidence. GitHub still does not expose
 the classic status's posting App ID here. It also does not establish
