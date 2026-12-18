@@ -98,10 +98,10 @@ export async function verifyRelease(
         r.repository?.id === 1449535699 &&
         r.workflow_id === 410486119 &&
         r.path === ".github/workflows/ci.yml" &&
-        r.event === "workflow_dispatch" &&
+        r.event === (ref === "" ? "pull_request" : "workflow_dispatch") &&
         r.run_attempt === 1 &&
         r.head_sha === source &&
-        r.head_branch === ref &&
+        (ref === "" || r.head_branch === ref) &&
         r.status === "completed" &&
         r.conclusion === "success",
       "wrong preparation workflow",
@@ -146,7 +146,7 @@ export async function verifyRelease(
   }
   await Promise.all([
     commit(ready.head, [commits.at(-2) ?? ready.base]),
-    commit(source, [ready.base, ready.head]),
+    ref === "" ? undefined : commit(source, [ready.base, ready.head]),
     run(ready.lint),
   ]);
   const c = ready.candidate;

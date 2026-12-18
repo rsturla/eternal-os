@@ -325,6 +325,56 @@ class Integration(unittest.TestCase):
                 self.commit(path)
                 self.assertFalse(production.eligible(self.base, self.tree()))
 
+    def test_infrastructure_uses_pr_ci_without_dispatch_or_ref_cleanup(self):
+        git('remote', 'add', 'origin', '.')
+        pull = self.queue_head(7, 'scripts/eternal_build/services/queue.py')
+        head = pull['head']['sha']
+        status = dict(context='RPM transaction', state='success', description='No RPM changes',
+                      target_url='https://github.com/rsturla/eternal-os/actions/runs/42')
+        run = dict(id=42, repository=dict(id=1449535699), workflow_id=410486119,
+                   path='.github/workflows/ci.yml', event='pull_request', head_sha=head,
+                   run_attempt=1, conclusion='success')
+        jobs = dict(jobs=[dict(name='Lint / Lint', head_sha=head, conclusion='success')])
+        for change in [dict(head_sha=self.base), dict(event='workflow_dispatch'), dict(run_attempt=2)]:
+            with patch.object(github, 'api', side_effect=[dict(statuses=[status]), run | change]):
+                with self.assertRaisesRegex(ValueError, 'infrastructure PR workflow'):
+                    queue.prepare(self.state, pull)
+        with patch.object(github, 'api', side_effect=[dict(statuses=[status]), run, jobs]):
+            queue.prepare(self.state, pull)
+        self.assertEqual(queue.all_references(self.state), set())
+        self.assertEqual(self.state['ready']['7']['lint'], 42)
+        with patch.object(production, 'receipt', return_value={}), patch.object(github, 'queued_source') as marker:
+            with self.assertRaisesRegex(ValueError, 'unknown main tree'):
+                production.advance(self.state, head, 'url', lambda *args: False)
+            after = production.advance(self.state, head, 'url', lambda n, a, c: n == '7' and c == head)
+            marker.assert_not_called()
+        self.assertEqual(after['commit'], head)
+        self.assertEqual(after['published'], self.pin)
+
+    def test_infrastructure_release_needs_writer_confirmation(self):
+        from types import SimpleNamespace
+        head = self.commit('scripts/build.py')
+        self.ready(7, head)
+        args = SimpleNamespace(commit=head, include_queue=True, run=None)
+        with (patch.dict(os.environ, INTEGRATION_URL='test'),
+              patch.object(integration, 'read', return_value=dict(state=self.state)),
+              patch.object(github, 'api', return_value=dict(commit=dict(tree=dict(sha=self.tree())))),
+              patch.object(github, 'outputs') as outputs,
+              patch.object(queue, 'merged', side_effect=[False, True])):
+            with self.assertRaisesRegex(ValueError, 'no unique integrated release'):
+                github.candidate(args)
+            outputs.assert_not_called()
+            github.candidate(args)
+            outputs.assert_called_once_with({'skip': True})
+
+    def test_infrastructure_cannot_skip_package_selection(self):
+        self.commit('scripts/build.py')
+        head = self.commit('packages/app/patch')
+        with self.assertRaisesRegex(ValueError, 'separate infrastructure'):
+            queue.prepare_infrastructure(self.state, '7', head, self.tree(), [])
+        self.ready(7, head)
+        self.assertFalse(production.direct_infrastructure(self.state, head, self.tree()))
+
     def test_production_infrastructure_requires_queue_marker_for_previous_main(self):
         main = self.commit('.github/workflows/ci.yml')
         with patch.object(production, 'receipt', return_value={}), \
@@ -523,7 +573,7 @@ class Integration(unittest.TestCase):
         git('update-ref', 'refs/pull/1/head', head)
         git('remote', 'add', 'origin', '.')
         with patch.object(github, 'api', return_value={'statuses': [dict(context='RPM transaction', state='success')]}) as api:
-            with self.assertRaisesRegex(ValueError, 'only supports'):
+            with self.assertRaisesRegex(ValueError, 'empty RPM transaction'):
                 queue.prepare(self.state, dict(number=1, head=dict(sha=head)))
             api.assert_called_once_with(f'commits/{head}/status')
         self.assertFalse(git('branch', '--list', 'ci/rebuild/*'))

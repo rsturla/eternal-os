@@ -79,15 +79,19 @@ export function preparedRelease(input: unknown, record: unknown) {
       attempt.head === pr.head &&
       attempt.base === state.commit &&
       attempt.generation === state.generation &&
-      attempt.ref ===
-        "ci/rebuild/" +
-          pr.pr +
-          "/" +
-          state.commit +
-          "/" +
-          attempt.source +
-          "/" +
-          pr.head &&
+      (attempt.ref === ""
+        ? attempt.source === pr.head &&
+          ready.candidate === null &&
+          ready.lint === pr.rpmRun
+        : attempt.ref ===
+          "ci/rebuild/" +
+            pr.pr +
+            "/" +
+            state.commit +
+            "/" +
+            attempt.source +
+            "/" +
+            pr.head) &&
       (!ready.candidate || ready.candidate.source === attempt.source),
     "stale preparation",
   );

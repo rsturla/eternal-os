@@ -392,7 +392,8 @@ def candidate(args):
         from eternal_build.services import integration, production
         state = integration.read()['state']
         if (state and not state['unpublished'] and state['commit'] != args.commit
-                and not production.eligible(state['commit'], target)):
+                and not production.eligible(state['commit'], target)
+                and not production.direct_infrastructure(state, args.commit, target)):
             if not queued_source(target, state['commit']):
                 raise ValueError('missing queue marker for infrastructure change')
             return ordinary_candidate(args, target)
