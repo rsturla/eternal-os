@@ -1,11 +1,16 @@
 # Verify a production admission
 
 Use a documentation-only change to exercise the queue without changing the
-package repository. Start from current main and change a single Markdown file
-under `docs/` in one commit. Open the PR from the same repository.
+package repository. Start from current main and change only Markdown files
+under `docs/`. Use two commits to test a linear history. Open the PR from
+the same repository.
 
-1. Record the PR number, head SHA and main SHA. Check that main is the only
-   parent of the PR head. If main moves, repeat with the new base.
+1. Record the PR number, head SHA and main SHA. Run
+   `git rev-list --reverse --parents origin/main..HEAD` after fetching main.
+   Each line must show a commit and exactly one parent. The first parent
+   must be the recorded main SHA. Each subsequent parent must be the
+   preceding commit. The last commit must match the PR head. If main moves,
+   rebase and repeat the checks.
 2. Check Commits, Lint / Lint, RPM freshness and RPM transaction. Record the
    workflow run linked by RPM transaction. A green status alone does not
    identify the tested inputs.
@@ -33,8 +38,9 @@ under `docs/` in one commit. Open the PR from the same repository.
 3. Check that main advanced to the exact PR head. If the result is uncertain,
    inspect the writer's pending intent and allow reconciliation to finish.
    Do not send another request or use the GitHub queue to force a result.
-4. Verify the confirmed writer receipt for the same PR and commit. A green
-   PR check alone cannot establish that the writer completed the landing.
+4. Verify the confirmed writer receipt for the same PR and final commit.
+   An intermediate commit cannot authorize publication. A green PR check
+   alone cannot establish that the writer completed the landing.
 
 ## Check publication
 
