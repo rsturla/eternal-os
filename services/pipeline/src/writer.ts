@@ -53,6 +53,7 @@ type Env = Trust & {
   GIT: Pick<Fetcher, "fetch">;
   GIT_SECRET: string;
   RECOVERY_KEY?: string;
+  WRITER_MODE?: string;
 };
 
 const gitSecretPattern = /^[0-9a-f]{64}$/;
@@ -215,6 +216,7 @@ export class MergeQueue extends DurableObject<Env> {
     });
   }
   async prepare(id: number, startedAt: number) {
+    requireState(this.env.WRITER_MODE === "active", "writer disabled");
     requireState(
       Number.isSafeInteger(startedAt) && startedAt <= Date.now(),
       "invalid start time",
@@ -524,7 +526,12 @@ export default class Writer extends WorkerEntrypoint<
     QUEUE: DurableObjectNamespace<MergeQueue>;
   }
 > {
+  // Read the live branch without initializing a queue against a moving base.
+  async branchTip() {
+    return readTip(this.env);
+  }
   get #queue() {
+    requireState(this.env.WRITER_MODE === "active", "writer disabled");
     return this.env.QUEUE.getByName(this.env.SCOPE);
   }
   status() {
@@ -550,7 +557,7 @@ export default class Writer extends WorkerEntrypoint<
     return parsed.data;
   }
   async initialize() {
-    return this.#queue.initialize(await readTip(this.env));
+    return this.#queue.initialize(await this.branchTip());
   }
   // Resolve a pending push by trusted read only. Never sends again. A frozen
   // branch never reconciles, even when approval comes back.
