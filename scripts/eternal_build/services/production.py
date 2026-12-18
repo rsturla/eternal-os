@@ -11,11 +11,12 @@ from eternal_build.services.integration import git
 
 
 def eligible(base, tree):
-    # Pipeline Worker sources have their own PR tests. The preparation
-    # workflow does not execute them or deploy them. Keep the controller,
+    # Both Worker services have their own PR tests. The preparation
+    # workflow does not execute them or deploy them. Keep deployment settings,
     # workflow definitions and scripts that run CI outside this allowlist.
     return not git('diff', '--no-renames', '--name-only', '-z', base, tree, '--',
                    ':(exclude)packages/**', ':(exclude)services/pipeline/**',
+                   ':(exclude)services/coordinator/src/**', ':(exclude)services/coordinator/test/**',
                    ':(exclude,glob)docs/**/*.md', ':(exclude)README.md')
 
 

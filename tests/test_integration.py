@@ -276,6 +276,27 @@ class Integration(unittest.TestCase):
                 self.commit(path)
                 self.assertFalse(production.eligible(self.base, self.tree()))
 
+    def test_coordinator_sources_and_tests_can_prepare_but_deployment_inputs_cannot(self):
+        git('remote', 'add', 'origin', '.')
+        response = dict(statuses=[dict(context='RPM transaction', state='success')],
+                        workflow_runs=[], workflow_run_id=42)
+        for number, path in enumerate(['src/index.ts', 'test/sequence.test.ts'], 1):
+            pull = self.queue_head(number, 'services/coordinator/' + path)
+            with patch.object(github, 'api', return_value=response):
+                queue.prepare(self.state, pull)
+            self.assertEqual(self.state['attempts'][str(number)]['tree'],
+                             git('rev-parse', pull['head']['sha'] + '^{tree}'))
+
+        parent = self.commit('services/coordinator/src/github.ts')
+        for path in ['services/coordinator/wrangler.jsonc', 'services/coordinator/staging.json',
+                     'services/coordinator/package.json', 'services/coordinator/package-lock.json',
+                     'services/coordinator/src-other/index.ts', '.github/workflows/coordinator.yml',
+                     'scripts/eternal_build/services/queue.py']:
+            with self.subTest(path=path):
+                git('checkout', '-q', '--detach', parent)
+                self.commit(path)
+                self.assertFalse(production.eligible(self.base, self.tree()))
+
     def test_production_infrastructure_requires_queue_marker_for_previous_main(self):
         main = self.commit('.github/workflows/ci.yml')
         with patch.object(production, 'receipt', return_value={}), \
