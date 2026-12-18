@@ -1055,8 +1055,8 @@ rotation and selects at most one. In `observe` mode the writer rehearses
 the signatures. It cannot stage records or push. The event
 `automatic-admission` records the PR, head, RPM run and outcome.
 
-In `active` mode the scheduler requires an explicit request. For a
-single commit on the current main tip, p5 (GitHub user ID 46304672)
+In `active` mode the scheduler requires an explicit request. For a linear
+series based on the current main tip, p5 (GitHub user ID 46304672)
 can leave a new PR comment containing only `/land <full-head-sha>`.
 Use the 40 lowercase hexadecimal characters of the commit ID. The
 comment must be the latest PR comment, unedited, less than 30 minutes
@@ -1083,16 +1083,22 @@ new admissions. A definite pre-dispatch outage discards the automatic
 proposal so the next tick can collect fresh evidence. If a crash leaves
 an unsent proposal in the queue, inspect it before invalidating it.
 
-The scheduler calls `landPrepared(pr, head, rpmRun)` after activation.
+The scheduler calls `landPrepared(pr, head, rpmRun, commits)` after activation.
 The writer chooses the attempt and current base. Both signers
 read the trusted preparation record through the Git Worker's read-only
 evidence entrypoint. The review check validates the PR and its four
 required checks. The verifier compares the original commit, preparation
 parents, tree, workflows, release artifact and sealed input digests.
 The existing queue controller still verifies the RPM bytes and both
-architectures. Missing or stale preparation blocks signing. The first
-direct path supports one commit directly on the current base. The
-controller accepts changes under `packages/` and `services/pipeline/`,
+architectures. Missing or stale preparation blocks signing. Direct
+landing accepts one PR with 1 to 128 commits. The scheduler reads the
+ordered commits from GitHub. The verifier independently checks each
+parent link from the published base to the tested head. Both signatures
+cover the full list. Only the final commit can receive a release receipt.
+Keep branches with merge commits or an outdated base on the GitHub queue.
+Deploy the receipt Worker first, then the Git Worker and finally the writer.
+
+The controller accepts changes under `packages/` and `services/pipeline/`,
 Markdown under `docs/`, and the top-level README. The pipeline PR workflow
 tests Worker changes separately. Landing a change does not deploy a Worker.
 Keep rebased changes, controller code, build scripts and workflow changes

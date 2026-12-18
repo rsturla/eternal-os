@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { decodeJwt } from "jose";
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Log, LogLevel } from "miniflare";
 import { generateKeyPairSync } from "node:crypto";
@@ -61,7 +62,7 @@ test("private rehearsal verifies both signers without staging or issuing usable 
  case "/rehearse":return Response.json(await v.rehearse(input));
  case "/replay":await v.stage(input.attempt,{review:await env.REVIEW.attest(input,true),verification:await env.VERIFIER.attest(input,true)});break;
  case "/stage":await v.attest(input);break;
- case "/ready":await v.ready(input.attempt);break;
+ case "/ready":return Response.json(await v.ready(input.attempt));
  default:throw Error();
  }
  return Response.json(true);
@@ -159,7 +160,7 @@ test("private rehearsal verifies both signers without staging or issuing usable 
           name: "evidence",
           script: `import {WorkerEntrypoint} from "cloudflare:workers";
  export default class Evidence extends WorkerEntrypoint{
- async next(mode){if(mode!=="observe"&&mode!=="active")throw Error();return {pr:3,head:"b".repeat(40),base:"c".repeat(40),rpmRun:4}}
+ async next(mode){if(mode!=="observe"&&mode!=="active")throw Error();return {pr:3,head:"b".repeat(40),base:"c".repeat(40),rpmRun:4,commits:["f".repeat(40),"b".repeat(40)]}}
  async check(input,role,rehearsal){return {...input,attempt:input.attempt===3?4:input.attempt,root:"a".repeat(64),snapshot:(input.attempt===2&&role==="review"&&rehearsal?"e":"d").repeat(64)}}
  }`,
         },
@@ -228,4 +229,14 @@ test("private rehearsal verifies both signers without staging or issuing usable 
   await scheduled("active");
   assert.equal(pushes, 2);
   assert.equal((await call("ready")).status, 200);
+  const proof = (await (await call("ready", 2)).json()) as {
+    review: string;
+    verification: string;
+  };
+  for (const token of [proof.review, proof.verification]) {
+    assert.deepEqual(
+      (decodeJwt(token).admission as { commits: string[] }).commits,
+      ["f".repeat(40), head],
+    );
+  }
 });

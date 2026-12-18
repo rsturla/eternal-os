@@ -564,14 +564,14 @@ export default class Writer extends WorkerEntrypoint<
     const { pr, head, rpmRun } = next;
     let outcome: Outcome | "rehearsed";
     if (mode === "observe") {
-      await this.rehearsePrepared(pr, head, rpmRun);
+      await this.rehearsePrepared(pr, head, rpmRun, next.commits);
       outcome = "rehearsed";
     } else {
       requireState(state, "missing writer state");
       if (state.base === head) return;
       if (state.base !== next.base)
         await this.#queue.followPublished(state.version, next.base);
-      outcome = await this.landPrepared(pr, head, rpmRun);
+      outcome = await this.landPrepared(pr, head, rpmRun, next.commits);
     }
     console.info(
       JSON.stringify({
@@ -622,13 +622,18 @@ export default class Writer extends WorkerEntrypoint<
     return this.#queue.reconcile();
   }
   // Use the live base without initializing, reserving or staging an attempt.
-  async rehearsePrepared(pr: number, head: string, rpmRun: number) {
+  async rehearsePrepared(
+    pr: number,
+    head: string,
+    rpmRun: number,
+    commits: string[] = [head],
+  ) {
     requireState(this.env.WRITER_MODE === "observe", "rehearsal disabled");
     const parent = await this.branchTip();
     const input = proposal.parse({
       parent,
       policy: this.env.POLICY,
-      commits: [head],
+      commits,
       heads: [{ pr, head, rpmRun }],
     });
     const evidence = await this.env.VALIDATOR.rehearse({
@@ -647,6 +652,7 @@ export default class Writer extends WorkerEntrypoint<
     pr: number,
     head: string,
     rpmRun: number,
+    commits: string[] = [head],
   ): Promise<Outcome> {
     const queue = this.#queue;
     const state = await queue.status();
@@ -655,7 +661,7 @@ export default class Writer extends WorkerEntrypoint<
     const candidate = await queue.propose(state.version, {
       parent: state.base,
       policy: this.env.POLICY,
-      commits: [head],
+      commits,
       heads: [{ pr, head, rpmRun }],
     });
     try {

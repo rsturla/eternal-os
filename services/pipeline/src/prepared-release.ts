@@ -36,10 +36,10 @@ export function preparedRelease(input: unknown, record: unknown) {
   requireState(
     pr?.rpmRun &&
       change.heads.length === 1 &&
-      change.commits.length === 1 &&
-      change.commits[0] === pr.head &&
-      change.parent !== pr.head,
-    "expected one current PR commit",
+      change.commits.at(-1) === pr.head &&
+      !change.commits.includes(change.parent) &&
+      new Set(change.commits).size === change.commits.length,
+    "expected one PR ending at the tested head",
   );
   const { state } = z
     .object({

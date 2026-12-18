@@ -45,7 +45,7 @@ export async function confirmed(
   const { root, snapshot, ...candidate } = data;
   requireState(
     candidate.heads[0]?.pr === input.pr &&
-      candidate.commits[0] === input.commit,
+      candidate.commits.at(-1) === input.commit,
     "wrong landing",
   );
   const prepared = await currentPreparation(candidate, request);
