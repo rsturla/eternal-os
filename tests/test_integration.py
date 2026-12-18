@@ -388,13 +388,13 @@ class Integration(unittest.TestCase):
         base = self.commit('docs/advance.md')
         self.state.update(commit=base, tree=self.tree())
 
-        def prepare(head, run_id):
+        def prepare(head, run_id, *, lint_head=None):
             status = dict(context='RPM transaction', state='success', description='No RPM changes',
                           target_url=f'https://github.com/rsturla/eternal-os/actions/runs/{run_id}')
             run = dict(id=run_id, repository=dict(id=1449535699), workflow_id=410486119,
                        path='.github/workflows/ci.yml', event='pull_request', head_sha=head,
                        run_attempt=1, conclusion='success')
-            jobs = dict(jobs=[dict(name='Lint / Lint', head_sha=head, conclusion='success')])
+            jobs = dict(jobs=[dict(name='Lint / Lint', head_sha=lint_head or head, conclusion='success')])
             with patch.object(github, 'api', side_effect=[dict(statuses=[status]), run, jobs]):
                 queue.prepare(self.state, pull)
 
@@ -409,6 +409,10 @@ class Integration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'infrastructure PR workflow'):
             prepare(original, 42)
         self.assertNotIn('7', self.state['ready'])
+        with self.assertRaisesRegex(ValueError, 'missing infrastructure lint'):
+            prepare(rebased, 43, lint_head=original)
+        self.assertNotIn('7', self.state['ready'])
+        self.assertNotIn('7', self.state['attempts'])
         prepare(rebased, 43)
         self.assertTrue(production.direct_infrastructure(self.state, rebased, tree))
         self.assertEqual(self.state['ready']['7']['lint'], 43)
