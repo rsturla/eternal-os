@@ -35,7 +35,20 @@ def merged(number, admission, commit):
     pull = result['repository']['pullRequest']
     return bool(pull and pull['merged'] and pull['mergeCommit'] and pull['mergeCommit']['oid'] == commit
                 and pull['baseRefName'] == 'main' and pull['headRefOid'] == admission['head']
-                and github.queued_source(admission['tree']))
+                and (github.queued_source(admission['tree']) or writer_confirmed(number, admission, commit)))
+
+
+def writer_confirmed(number, admission, commit):
+    # Only an exact direct landing can use the writer receipt. Rebases still
+    # require GitHub's merge-group evidence.
+    if (os.environ['GITHUB_REPOSITORY'] != 'rsturla/eternal-os' or admission['head'] != commit
+            or os.getenv('GITHUB_REF') != 'refs/heads/main'):
+        return False
+    request = dict(pr=int(number), commit=commit)
+    body = integration.canonical(request)
+    url = 'https://eternal-pipeline-confirmed-production.robertsturla.workers.dev/confirmed'
+    result = github.coordinator_post(url, 'urn:eternal:confirmed:' + integration.digest(body), body)
+    return result == dict(request, ready=admission)
 
 
 def outcome(attempt):

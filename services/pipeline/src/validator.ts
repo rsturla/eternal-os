@@ -1,6 +1,10 @@
+import { calculateJwkThumbprint, exportJWK, importSPKI } from "jose";
+import type Signer from "./production-signer.ts";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
   proof,
+  proposal,
+  positiveInteger,
   recordKey,
   requireState,
   tip,
@@ -10,6 +14,8 @@ import {
 } from "./evidence.ts";
 
 interface Storage extends Trust {
+  REVIEW?: Service<Signer>;
+  VERIFIER?: Service<Signer>;
   PRIMARY: R2Bucket;
   MIRROR: R2Bucket;
 }
@@ -53,6 +59,62 @@ export default class Validator extends WorkerEntrypoint<
 > {
   #record(attempt: number) {
     return this.env.VALIDATIONS.getByName(this.env.SCOPE + "/" + attempt);
+  }
+  async checkBindings() {
+    const {
+      REVIEW,
+      VERIFIER,
+      REVIEW_KEY,
+      VERIFIER_KEY,
+      SCOPE,
+      POLICY,
+      PRIMARY,
+      MIRROR,
+    } = this.env;
+    requireState(REVIEW && VERIFIER, "signers unavailable");
+    const [r, v] = await Promise.all([
+      REVIEW.identity(),
+      VERIFIER.identity(),
+      PRIMARY.head("health"),
+      MIRROR.head("health"),
+    ]);
+    requireState(
+      r.fingerprint !== v.fingerprint &&
+        r.role === "review" &&
+        v.role === "verifier",
+      "signer separation failed",
+    );
+    for (const [identity, publicKey] of [
+      [r, REVIEW_KEY],
+      [v, VERIFIER_KEY],
+    ] as const) {
+      const key = await importSPKI(publicKey, "ES256", { extractable: true });
+      requireState(
+        identity.scope === SCOPE &&
+          identity.policy === POLICY &&
+          identity.fingerprint ===
+            (await calculateJwkThumbprint(await exportJWK(key))),
+        "wrong signer",
+      );
+    }
+    return {
+      scope: SCOPE,
+      policy: POLICY,
+      review: r.fingerprint,
+      verifier: v.fingerprint,
+    };
+  }
+  async attest(input: unknown) {
+    const { REVIEW, VERIFIER } = this.env;
+    requireState(REVIEW && VERIFIER, "signers unavailable");
+    const candidate = proposal
+      .extend({ attempt: positiveInteger })
+      .parse(input);
+    const [review, verification] = await Promise.all([
+      REVIEW.attest(candidate),
+      VERIFIER.attest(candidate),
+    ]);
+    await this.stage(candidate.attempt, { review, verification });
   }
   stage(attempt: number, input: unknown) {
     return this.#record(attempt).stage(attempt, input);

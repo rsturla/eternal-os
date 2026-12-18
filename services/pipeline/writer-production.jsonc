@@ -4,16 +4,42 @@
   "compatibility_date": "2026-06-01",
   "workers_dev": false,
   "preview_urls": false,
-  "secrets": { "required": ["GIT_SECRET"] },
+  "secrets": {
+    "required": [
+      "GIT_SECRET",
+      "REVIEW_KEY",
+      "VERIFIER_KEY"
+    ]
+  },
   "services": [
-    { "binding": "GIT", "service": "eternal-pipeline-git-production" }
+    {
+      "binding": "GIT",
+      "service": "eternal-pipeline-git-production"
+    },
+    {
+      "binding": "VALIDATOR",
+      "service": "eternal-pipeline-validator-production"
+    }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "QUEUE", "class_name": "MergeQueue" }]
+    "bindings": [
+      {
+        "name": "QUEUE",
+        "class_name": "MergeQueue"
+      }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MergeQueue"] }],
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "MergeQueue"
+      ]
+    }
+  ],
   "vars": {
     "SCOPE": "production/rsturla/eternal-os/main",
-    "WRITER_MODE": "observe"
+    "WRITER_MODE": "observe",
+    "POLICY": "3cd56ba113061bab3e78a5a1740005ff9d5f94fa41953d28d9d27f5a1223f7c5"
   }
 }

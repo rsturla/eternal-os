@@ -1,6 +1,6 @@
 {
   "name": "eternal-pipeline-git-production",
-  "main": "src/git-worker.ts",
+  "main": "src/production-git.ts",
   "compatibility_date": "2026-06-01",
   "compatibility_flags": [
     "nodejs_compat"

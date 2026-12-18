@@ -11,7 +11,7 @@
     "stage-preview": "bash test/rehearse.sh stage-preview",
     "check-admission": "bash test/rehearse.sh check-admission",
     "audit-branch": "node test/audit-branch.ts",
-    "prebundle": "wrangler deploy --dry-run --no-autoconfig -c writer-production.jsonc",
+    "prebundle": "wrangler deploy --dry-run --no-autoconfig -c writer-production.jsonc && wrangler deploy --dry-run --no-autoconfig -c review-production.jsonc && wrangler deploy --dry-run --no-autoconfig -c verifier-production.jsonc && wrangler deploy --dry-run --no-autoconfig -c validator-production.jsonc && wrangler deploy --dry-run --no-autoconfig -c confirmed-production.jsonc",
     "shadow": "node test/shadow.ts",
     "sandbox": "bash test/rehearse.sh sandbox",
     "restore-preview": "bash test/rehearse.sh restore-preview",

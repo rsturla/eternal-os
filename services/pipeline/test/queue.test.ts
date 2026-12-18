@@ -121,7 +121,7 @@ const bundle = await build({
  try {
  let target = env.QUEUE.getByName(env.SCOPE)
  if (method === "stage") target = env.VALIDATOR
- if (["branchTip", "initialize", "invalidate", "admit", "reconcile", "recover", "recoveryRecord"].includes(method)) target = new Writer(ctx, env)
+ if (["landPrepared", "branchTip", "initialize", "invalidate", "admit", "reconcile", "recover", "recoveryRecord"].includes(method)) target = new Writer(ctx, env)
  if (method === "git") {
    const name = args.shift()
    const reply = await env.GIT.fetch("http://git.internal/" + name, {
@@ -211,6 +211,7 @@ async function runtime(
     Pick<Validator, "stage"> &
     Pick<
       Writer,
+      | "landPrepared"
       | "branchTip"
       | "initialize"
       | "admit"
@@ -1383,4 +1384,21 @@ test("the writer only reads the live branch until explicitly activated", async (
     await assert.rejects(call("status"), /uninitialized/);
     assert.equal(await call("git", "pushCount"), 0);
   }
+});
+
+test("a failed preparation signature releases the proposal without any push", async (t) => {
+  const { call, mf } = await runtime();
+  t.after(() => mf.dispose());
+  await call("initialize");
+  await assert.rejects(
+    call("landPrepared", 1, "c".repeat(40), 33),
+    /signers unavailable/,
+  );
+  assert.equal((await call("status")).head, undefined);
+  await call("git", "setRemote", "d".repeat(40));
+  await assert.rejects(
+    call("landPrepared", 1, "c".repeat(40), 33),
+    /main moved/,
+  );
+  assert.equal(await call("git", "pushCount"), 0);
 });

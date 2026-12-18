@@ -161,6 +161,20 @@ class Integration(unittest.TestCase):
             marker.return_value = None
             self.assertFalse(queue.merged('212', admission, self.base))
 
+    def test_writer_receipt_matches_the_entire_preparation(self):
+        admission = dict(head=self.base, tree=self.tree(), candidate=None)
+        request = dict(pr=212, commit=self.base)
+        with (patch.dict(os.environ, GITHUB_REPOSITORY='rsturla/eternal-os', GITHUB_REF='refs/heads/main'),
+              patch.object(github, 'coordinator_post') as post):
+            self.assertFalse(queue.writer_confirmed('212', admission, 'other'))
+            post.assert_not_called()
+            post.return_value = dict(request, ready=admission)
+            self.assertTrue(queue.writer_confirmed('212', admission, self.base))
+            body = integration.canonical(request)
+            self.assertEqual(post.call_args.args[1:], ('urn:eternal:confirmed:' + integration.digest(body), body))
+            post.return_value = dict(request, ready=dict(admission, tree='other'))
+            self.assertFalse(queue.writer_confirmed('212', admission, self.base))
+
     def test_production_waits_for_verified_release_and_both_indexes(self):
         main = self.commit('packages/app/package.yaml')
         self.ready(1, 'head', dict(source='accepted', digest='candidate'))

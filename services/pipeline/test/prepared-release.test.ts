@@ -1,0 +1,254 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  currentPreparation,
+  preparedRelease,
+  statement,
+} from "../src/prepared-release.ts";
+import { verifyRelease } from "../src/release-evidence.ts";
+
+const base = "a".repeat(40),
+  head = "b".repeat(40),
+  source = "c".repeat(40),
+  tree = "d".repeat(40),
+  generation = "e".repeat(64);
+const ref = `ci/rebuild/1/${base}/${source}/${head}`;
+const input = {
+  parent: base,
+  heads: [{ pr: 1, head, rpmRun: 5 }],
+  commits: [head],
+  policy: "1".repeat(64),
+  attempt: 1,
+};
+const candidate = {
+  run: 7,
+  inputs: 6,
+  id: 8,
+  source,
+  digest: "sha256:" + "f".repeat(64),
+  pool: "sha256:" + "2".repeat(64),
+  state: "3".repeat(64),
+};
+const ready = { base, head, tree, parent: generation, lint: 6, candidate };
+const attempt = {
+  base,
+  head,
+  tree,
+  source,
+  accepted: true,
+  generation,
+  ref,
+  run: 6,
+};
+const state = {
+  commit: base,
+  generation,
+  unpublished: [],
+  ready: { 1: ready },
+  attempts: { 1: attempt },
+};
+const prepared = preparedRelease(input, { state });
+
+test("admission is derived from the confirmed base and exact sealed snapshot", async () => {
+  const loaded = await currentPreparation(input, async (url, init) => {
+    assert.equal(
+      url,
+      "https://eternal-build-production.robertsturla.workers.dev/integration",
+    );
+    assert.equal(init?.redirect, "manual");
+    return Response.json({ state });
+  });
+  const result = await statement(loaded);
+  assert.equal(result.snapshot, "f".repeat(64));
+  const empty = await statement(
+    preparedRelease(input, {
+      state: { ...state, ready: { 1: { ...ready, candidate: null } } },
+    }),
+  );
+  assert.notEqual(result.root, empty.root);
+  assert.notEqual(result.snapshot, empty.snapshot);
+  assert.notEqual(
+    (
+      await statement({
+        ...loaded,
+        ready: { ...ready, candidate: { ...candidate, inputs: 10 } },
+      })
+    ).root,
+    result.root,
+  );
+});
+test("reject stale attempts, unrelated heads, unconfirmed releases and caller digests", () => {
+  for (const edit of [
+    { accepted: false },
+    { tree: source },
+    { head: tree },
+    { base: source },
+    { source: tree },
+    { generation: "other" },
+    { ref: "main" },
+    { run: 100 },
+  ]) {
+    assert.throws(() =>
+      preparedRelease(input, {
+        state: { ...state, attempts: { 1: { ...attempt, ...edit } } },
+      }),
+    );
+  }
+  for (const edit of [
+    { commit: source },
+    { generation: "old" },
+    { ready: {} },
+    { unpublished: [{}] },
+  ])
+    assert.throws(() =>
+      preparedRelease(input, { state: { ...state, ...edit } }),
+    );
+  for (const edit of [
+    { snapshot: generation },
+    { commits: [source] },
+    { heads: [{ pr: 1, head }] },
+    { heads: [...input.heads, ...input.heads] },
+  ])
+    assert.throws(() => preparedRelease({ ...input, ...edit }, { state }));
+});
+function github(
+  change: (data: Record<string, unknown>) => void = () => {},
+): typeof fetch {
+  return async (url, init) => {
+    assert.equal(init?.redirect, "manual");
+    assert.equal(
+      new Headers(init?.headers).get("Authorization"),
+      "Bearer test",
+    );
+    const path = String(url).split("eternal-os/")[1]!;
+    const id = Number(path.split("/")[2]);
+    let data: Record<string, unknown>;
+    if (path.startsWith("git/commits/")) {
+      const sha = path.split("/")[2];
+      data = {
+        sha,
+        tree: { sha: tree },
+        parents: (sha === source ? [base, head] : [base]).map((sha) => ({
+          sha,
+        })),
+      };
+    } else if (path.includes("/artifacts?")) {
+      const release = id === 7;
+      data = {
+        total_count: 1,
+        artifacts: [
+          {
+            id: release ? 8 : 9,
+            expired: false,
+            name: release ? "release-candidate" : "acceptance-inputs",
+            digest: release ? candidate.digest : candidate.pool,
+            workflow_run: { id, head_sha: source },
+          },
+        ],
+      };
+    } else
+      data = {
+        id,
+        repository: { id: 1449535699 },
+        workflow_id: 410486119,
+        path: ".github/workflows/ci.yml",
+        event: "workflow_dispatch",
+        run_attempt: 1,
+        head_sha: source,
+        head_branch: ref,
+        status: "completed",
+        conclusion: "success",
+      };
+    change(data);
+    return Response.json(data);
+  };
+}
+test("verification rechecks trees, parents, workflow identities and both archived digests", async () => {
+  await verifyRelease(prepared, "test", github());
+  for (const edit of [
+    { parents: [] },
+    { tree: { sha: head } },
+    { head_sha: head },
+    { conclusion: "failure" },
+    { workflow_id: 1 },
+    { run_attempt: 2 },
+    { total_count: 2 },
+  ]) {
+    await assert.rejects(
+      verifyRelease(
+        prepared,
+        "test",
+        github((data) => Object.assign(data, edit)),
+      ),
+    );
+  }
+  for (const name of ["acceptance-inputs", "release-candidate"]) {
+    await assert.rejects(
+      verifyRelease(
+        prepared,
+        "test",
+        github((data) => {
+          const a = (
+            data.artifacts as { name: string; digest: string }[] | undefined
+          )?.[0];
+          if (a?.name === name) a.digest = "sha256:" + generation;
+        }),
+      ),
+    );
+  }
+});
+
+test("the release receipt requires a current verified admission and unchanged preparation", async () => {
+  const { confirmed, default: worker } = await import("../src/confirmed.ts");
+  const data = await statement(prepared);
+  const gate = {
+    releaseState: async () => ({ firstOpen: 2, confirmed: 1, blocked: false }),
+    eligible: async () => data,
+  };
+  const req = { pr: 1, commit: head };
+  const current = async () => Response.json({ state });
+  assert.deepEqual(await confirmed(req, gate, current), { ...req, ready });
+  await assert.rejects(
+    confirmed({ ...req, pr: 2 }, gate, current),
+    /wrong landing/,
+  );
+  await assert.rejects(
+    confirmed(
+      req,
+      {
+        ...gate,
+        releaseState: async () => ({
+          firstOpen: 2,
+          confirmed: 1,
+          blocked: true,
+        }),
+      },
+      current,
+    ),
+    /no confirmed/,
+  );
+  await assert.rejects(
+    confirmed(
+      req,
+      { ...gate, eligible: async () => ({ ...data, snapshot: generation }) },
+      current,
+    ),
+    /changed/,
+  );
+  await assert.rejects(
+    confirmed(req, gate, async () =>
+      Response.json({
+        state: { ...state, ready: { 1: { ...ready, candidate: null } } },
+      }),
+    ),
+    /changed/,
+  );
+  const denied = await worker.fetch(
+    new Request("https://test/confirmed", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+    {} as never,
+  );
+  assert.equal(denied.status, 403);
+});
