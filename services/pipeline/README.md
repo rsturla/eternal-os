@@ -1099,10 +1099,11 @@ Keep branches with merge commits on the GitHub queue.
 Deploy the receipt Worker first, then the Git Worker and finally the writer.
 
 The controller accepts changes under `packages/` and `services/pipeline/`,
-Markdown under `docs/`, and the top-level README. The pipeline PR workflow
-tests Worker changes separately. Landing a change does not deploy a Worker.
-Keep controller code, build scripts and workflow changes
-on the GitHub merge queue.
+`services/coordinator/src/`, `services/coordinator/test/`, Markdown under
+`docs/`, and the top-level README. Separate PR workflows test the Workers.
+Landing a change does not deploy a Worker. Keep coordinator deployment
+settings, dependency manifests, queue scripts, build scripts and workflow
+changes on the GitHub merge queue.
 
 ### Refresh a branch behind main
 

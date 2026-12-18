@@ -11,9 +11,11 @@ the combined tree.
 The [production writer](production-admission.md) can land a series of 1 to
 128 commits on current main without changing their IDs. Each commit must
 have one parent. Eligible changes are limited to packages, pipeline Worker
-files under `services/pipeline/`, Markdown under `docs/` and the top-level
-README. The writer requires all four checks, an accepted preparation and
-an explicit request from p5 for the exact PR head.
+files under `services/pipeline/`, coordinator code under
+`services/coordinator/src/` and `services/coordinator/test/`, Markdown
+under `docs/` and the top-level README. The writer requires all four
+checks, an accepted preparation and an explicit request from p5 for the
+exact PR head.
 
 Use the GitHub merge queue for other changes. Keep auto-merge off and
 stay out of the GitHub queue when requesting a direct landing.
