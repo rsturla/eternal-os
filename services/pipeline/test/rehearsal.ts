@@ -7,7 +7,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { verifyPointer } from "../src/channel.ts";
+import { pinRepository, fileDigest } from "../src/channel.ts";
 import { intakeRuntime, pullRequest } from "./intake-runtime.ts";
 import { rehearsalRuntime, repositoryFiles } from "./rehearsal-runtime.ts";
 import { buildReleasePreview } from "./pr-rpm.ts";
@@ -247,15 +247,21 @@ for (const scenario of ["immediate", "missed", "withdrawn"]) {
     await runtime.tick();
     const state = await runtime.channel.status();
     assert.equal(state.generation, 1);
-    const pointer = await verifyPointer(
-      state.current!,
+    const pointer = await pinRepository(
+      runtime.reader,
       runtime.releaseKey,
       "test",
       1,
     );
     assert.equal(pointer.tip, head);
     assert.equal(pointer.snapshot, preview.snapshot);
-    assert.ok(pointer.files.some((f) => f.path === "repodata/repomd.xml"));
+    assert.ok(pointer.paths.includes("repodata/repomd.xml"));
+    assert.equal(pointer.generation, state.generation);
+    for (const path of pointer.paths) {
+      const bytes = await pointer.file(path);
+      if (path.endsWith(".rpm"))
+        assert.equal(await fileDigest(bytes), preview.snapshot);
+    }
     t.diagnostic("Published " + head + " and RPM sha256:" + pointer.snapshot);
   });
 }

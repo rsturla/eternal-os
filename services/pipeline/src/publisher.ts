@@ -45,9 +45,14 @@ export class ReleaseChannel extends DurableObject<Env> {
 
   current() {
     const generation = this.#kv.get<number>("generation");
-    return generation
-      ? (this.#kv.get<string>("release/" + generation) ?? null)
-      : null;
+    return generation ? this.published(generation) : null;
+  }
+
+  published(generation: number) {
+    return (
+      this.#kv.get<string>("release/" + positiveInteger.parse(generation)) ??
+      null
+    );
   }
 
   #reserve(expected: number, pending: Pending, replacing?: string) {
@@ -354,11 +359,91 @@ export default class Publisher extends WorkerEntrypoint<
 
 // Readers never receive the publication, cancellation or rollback RPCs.
 export class ReleaseReader extends WorkerEntrypoint<
-  Pick<Env, "CHANNEL"> & {
+  Pick<Env, "CHANNEL" | "PRIMARY" | "MIRROR" | "RELEASE_PUBLIC_KEY"> & {
     CHANNELS: DurableObjectNamespace<ReleaseChannel>;
   }
 > {
+  get #channel() {
+    return this.env.CHANNELS.getByName(this.env.CHANNEL);
+  }
+
   async current(): Promise<string | null> {
-    return this.env.CHANNELS.getByName(this.env.CHANNEL).current();
+    return this.#channel.current();
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    if (request.method !== "GET" && request.method !== "HEAD")
+      return new Response(null, {
+        status: 405,
+        headers: { Allow: "GET, HEAD" },
+      });
+    const url = new URL(request.url);
+    const error = (status: number) =>
+      new Response(null, {
+        status,
+        headers: { "Cache-Control": "no-store" },
+      });
+    if (url.search) return error(404);
+    const match = /^\/generations\/([1-9]\d{0,15})\/(.{1,200})$/.exec(
+      url.pathname,
+    );
+    const generation = match ? Number(match[1]) : 1;
+    if (
+      (!match && url.pathname !== "/current") ||
+      !Number.isSafeInteger(generation)
+    )
+      return error(404);
+    try {
+      const token = match
+        ? await this.#channel.published(generation)
+        : await this.current();
+      if (!token) return error(404);
+      const pointer = await verifyPointer(
+        token,
+        this.env.RELEASE_PUBLIC_KEY,
+        this.env.CHANNEL,
+        generation,
+      );
+      if (!match)
+        return new Response(request.method === "HEAD" ? null : token, {
+          headers: {
+            "Content-Type": "application/jose",
+            "Cache-Control": "no-store",
+          },
+        });
+      if (pointer.generation !== generation) return error(503);
+      const path = match[2]!;
+      const file = pointer.files.find((entry) => entry.path === path);
+      if (!file) return error(404);
+      const key = releasePath(pointer.files, path);
+      for (const bucket of [this.env.PRIMARY, this.env.MIRROR]) {
+        try {
+          const object = await bucket.get(key);
+          if (!object) continue;
+          if (object.size > 256 * 1024) {
+            await object.body.cancel();
+            continue;
+          }
+          const bytes = await object.arrayBuffer();
+          if ((await fileDigest(bytes)) !== file.hash) continue;
+          return new Response(request.method === "HEAD" ? null : bytes, {
+            headers: {
+              "Content-Type": path.endsWith(".rpm")
+                ? "application/x-rpm"
+                : path.endsWith(".xml")
+                  ? "application/xml"
+                  : "application/octet-stream",
+              "Cache-Control": "private, immutable, max-age=3600",
+              ETag: '"' + file.hash + '"',
+            },
+          });
+        } catch {
+          // An unavailable replica cannot authorize serving unverified bytes.
+        }
+      }
+    } catch {
+      // Do not disclose signing or storage errors to consumers.
+    }
+    return error(503);
   }
 }

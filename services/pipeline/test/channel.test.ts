@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
-import { pinRelease, releasePath, verifyPointer } from "../src/channel.ts";
+import {
+  pinRelease,
+  pinRepository,
+  releasePath,
+  verifyPointer,
+} from "../src/channel.ts";
 import {
   channelClient,
   channelWorker,
@@ -43,6 +48,7 @@ async function fixture(t: TestContext) {
               READER: { name: "publisher", entrypoint: "ReleaseReader" },
             },
             script: `export default {async fetch(req,env){
+        if(new URL(req.url).pathname!=="/")return env.READER.fetch(req);
         if(req.method==="GET")return Response.json(await env.READER.current());
         const [method,...args]=await req.json();
         try{return Response.json(await env.PUBLISHER[method.slice(8)](...args)??null)}
@@ -100,6 +106,9 @@ async function fixture(t: TestContext) {
       await mf.dispose();
       mf = start();
     },
+    file: (path: string, method = "GET") =>
+      mf.dispatchFetch("http://driver/" + path, { method }),
+    primary: () => mf.getR2Bucket("PRIMARY", "publisher"),
     mirror: () => mf.getR2Bucket("MIRROR", "publisher"),
   };
 }
@@ -287,4 +296,85 @@ test("scheduled reconciliation respects cancellation and manual rollback", async
   await tick();
   assert.equal((await channel.status()).current, rolledBack);
   assert.equal((await channel.status()).pending, null);
+});
+
+test("the private reader pins published generations across switches and restart", async (t) => {
+  const { channel, file, land, restart, publicKey } = await fixture(t);
+  const path = "generations/1/repodata/repomd.xml";
+  const id = await channel.begin(0, 1, files(1));
+  assert.equal((await file("current")).status, 404);
+  assert.equal((await file(path)).status, 404);
+  const first = await channel.resume(id);
+  const current = await file("current");
+  assert.equal(current.headers.get("cache-control"), "no-store");
+  assert.equal(await current.text(), first);
+  const pointer = await verifyPointer(first, publicKey, "test", 1);
+  land(2);
+  await channel.resume(await channel.begin(1, 2, files(2)));
+  await restart();
+  assert.equal(await (await file(path)).text(), "<repomd>1</repomd>");
+  assert.equal(
+    await (await file("generations/2/repodata/repomd.xml")).text(),
+    "<repomd>2</repomd>",
+  );
+  const head = await file(path, "HEAD");
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  assert.equal(
+    head.headers.get("etag"),
+    '"' + hash("<repomd>1</repomd>") + '"',
+  );
+  assert.equal((await file(path, "POST")).status, 405);
+  for (const name of [
+    "generations/01/repodata/repomd.xml",
+    "generations/1/unknown",
+    path + "?alt",
+    releasePath(pointer.files, "repodata/repomd.xml"),
+    "generations/3/repodata/repomd.xml",
+  ])
+    assert.equal((await file(name)).status, 404);
+});
+
+test("the reader verifies each copy and refuses corrupt fallback bytes", async (t) => {
+  const { channel, file, primary, mirror } = await fixture(t);
+  await channel.resume(await channel.begin(0, 1, files(1)));
+  const name = "generations/1/" + files(1)[0]!.path;
+  const key = "releases/sha256/" + hash(rpm(1));
+  await (await primary()).put(key, "bad");
+  assert.equal(await (await file(name)).text(), rpm(1));
+  await (await primary()).delete(key);
+  assert.equal(await (await file(name)).text(), rpm(1));
+  await (await mirror()).put(key, "bad");
+  const response = await file(name);
+  assert.equal(response.status, 503);
+  assert.equal(await response.text(), "");
+  assert.equal((await file(name, "HEAD")).status, 503);
+});
+
+test("a consumer rejects stale pointers, redirects and substituted bytes", async (t) => {
+  const { channel, publicKey, land } = await fixture(t);
+  let token = await channel.resume(await channel.begin(0, 1, files(1)));
+  let reply = new Response("tampered");
+  const calls: string[] = [];
+  const binding = {
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      assert.equal(init?.redirect, "manual");
+      const url = new URL(String(input));
+      calls.push(url.pathname);
+      return url.pathname === "/current" ? new Response(token) : reply;
+    },
+  };
+  await assert.rejects(pinRepository(binding, publicKey, "test", 2), /stale/);
+  const pinned = await pinRepository(binding, publicKey, "test", 1);
+  land(2);
+  token = await channel.resume(await channel.begin(1, 2, files(2)));
+  await assert.rejects(pinned.file("../secret"), /outside release/);
+  assert.deepEqual(calls, ["/current", "/current"]);
+  const path = files(1)[0]!.path;
+  await assert.rejects(pinned.file(path), /corrupt/);
+  reply = Response.redirect("https://example.invalid/");
+  await assert.rejects(pinned.file(path), /missing/);
+  reply = new Response(rpm(1));
+  assert.equal(Buffer.from(await pinned.file(path)).toString(), rpm(1));
+  assert.deepEqual(calls.slice(2), Array(3).fill("/generations/1/" + path));
 });

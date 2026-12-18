@@ -78,14 +78,21 @@ export async function pinRelease(
   publicKey: string,
   channel: string,
   minimum: number,
-  read: (key: string) => Promise<ArrayBuffer | null>,
+  read: (
+    key: string,
+    path: string,
+    generation: number,
+  ) => Promise<ArrayBuffer | null>,
 ) {
   const data = await verifyPointer(token, publicKey, channel, minimum);
   return {
     generation: data.generation,
+    tip: data.tip,
+    snapshot: data.snapshot,
+    paths: data.files.map((file) => file.path),
     async file(path: string) {
       const key = releasePath(data.files, path);
-      const bytes = await read(key);
+      const bytes = await read(key, path, data.generation);
       requireState(
         bytes && "releases/sha256/" + (await fileDigest(bytes)) === key,
         "missing or corrupt release file",
@@ -93,4 +100,28 @@ export async function pinRelease(
       return bytes;
     },
   };
+}
+
+// The service binding supplies transport only. Keep trust and the generation
+// floor on the consumer, and never follow a redirect to a different release.
+export async function pinRepository(
+  reader: Pick<Fetcher, "fetch">,
+  publicKey: string,
+  channel: string,
+  minimum: number,
+) {
+  const get = (path: string) =>
+    reader.fetch("https://release.internal/" + path, { redirect: "manual" });
+  const current = await get("current");
+  requireState(current.status === 200, "release pointer unavailable");
+  return pinRelease(
+    await current.text(),
+    publicKey,
+    channel,
+    minimum,
+    async (_, path, generation) => {
+      const response = await get("generations/" + generation + "/" + path);
+      return response.status === 200 ? response.arrayBuffer() : null;
+    },
+  );
 }
